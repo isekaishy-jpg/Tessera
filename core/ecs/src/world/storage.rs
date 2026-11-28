@@ -68,12 +68,22 @@ impl World {
         );
     }
 
-    /// Set up the stored Rust type in this world.
-    pub(super) fn prepare<T: Component>(&mut self) -> Result<usize, StorageError> {
+    /// Check the storage representation before installing any world-local descriptors.
+    pub(super) fn validate_storage<T: Component>() -> Result<(), StorageError> {
         if T::STORAGE == Storage::Toggle && (size_of::<T>() != 0 || std::mem::needs_drop::<T>()) {
             return Err(StorageError::InvalidToggle(type_name::<T>()));
         }
+        Ok(())
+    }
+    /// Set up the stored Rust type in this world.
+    pub(super) fn prepare<T: Component>(&mut self) -> Result<usize, StorageError> {
+        Self::validate_storage::<T>()?;
         let id = self.register::<T>().index as usize;
+        if let Some(install) = T::REFLECT
+            && !self.reflection.components.contains_key(&id)
+        {
+            install(self).map_err(StorageError::Reflection)?;
+        }
         match T::STORAGE {
             Storage::Dense => self.tables.register(id, factory::<T>),
             _ => {
@@ -197,7 +207,11 @@ impl World {
 
     /// Borrow a dense component after resolving its live location and descriptor.
     #[inline]
-    fn dense_mut<T: Component>(&mut self, at: Location, id: usize) -> Option<Mut<'_, T>> {
+    pub(super) fn dense_mut<T: Clone + Send + Sync + 'static>(
+        &mut self,
+        at: Location,
+        id: usize,
+    ) -> Option<Mut<'_, T>> {
         let table = &mut self.tables.list[at.table as usize];
         let pos = table.position(id)?;
         table.uniform_spawn = None;

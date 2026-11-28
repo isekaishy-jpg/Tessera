@@ -130,6 +130,46 @@ took 2.537 ms. In the 100k-node forest, refreshing the order after 100 reparenti
 4.797 MiB to the working set, including its caller's handles. Instantiation took 6.307 ms,
 and reading the inherited values took 0.093 ms.
 
+## Reflection and world files
+
+Derive `Component` and `Reflect` on a cloneable component. Use `#[component(reflect)]` to
+register its fields on first insertion, or call `world.reflect::<T>()` explicitly. Select a
+storage policy with `#[component(storage = "sparse")]` or `"toggle"`. A stable wire name such
+as `#[reflect(name = "game.Actor")]` survives Rust module renames. The same attribute on a
+field or variant preserves its name across source edits.
+
+`world.path_handle(id, "stats.hp")` binds a checked path to the component in one world.
+`read(entity, &handle)` borrows its current leaf. `write(entity, &handle, Value::F32(20.0))`
+updates that leaf and records its change tick. Paths support tuple positions, array and list
+indices, named enum payloads and map keys such as `inventory["gem"][1]`. Use an empty path
+for a scalar or the active enum variant. Handles survive row moves and storage compaction.
+
+`persist::<T>()` registers a typed component for saving and loading. Register singletons with
+`persist_resource::<T>()` and custom relationships with `persist_relation::<R>()` in both
+worlds. ChildOf, InstanceOf, names, disabled rows and prefab definitions round-trip
+automatically. Declare fixed-layout byte components with `reflect_dynamic(name, RuntimeSchema)`
+using the layout types in `tessera_ecs::reflect`. World files carry those declarations.
+Fields have explicit offsets, little-endian scalars and checked boolean values. Saves zero padding.
+
+`save()` returns bytes in UID order. `load(&bytes)` merges them into the destination and returns
+the new handles in file order. The loader stages typed values and checks the complete graph
+before publishing rows. Existing UIDs and root names must be distinct. References resolve to
+their final handles, and observers see the complete import. Import replaces saved resources and
+preserves unrelated values. A source reference must resolve inside the saved world.
+
+Fields and enum variants match by wire name throughout a nested value. Added fields use their
+`Reflect::missing` value. Numbers default to zero, strings and collections to empty, and
+quaternions to identity. A derived enum defaults to its first variant with defaulted fields.
+Entity fields require a saved reference. Fixed arrays keep their common prefix. Removed fields
+still undergo validation.
+
+Run `cargo bench -p tessera-ecs --bench reflection` for random reads on the million-row mixed
+world, 100k string-owning units and a 10k-row editor scene. The native persistence tests run
+4,000 deterministic mutations of a real save and verify destination invariants on every load.
+
+On the reference i5-9600K, 100k random field reads took 9.368 ms. Saving and loading the
+100k units took 6.268 and 27.390 ms. The editor scene took 1.163 and 4.006 ms.
+
 ## Storage benchmark
 
 Run `cargo bench -p tessera-ecs --bench storage` on the reference Windows machine. Append

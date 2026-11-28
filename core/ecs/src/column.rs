@@ -321,6 +321,17 @@ enum Tracking<'a> {
 }
 
 impl<'a, T: ?Sized> Mut<'a, T> {
+    /// A checked write advances the tick only if it succeeds or unwinds while changing a value.
+    pub(crate) fn try_update(&mut self, update: impl FnOnce(&mut T) -> bool) -> bool {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| update(self.value)));
+        match result {
+            Ok(false) => false,
+            result => {
+                let _ = self.deref_mut();
+                result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            }
+        }
+    }
     /// Attach a tracking guard to one value.
     pub(crate) fn new(
         value: &'a mut T,

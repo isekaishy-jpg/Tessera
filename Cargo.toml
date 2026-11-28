@@ -11,6 +11,7 @@ publish = false
 # Every internal crate, once; dependents write `<package>.workspace = true`.
 [workspace.dependencies]
 tessera-ecs = { path = "core/ecs" }
+tessera-ecs-derive = { path = "core/ecs-derive" }
 tessera-vk = { path = "platform/vk" }
 
 [workspace.lints.rust]

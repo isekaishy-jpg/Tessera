@@ -1,7 +1,7 @@
 //! World provenance, logical identity and deferred allocation.
 
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
@@ -39,13 +39,9 @@ pub struct Entity {
 pub struct Uid(NonZeroU64);
 
 impl Uid {
-    /// Reserve a range disjoint from every other world, amortizing synchronization.
-    pub(crate) fn block(size: u64) -> u64 {
-        static NEXT: AtomicU64 = AtomicU64::new(256);
-        NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            n.checked_add(size)
-        })
-        .expect("exhausted ECS stable identities")
+    /// Validate the nonzero representation of a persisted identity.
+    pub(crate) fn from_saved(raw: u64) -> Option<Self> {
+        NonZeroU64::new(raw).map(Self)
     }
 
     /// Construct an ID inside a previously reserved, nonzero range.

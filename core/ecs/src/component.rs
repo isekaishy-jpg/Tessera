@@ -24,6 +24,14 @@ pub enum Storage {
 pub type EntityRemapper<T> = fn(&mut T, &dyn Fn(Entity) -> Entity);
 
 /// A Rust value that can be stored, moved and cloned by a world.
+///
+/// The derive diagnoses unknown storage policies.
+///
+/// ```compile_fail
+/// #[derive(Clone, tessera_ecs::Component)]
+/// #[component(storage = "unknown")]
+/// struct Score(u32);
+/// ```
 pub trait Component: Clone + Send + Sync + 'static {
     /// Dense by default. Sparse and toggle membership changes preserve archetype membership.
     const STORAGE: Storage = Storage::Dense;
@@ -33,11 +41,16 @@ pub trait Component: Clone + Send + Sync + 'static {
 
     /// Supply a visitor for nested entity handles. The mapper preserves external handles.
     const REMAP: Option<EntityRemapper<Self>> = None;
+
+    /// Optional field-schema installer for reflective Rust components.
+    const REFLECT: Option<crate::reflect::RegisterComponent> = None;
 }
 
 /// Errors detected before applying a structural change.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StorageError {
+    /// Component reflection registration conflicts with another stable schema.
+    Reflection(crate::ReflectError),
     /// A hierarchy or prefab definition would become its own ancestor.
     RelationCycle,
     /// Traversal requires a directed, single-parent relation.
@@ -80,6 +93,7 @@ pub enum StorageError {
 impl fmt::Display for StorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Reflection(err) => err.fmt(f),
             Self::RelationCycle => f.write_str("relationship would create an ancestry cycle"),
             Self::ExpectedHierarchy => f.write_str("expected a directed exclusive relationship"),
             Self::AliasedPropagation => f.write_str("propagation input aliases its output"),

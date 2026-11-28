@@ -1,0 +1,341 @@
+//! World-bound field operations and persistent type registrations.
+use super::World;
+use crate::reflect::{ByteLayout, PathStep, Result, RuntimeSchema, error};
+use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Value};
+use rustc_hash::FxHashMap;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Borrow a typed component as its logical field interface.
+type Read = crate::reflect::FieldRead;
+/// Edit a validated path through the component's tracked mutable borrow.
+type Write = fn(&mut World, Entity, &[PathStep], Value<'_>) -> bool;
+
+/// Type-specific operations installed once on registration.
+#[derive(Clone)]
+pub(super) struct Descriptor {
+    /// Cross-build wire name.
+    pub(super) name: String,
+    /// Pinned logical schema for compiled paths.
+    pub(super) schema: Arc<Schema>,
+    /// Operations matching the component's storage representation.
+    access: Access,
+}
+
+/// Native Rust projections or checked access to runtime bytes.
+#[derive(Clone)]
+enum Access {
+    /// Borrow a Rust component or update it with a tracked write.
+    Typed(Read, Write),
+    /// Compiled layout of a byte-backed component.
+    Bytes(Arc<ByteLayout>),
+}
+
+/// Component descriptors keyed both by local ID and stable names.
+#[derive(Default, Clone)]
+pub(super) struct Catalogue {
+    /// Registered relationship markers with stable names.
+    pub(super) relations: BTreeMap<String, super::persist::graph::RelationCodec>,
+    /// Explicitly persisted component and resource codecs in wire-name order.
+    pub(super) codecs: BTreeMap<(super::persist::Role, String), super::persist::Codec>,
+    /// Typed field operations by descriptor.
+    pub(super) components: FxHashMap<usize, Descriptor>,
+    /// Resolve stable names without storing qualified handles in a clone.
+    names: BTreeMap<String, usize>,
+}
+
+/// Follow the compiled steps while the live component's borrow pins its allocations.
+fn read<'w, T: Component + Reflect>(
+    w: &'w World,
+    e: Entity,
+    id: usize,
+    path: &[PathStep],
+) -> Option<Value<'w>> {
+    let at = w.live(e)?.location;
+    let root = if T::STORAGE == crate::Storage::Dense {
+        w.tables
+            .values
+            .typed::<T>(id)?
+            .get(at.table as usize)?
+            .get(at.row as usize)?
+    } else {
+        w.auxiliary.get(&id)?.get::<T>(e)?
+    };
+    let Some((first, rest)) = path.split_first() else {
+        return root.leaf();
+    };
+    let mut value = root.child(first)?;
+    for step in rest {
+        value = value.child(step)?;
+    }
+    value.leaf()
+}
+/// Use unique typed projections only for the duration of the checked write.
+fn set<T: Component + Reflect>(
+    world: &mut World,
+    e: Entity,
+    path: &[PathStep],
+    value: Value<'_>,
+) -> bool {
+    let Some(mut component) = world.get_mut::<T>(e) else {
+        return false;
+    };
+    component.try_update(|v| {
+        let mut target: &mut dyn Reflect = v;
+        for step in path {
+            let Some(child) = target.child_mut(step) else {
+                return false;
+            };
+            target = child;
+        }
+        target.assign(value)
+    })
+}
+impl World {
+    /// Expose a Rust component schema and typed field operations in this world.
+    pub fn reflect<T: Component + Reflect>(&mut self) -> Result<ComponentId> {
+        let name = T::stable_name();
+        if name.trim().is_empty() {
+            return Err(error("empty component name"));
+        }
+        if let Some(&previous) = self.reflection.names.get(name) {
+            return self
+                .registry
+                .find::<T>()
+                .filter(|id| id.index as usize == previous)
+                .ok_or_else(|| error(format!("reflection name already registered: {name}")));
+        }
+        let schema = Schema::of::<T>();
+        schema.validate()?;
+        let id = self.register::<T>();
+        self.remappers
+            .entry(id.index as usize)
+            .or_insert(|values, rows, map| {
+                let values = (values as &mut dyn std::any::Any)
+                    .downcast_mut::<Vec<T>>()
+                    .unwrap();
+                let end = rows.end.min(values.len());
+                for v in &mut values[rows.start..end] {
+                    if let Some(visit) = T::REMAP {
+                        visit(v, map);
+                    } else {
+                        v.remap(map);
+                    }
+                }
+            });
+        self.reflection.components.insert(
+            id.index as usize,
+            Descriptor {
+                name: name.to_owned(),
+                schema: Arc::new(schema),
+                access: Access::Typed(read::<T>, set::<T>),
+            },
+        );
+        self.reflection
+            .names
+            .insert(name.to_owned(), id.index as usize);
+        self.single_transfer = None;
+        self.table_revision = self.table_revision.wrapping_add(1);
+        Ok(id)
+    }
+    /// Declare checked fields on a fixed byte layout and include it in world files.
+    pub fn reflect_dynamic(&mut self, name: &str, schema: RuntimeSchema) -> Result<ComponentId> {
+        let layout = Arc::new(ByteLayout::new(schema)?);
+        self.check_dynamic(name, &layout)?;
+        Ok(self.install_dynamic(name, layout))
+    }
+    /// Reject incompatible names, layouts or existing values before registering a runtime schema.
+    pub(super) fn check_dynamic(&self, name: &str, layout: &ByteLayout) -> Result<()> {
+        if name.trim().is_empty() {
+            return Err(error("empty runtime name"));
+        }
+        if let Some(id) = self.reflected_component(name) {
+            if self.byte_layout(id).is_some_and(|b| b.spec == layout.spec) {
+                return Ok(());
+            }
+            return Err(error("conflicting runtime schema"));
+        }
+        if let Some(id) = self.registry.dynamic(name) {
+            let current = self.registry.get(id).unwrap().layout();
+            if (current.size(), current.align()) != (layout.spec.size, layout.spec.align) {
+                return Err(error("conflicting runtime layout"));
+            }
+            if let Some(columns) = self.tables.values.typed::<Box<[u8]>>(id.index as usize) {
+                for bytes in columns.iter().flatten() {
+                    layout.visit(bytes, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Install a prevalidated runtime declaration and its column factory.
+    pub(super) fn install_dynamic(&mut self, name: &str, layout: Arc<ByteLayout>) -> ComponentId {
+        if let Some(id) = self.reflected_component(name) {
+            return id;
+        }
+        let native =
+            std::alloc::Layout::from_size_align(layout.spec.size, layout.spec.align).unwrap();
+        let id = self.register_dynamic(name, native).unwrap();
+        self.tables
+            .register(id.index as usize, crate::table::factory::<Box<[u8]>>);
+        self.reflection
+            .names
+            .insert(name.to_owned(), id.index as usize);
+        self.reflection.components.insert(
+            id.index as usize,
+            Descriptor {
+                name: name.to_owned(),
+                schema: Arc::new(layout.schema.clone()),
+                access: Access::Bytes(layout),
+            },
+        );
+        self.single_transfer = None;
+        self.table_revision = self.table_revision.wrapping_add(1);
+        id
+    }
+    /// Resolve an installed runtime layout.
+    pub(super) fn byte_layout(&self, id: ComponentId) -> Option<&Arc<ByteLayout>> {
+        if id.world != self.id {
+            return None;
+        }
+        match &self.reflection.components.get(&(id.index as usize))?.access {
+            Access::Bytes(layout) => Some(layout),
+            _ => None,
+        }
+    }
+    /// Validate typed names and any runtime bytes which will acquire a new layout.
+    pub(super) fn check_transfer_schema(
+        &self,
+        dest: &Self,
+        index: usize,
+        rows: &[Entity],
+    ) -> Result<()> {
+        let info = self.registry.entry(index);
+        let source = ComponentId {
+            world: self.id,
+            index: index as u32,
+        };
+        if let Some(desc) = self.reflection.components.get(&index) {
+            if let Access::Bytes(layout) = &desc.access {
+                return dest.check_dynamic(&desc.name, layout);
+            }
+            if let Some(id) = dest.reflected_component(&desc.name)
+                && dest.registry.get(id).unwrap().rust_type() != info.rust_type()
+            {
+                return Err(error("conflicting reflected component name"));
+            }
+        } else if info.rust_type().is_none()
+            && let Some(layout) = dest
+                .registry
+                .dynamic(info.name())
+                .and_then(|id| dest.byte_layout(id))
+        {
+            for &e in rows {
+                if let Some(bytes) = self.get_bytes(e, source) {
+                    layout.visit(bytes, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Bind the incoming descriptor and component persistence policy to the destination's index.
+    pub(super) fn copy_transfer_schema(&self, dest: &mut Self, index: usize, key: usize) {
+        let Some(desc) = self.reflection.components.get(&index) else {
+            return;
+        };
+        if let std::collections::hash_map::Entry::Vacant(slot) =
+            dest.reflection.components.entry(key)
+        {
+            slot.insert(desc.clone());
+            dest.table_revision = dest.table_revision.wrapping_add(1);
+            dest.single_transfer = None;
+        }
+        dest.reflection.names.insert(desc.name.clone(), key);
+        let wire = (super::persist::Role::Component, desc.name.clone());
+        if let Some(codec) = self.reflection.codecs.get(&wire) {
+            dest.reflection
+                .codecs
+                .entry(wire)
+                .or_insert_with(|| codec.clone());
+        }
+    }
+    /// Find a component descriptor by its stable field-schema name.
+    pub fn reflected_component(&self, name: &str) -> Option<ComponentId> {
+        Some(ComponentId {
+            world: self.id,
+            index: *self.reflection.names.get(name)? as u32,
+        })
+    }
+    /// Bind a field path. An empty path selects a scalar component or an enum's variant name.
+    pub fn path_handle(&self, id: ComponentId, path: &str) -> Result<FieldHandle> {
+        self.registry
+            .get(id)
+            .ok_or_else(|| error("foreign component descriptor"))?;
+        let descriptor = self
+            .reflection
+            .components
+            .get(&(id.index as usize))
+            .ok_or_else(|| error("component has no field schema"))?;
+        let steps = descriptor.schema.path(path)?;
+        Ok(FieldHandle {
+            reader: match descriptor.access {
+                Access::Typed(read, _) => Some(read),
+                _ => None,
+            },
+            byte: self.byte_layout(id).and_then(|layout| layout.field(&steps)),
+            component: id,
+            schema: descriptor.schema.clone(),
+            steps,
+        })
+    }
+    /// Validate a compiled field path in its original world.
+    fn field_descriptor(&self, handle: &FieldHandle) -> Option<&Descriptor> {
+        if handle.component.world != self.id {
+            return None;
+        }
+        self.reflection
+            .components
+            .get(&(handle.component.index as usize))
+            .filter(|d| Arc::ptr_eq(&d.schema, &handle.schema))
+    }
+    /// Read a checked leaf. Missing rows, inactive variants and invalid indices yield None.
+    #[inline]
+    pub fn read<'w>(&'w self, e: Entity, handle: &FieldHandle) -> Option<Value<'w>> {
+        if handle.component.world != self.id {
+            return None;
+        }
+        if let Some(read) = handle.reader {
+            return read(self, e, handle.component.index as usize, &handle.steps);
+        }
+        handle.byte?.read(self.get_bytes(e, handle.component)?)
+    }
+    /// Assign a compatible leaf and stamp the owning row on success.
+    pub fn write(&mut self, e: Entity, handle: &FieldHandle, value: Value<'_>) -> Result<()> {
+        if let Value::Entity(target) = value
+            && !self.contains(target)
+        {
+            return Err(error("invalid entity field"));
+        }
+        let descriptor = self
+            .field_descriptor(handle)
+            .ok_or_else(|| error("foreign or stale field handle"))?;
+        let written = match &descriptor.access {
+            Access::Typed(_, write) => write(self, e, &handle.steps, value),
+            Access::Bytes(_) => {
+                let field = handle
+                    .byte
+                    .ok_or_else(|| error("runtime field is not a scalar"))?;
+                let at = self
+                    .live(e)
+                    .ok_or_else(|| error("entity has no live row"))?
+                    .location;
+                self.dense_mut::<Box<[u8]>>(at, handle.component.index as usize)
+                    .is_some_and(|mut bytes| bytes.try_update(|b| field.write(b, value)))
+            }
+        };
+        if written {
+            Ok(())
+        } else {
+            Err(error("unavailable or incompatible field"))
+        }
+    }
+}

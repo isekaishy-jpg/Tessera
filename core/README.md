@@ -7,5 +7,6 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
 - **Not here:** anything that calls the OS, a driver or a native library (`platform/`).
 - **Crates:** `ecs` (`tessera-ecs`) owns entities, resources, component storage, change tracking
   and world transfers. It runs typed systems, deferred commands and frame events, and owns
-  relationship indices, named hierarchies and prefab inheritance.
+  relationship indices, named hierarchies, prefab inheritance, field reflection and world files.
+  Its companion `ecs-derive` supplies the `Component` and `Reflect` derives.
   See the [ECS guide](ecs/README.md) for API and benchmark entry points.

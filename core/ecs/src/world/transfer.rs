@@ -110,11 +110,19 @@ impl World {
         }
         if entities.len() == 1 && auxiliary.is_empty() {
             let (source, layout) = tables.drain().next().unwrap();
-            if self.tables.list[source as usize]
-                .shape
+            let dest_shape = &dest.tables.list[layout.table as usize].shape;
+            if dest_shape
                 .dense
                 .iter()
-                .all(|k| !self.remappers.contains_key(k))
+                .all(|k| !dest.remappers.contains_key(k))
+                && self.tables.list[source as usize]
+                    .shape
+                    .dense
+                    .iter()
+                    .all(|k| {
+                        !self.remappers.contains_key(k)
+                            && self.registry.entry(*k).rust_type().is_some()
+                    })
             {
                 self.single_transfer = Some(CachedTransfer {
                     source,
@@ -186,10 +194,13 @@ impl World {
             dest.registry
                 .compatible(self.registry.entry(id))
                 .map_err(StorageError::Registry)?;
+            self.check_transfer_schema(dest, id, entities)
+                .map_err(StorageError::Reflection)?;
         }
         let mut mapping = HashMap::new();
         for id in needed {
             let key = dest.registry.import(self.registry.entry(id));
+            self.copy_transfer_schema(dest, id, key);
             mapping.insert(id, key);
             if let Some(make) = self.tables.constructor(id) {
                 dest.tables.register(key, make);

@@ -10,6 +10,8 @@ mod bundle;
 mod grouping;
 mod lookup;
 mod observe;
+mod persist;
+mod reflection;
 pub use observe::On;
 mod query;
 pub(crate) mod relation;
@@ -75,6 +77,8 @@ pub struct World {
     identities: crate::identity::Identities,
     /// Descriptor catalogue.
     registry: Registry,
+    /// Logical names and field operations bound to this world's descriptors.
+    reflection: reflection::Catalogue,
     /// Typed singletons.
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     /// Typed event buffers published at schedule frame boundaries.
@@ -134,6 +138,7 @@ impl World {
             uids: Vec::new(),
             identities: Default::default(),
             registry: Registry::new(id),
+            reflection: Default::default(),
             resources: HashMap::new(),
             events: Default::default(),
             resource_cloners: HashMap::new(),

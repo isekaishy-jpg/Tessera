@@ -17,6 +17,8 @@ pub(in crate::world) struct GraphMove {
     names: Vec<(Entity, Option<Entity>, Arc<str>)>,
     /// Fallible toggle snapshots for owned sources that will be retired in the origin.
     toggles: FxHashMap<Entity, crate::world::Detached>,
+    /// Persistence registrations for relation kinds with internal moved edges.
+    schemas: FxHashSet<&'static str>,
 }
 
 impl GraphMove {
@@ -63,6 +65,23 @@ impl GraphMove {
                 );
             }
         }
+        for &(k, _, target) in &plan.outgoing {
+            let name = w.graph.kinds[k].ops.name;
+            if selected.contains(&target)
+                && let Some(codec) = w.reflection.relations.get(name)
+                && codec.ty == w.graph.kinds[k].ops.ty
+                && plan.schemas.insert(name)
+                && dest
+                    .reflection
+                    .relations
+                    .get(name)
+                    .is_some_and(|d| d.ty != codec.ty)
+            {
+                return Err(StorageError::Reflection(crate::reflect::error(
+                    "conflicting relationship registration",
+                )));
+            }
+        }
         let owned = plan.incoming.iter().filter_map(|&(k, s, _)| {
             (w.graph.kinds[k].ops.cleanup == Cleanup::DespawnSource).then_some(s)
         });
@@ -84,6 +103,12 @@ impl GraphMove {
         }
         let mut left = Notices::default();
         let mut right = Notices::default();
+        for name in self.schemas {
+            dest.reflection
+                .relations
+                .entry(name.to_owned())
+                .or_insert(w.reflection.relations[name]);
+        }
         for (k, s, t) in self.outgoing {
             let kind = &mut w.graph.kinds[k];
             let ops = kind.ops;

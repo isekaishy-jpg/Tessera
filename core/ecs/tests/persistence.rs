@@ -1,0 +1,172 @@
+//! Real world files, schema-aware invalid inputs, and unchanged-destination checks.
+use tessera_ecs::{ChildOf, Component, Entity, Reflect, World};
+
+/// A representative persisted row containing scalar, variable-length and entity fields.
+#[derive(Clone, Component, Reflect)]
+struct Record {
+    /// Boolean used to check scalar validation.
+    live: bool,
+    /// UTF-8 user label.
+    label: String,
+    /// References requiring the complete destination UID directory.
+    links: Vec<Entity>,
+}
+/// Existing, independently owned destination resource.
+#[derive(Reflect)]
+struct Revision(u32);
+
+/// Build a real file through normal public ECS APIs.
+fn fixture() -> Vec<u8> {
+    let mut w = World::new();
+    w.persist::<Record>().unwrap();
+    w.persist_resource::<Revision>().unwrap();
+    let parent = w.spawn_empty();
+    let child = w
+        .spawn((Record {
+            live: true,
+            label: "sample-record".into(),
+            links: vec![parent],
+        },))
+        .unwrap();
+    w.relate::<ChildOf>(child, parent).unwrap();
+    w.set_name(parent, "root").unwrap();
+    w.set_name(child, "child").unwrap();
+    w.insert_resource(Revision(9));
+    w.save().unwrap()
+}
+
+/// Validate the entire public destination following either outcome.
+fn exercise(bytes: &[u8]) -> bool {
+    let mut w = World::new();
+    w.persist::<Record>().unwrap();
+    w.persist_resource::<Revision>().unwrap();
+    let old = w.spawn_empty();
+    let uid = w.uid(old).unwrap();
+    w.set_name(old, "existing").unwrap();
+    w.insert_resource(Revision(15));
+    let pending = w.reserve();
+    let before = w.counters();
+    let accepted = match w.load(bytes) {
+        Ok(rows) => {
+            for &e in &rows {
+                assert_eq!(w.resolve(w.uid(e).unwrap()), Some(e));
+                if let Some(r) = w.get::<Record>(e) {
+                    assert!(r.links.iter().all(|&target| rows.contains(&target)));
+                }
+                if let Some(parent) = w.target::<ChildOf>(e) {
+                    assert!(rows.contains(&parent));
+                    assert!(
+                        w.related_to::<ChildOf>(parent)
+                            .iter()
+                            .any(|child| child == e)
+                    );
+                }
+            }
+            assert_eq!(w.len(), rows.len() + 1);
+            true
+        }
+        Err(_) => {
+            assert_eq!(w.len(), 1);
+            assert_eq!(w.counters(), before);
+            assert_eq!(w.resource::<Revision>().unwrap().0, 15);
+            assert_eq!(w.lookup_path("root"), None);
+            false
+        }
+    };
+    assert_eq!(w.lookup_path("existing"), Some(old));
+    assert_eq!(w.resolve(uid), Some(old));
+    assert!(!w.contains(pending.entity()));
+    w.materialize(pending).unwrap();
+    accepted
+}
+
+#[test]
+fn rejects_invalid_scalars_names_references_and_cycles() {
+    let file = fixture();
+    assert!(exercise(&file));
+    let label = file
+        .windows(13)
+        .position(|s| s == b"sample-record")
+        .unwrap();
+    for (pos, value) in [(label - 5, 2), (label, 0xff), (0, 0), (6, 99)] {
+        let mut invalid = file.clone();
+        invalid[pos] = value;
+        assert!(!exercise(&invalid));
+    }
+    let mut invalid = file.clone();
+    invalid[label + 17..label + 25].fill(0);
+    assert!(!exercise(&invalid));
+    let mut cycle = file.clone();
+    let end = cycle.len();
+    let source = cycle[end - 8..end - 4].to_vec();
+    cycle[end - 4..].copy_from_slice(&source);
+    assert!(!exercise(&cycle));
+    let mut duplicate = file.clone();
+    duplicate.copy_within(12..20, 20);
+    assert!(!exercise(&duplicate));
+    let mut extra = file;
+    extra.push(1);
+    assert!(!exercise(&extra));
+}
+
+/// Small reproducible generator with a nonzero state.
+fn next(seed: &mut u64) -> usize {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed >> 16) as usize
+}
+
+#[test]
+fn mutated_world_files_preserve_the_public_invariants() {
+    let baseline = fixture();
+    let mut seed = 0x8fd3b7295a40c631;
+    let mut rejected = 0;
+    // Native runs exercise the full corpus. Miri also runs the targeted structural tests above.
+    let cases = if cfg!(miri) { 16 } else { 4000 };
+    for i in 0..cases {
+        let mut file = baseline.clone();
+        let pos = next(&mut seed) % file.len();
+        match i % 5 {
+            0 => file.truncate(pos),
+            1 => {
+                file[pos] ^= 1 << (next(&mut seed) % 8);
+            }
+            2 => {
+                let n = (next(&mut seed) % 8 + 1).min(file.len() - pos);
+                for byte in &mut file[pos..pos + n] {
+                    *byte = next(&mut seed) as u8;
+                }
+            }
+            3 => {
+                file.insert(pos, next(&mut seed) as u8);
+            }
+            _ => {
+                file.remove(pos);
+            }
+        }
+        rejected += usize::from(!exercise(&file));
+    }
+    assert!(rejected > cases / 2);
+}
+
+#[test]
+fn imported_active_and_distant_uids_leave_fresh_allocations_unique() {
+    let mut live = World::new();
+    let start = live.spawn_empty();
+    let next_local = live.uid(start).unwrap().get() + 1;
+    let mut saved = World::new();
+    saved.spawn_empty();
+    saved.spawn_empty();
+    let mut file = saved.save().unwrap();
+    file[12..20].copy_from_slice(&next_local.to_le_bytes());
+    file[20..28].copy_from_slice(&(u64::MAX - 7).to_le_bytes());
+    let loaded = live.load(&file).unwrap();
+    let uid = live.uid(loaded[0]).unwrap();
+    for _ in 0..257 {
+        let fresh = live.spawn_empty();
+        assert_ne!(live.uid(fresh), Some(uid));
+    }
+    assert_eq!(live.resolve(uid), Some(loaded[0]));
+    assert_eq!(live.uid(loaded[1]).unwrap().get(), u64::MAX - 7);
+}

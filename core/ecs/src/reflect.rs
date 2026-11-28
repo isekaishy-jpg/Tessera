@@ -1,0 +1,129 @@
+//! Logical field schemas, checked projections and persistence codecs.
+use crate::Entity;
+use std::{any::type_name, fmt};
+
+mod collections;
+mod path;
+mod runtime;
+mod scalar;
+mod schema;
+mod wire;
+pub use path::{FieldHandle, MapKey, PathStep};
+pub(crate) use runtime::{ByteField, ByteLayout};
+pub use runtime::{RuntimeField, RuntimeSchema, RuntimeType};
+pub use scalar::{Quat, Vec3};
+pub use schema::{Field, Kind, Schema, SchemaBuilder, Variant};
+pub(crate) use wire::DecodePlan;
+pub use wire::{Decoder, Encoder};
+
+/// Invalid schema, field operation or persisted data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReflectError(pub String);
+
+impl fmt::Display for ReflectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ReflectError {}
+
+/// Result of a checked reflective operation.
+pub type Result<T> = std::result::Result<T, ReflectError>;
+
+/// A component derive's optional installer for world-bound reflection operations.
+pub type RegisterComponent = fn(&mut crate::World) -> Result<crate::ComponentId>;
+/// Typed path read specialized to the registered root component.
+pub(crate) type FieldRead =
+    for<'w> fn(&'w crate::World, Entity, usize, &[PathStep]) -> Option<Value<'w>>;
+
+/// Construct an error without allocating on the successful path.
+pub(crate) fn error(message: impl Into<String>) -> ReflectError {
+    ReflectError(message.into())
+}
+
+/// A leaf borrowed from a live value, or a new value supplied to a checked write.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Value<'a> {
+    /// A boolean.
+    Bool(bool),
+    /// An unsigned 32-bit integer.
+    U32(u32),
+    /// A signed 32-bit integer.
+    I32(i32),
+    /// An unsigned 64-bit integer.
+    U64(u64),
+    /// A 32-bit float.
+    F32(f32),
+    /// A 64-bit float.
+    F64(f64),
+    /// A UTF-8 string.
+    String(&'a str),
+    /// A named enumeration variant.
+    Enum(&'a str),
+    /// A local entity handle.
+    Entity(Entity),
+    /// Three floating-point axes.
+    Vec3([f32; 3]),
+    /// Four quaternion components in x, y, z, w order.
+    Quat([f32; 4]),
+}
+
+/// Safe typed access to fields and logical encodings. Derive this trait for compound types.
+///
+/// A reflected definition requires distinct wire names.
+///
+/// ```compile_fail
+/// #[derive(tessera_ecs::Reflect)]
+/// struct Duplicate {
+///     item: u32,
+///     #[reflect(name = "item")]
+///     renamed: bool,
+/// }
+/// ```
+pub trait Reflect: Send + Sync + 'static {
+    /// Stable wire name. Use a derive name override when Rust module paths may change.
+    fn stable_name() -> &'static str
+    where
+        Self: Sized,
+    {
+        type_name::<Self>()
+    }
+    /// Describe a type once, interning child types through the builder.
+    fn describe(builder: &mut SchemaBuilder) -> Kind
+    where
+        Self: Sized;
+    /// Encode the logical value, never its Rust object representation.
+    fn encode(&self, out: &mut Encoder<'_>) -> Result<()>;
+    /// Construct an initialized value according to the source-to-target schema plan.
+    fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self>
+    where
+        Self: Sized;
+    /// Supply an added field's default. A missing required value rejects the import.
+    fn missing() -> Result<Self>
+    where
+        Self: Sized,
+    {
+        Err(error(format!(
+            "missing required field of type {}",
+            Self::stable_name()
+        )))
+    }
+    /// Inspect a leaf or an enum's active variant name.
+    fn leaf(&self) -> Option<Value<'_>> {
+        None
+    }
+    /// Assign a compatible leaf. A refused assignment must leave the value unchanged.
+    fn assign(&mut self, _: Value<'_>) -> bool {
+        false
+    }
+    /// Resolve one validated field, collection index or map key.
+    fn child(&self, _: &PathStep) -> Option<&dyn Reflect> {
+        None
+    }
+    /// Resolve one validated writable child.
+    fn child_mut(&mut self, _: &PathStep) -> Option<&mut dyn Reflect> {
+        None
+    }
+    /// Visit logical entity references during world cloning and transfers.
+    fn remap(&mut self, _: &dyn Fn(Entity) -> Entity) {}
+}

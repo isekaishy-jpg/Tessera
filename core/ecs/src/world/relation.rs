@@ -30,6 +30,10 @@ pub enum Cleanup {
 
 /// Policy for a directed relation marker. Many-to-many is the default.
 pub trait Relation: Send + Sync + 'static {
+    /// Wire name used when opting into persistence. Override to survive module renames.
+    fn stable_name() -> &'static str {
+        std::any::type_name::<Self>()
+    }
     /// A source has at most one target, stored in a dense column.
     const EXCLUSIVE: bool = false;
     /// Every edge has a matching reverse edge of the same kind.
@@ -41,6 +45,9 @@ pub trait Relation: Send + Sync + 'static {
 /// The exclusive owning hierarchy edge from child to parent.
 pub enum ChildOf {}
 impl Relation for ChildOf {
+    fn stable_name() -> &'static str {
+        "tessera.ChildOf"
+    }
     const EXCLUSIVE: bool = true;
     const CLEANUP: Cleanup = Cleanup::DespawnSource;
 }
@@ -48,6 +55,9 @@ impl Relation for ChildOf {
 /// An exclusive edge from an instance or prefab variant to its definition.
 pub enum InstanceOf {}
 impl Relation for InstanceOf {
+    fn stable_name() -> &'static str {
+        "tessera.InstanceOf"
+    }
     const EXCLUSIVE: bool = true;
 }
 
@@ -144,6 +154,10 @@ impl Notices {
 /// Adapters for world-wide lifecycle operations once the concrete marker is erased.
 #[derive(Clone, Copy)]
 struct Ops {
+    /// Stable wire name used to carry explicit persistence registration with moved edges.
+    name: &'static str,
+    /// Concrete marker behind this graph's wire name.
+    ty: TypeId,
     /// Use shared table keys as the reverse index for prefab definitions.
     prefab: bool,
     /// Install this marker's bookkeeping in another world.
@@ -163,6 +177,8 @@ impl Ops {
     /// Bind one set of marker-specialized operations.
     fn of<R: Relation>() -> Self {
         Self {
+            name: R::stable_name(),
+            ty: TypeId::of::<R>(),
             prefab: TypeId::of::<R>() == TypeId::of::<InstanceOf>(),
             install: World::relation_kind::<R>,
             exclusive: R::EXCLUSIVE,
@@ -271,6 +287,19 @@ impl World {
         notices.publish(self);
         self.flush_observers();
         Ok(true)
+    }
+    /// Install one prevalidated directed edge and update both indices before callbacks.
+    pub(super) fn import_edges<R: Relation>(&mut self, entities: &[Entity], edges: &[(u32, u32)]) {
+        let kind = self.relation_kind::<R>();
+        for &(source, target) in edges {
+            let source = entities[source as usize];
+            let target = entities[target as usize];
+            let mut notices = Notices::default();
+            self.link_one::<R>(kind, source, target, &mut notices);
+            if R::SYMMETRIC && source != target {
+                self.link_one::<R>(kind, target, source, &mut notices);
+            }
+        }
     }
     /// Install one prevalidated directed edge and update both indices before callbacks.
     fn link_one<R: Relation>(

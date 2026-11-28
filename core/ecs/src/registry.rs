@@ -183,6 +183,11 @@ impl Registry {
         Ok(id)
     }
 
+    /// Look up a runtime descriptor by its explicit name.
+    pub(crate) fn dynamic(&self, name: &str) -> Option<ComponentId> {
+        self.dynamic.get(name).copied()
+    }
+
     /// Look up the ID of a previously registered Rust type.
     #[inline]
     pub fn find<T: 'static>(&self) -> Option<ComponentId> {

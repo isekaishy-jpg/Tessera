@@ -54,6 +54,7 @@ impl World {
         copy.tick = self.tick;
         copy.elapsed_ticks = self.elapsed_ticks;
         copy.registry = self.registry.snapshot(id);
+        copy.reflection.clone_from(&self.reflection);
         copy.tables = self.tables.clone();
         copy.tables.counters = crate::WorldCounters {
             tables_created: copy.tables.list.len() as u64,
@@ -102,6 +103,7 @@ impl World {
             .map(|(key, v)| (*key, self.resource_cloners[key](v.as_ref())))
             .collect();
         copy.resource_cloners.clone_from(&self.resource_cloners);
+        copy.remap_resources(&map);
         copy.remappers.clone_from(&self.remappers);
         copy.hooks.clone_from(&self.hooks);
         copy.observers = self.observers.snapshot();

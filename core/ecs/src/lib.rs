@@ -57,12 +57,15 @@
 //! assert_eq!(world.resource::<u32>(), Some(&7));
 //! ```
 
+extern crate self as tessera_ecs;
+
 mod auxiliary;
 mod column;
 mod component;
 mod entity;
 mod family;
 mod identity;
+pub mod reflect;
 mod registry;
 mod shared;
 mod table;
@@ -72,8 +75,10 @@ mod world;
 pub use column::Mut;
 pub use component::{Buffer, Component, EntityRemapper, Storage, StorageError};
 pub use entity::{Entity, Reservation, Uid};
+pub use reflect::{FieldHandle, Quat, Reflect, ReflectError, Schema, Value, Vec3};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};
 pub use shared::{Partition, Shared, TableData};
+pub use tessera_ecs_derive::{Component, Reflect};
 pub use tick::Tick;
 pub use world::relation::{
     CascadeLevel, CascadeLevels, ChildOf, Cleanup, InstanceOf, Related, Relation, Target, Targets,

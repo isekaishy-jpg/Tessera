@@ -90,6 +90,8 @@ struct Entry {
 
 /// An owned variable-shaped bundle for spawning runtime and typed components together.
 pub struct DynamicBundle {
+    /// Catalogue revision when this bundle was opened.
+    revision: u64,
     /// World in which descriptors were resolved.
     world: WorldId,
     /// Checked, distinct values.
@@ -100,6 +102,7 @@ impl DynamicBundle {
     /// Create an empty builder bound to this world's descriptors.
     pub fn new(world: &World) -> Self {
         Self {
+            revision: world.table_revision,
             world: world.id,
             entries: Vec::new(),
         }
@@ -142,6 +145,20 @@ impl DynamicBundle {
         Ok(())
     }
 
+    /// Recheck staged opaque bytes if a schema was attached before the bundle was consumed.
+    fn valid_for(&self, world: &World) -> bool {
+        self.world == world.id
+            && (self.revision == world.table_revision
+                || self.entries.iter().all(|v| {
+                    world.byte_layout(v.id).is_none_or(|layout| {
+                        let bytes = v
+                            .value
+                            .downcast_ref::<Box<[u8]>>()
+                            .expect("byte descriptor");
+                        layout.visit(bytes, None).is_ok()
+                    })
+                }))
+    }
     /// Verify both provenance and uniqueness.
     fn check(&self, world: &World, id: ComponentId) -> Result<(), StorageError> {
         if self.world != world.id || world.registry.get(id).is_none() {
@@ -182,6 +199,11 @@ impl World {
                 actual: bytes.len(),
             });
         }
+        if let Some(layout) = self.byte_layout(id) {
+            layout
+                .visit(bytes, None)
+                .map_err(StorageError::Reflection)?;
+        }
         self.tables
             .register(id.index as usize, factory::<Box<[u8]>>);
         Ok(())
@@ -189,20 +211,19 @@ impl World {
 
     /// Append an opaque value after validation.
     pub(super) fn push_bytes(&mut self, table: u32, id: usize, bytes: Box<[u8]>) {
-        self.tables
+        let values = self
+            .tables
             .values
-            .typed_mut::<Box<[u8]>>(id, table as usize)
-            .push(bytes);
+            .typed_mut::<Box<[u8]>>(id, table as usize);
+        let row = values.len();
+        values.push(bytes);
         let table = &mut self.tables.list[table as usize];
         if table.uniform_spawn != Some(self.tick) {
             table.uniform_spawn = None;
             let pos = table.position(id).unwrap();
-            table.columns[pos].changes.push(
-                table.entities.len() - 1,
-                self.tick,
-                self.tick,
-                self.tick,
-            );
+            table.columns[pos]
+                .changes
+                .push(row, self.tick, self.tick, self.tick);
         }
     }
 
@@ -242,10 +263,9 @@ impl World {
                 .insert(entity, value, self.tick);
             return;
         }
-        self.tables
-            .values
-            .typed_mut::<T>(id, table as usize)
-            .push(value);
+        let values = self.tables.values.typed_mut::<T>(id, table as usize);
+        let row = values.len();
+        values.push(value);
         let table = &mut self.tables.list[table as usize];
         if table.uniform_spawn == Some(self.tick) {
             return;
@@ -253,8 +273,7 @@ impl World {
         table.uniform_spawn = None;
         let pos = table.position(id).unwrap();
         let col = &mut table.columns[pos];
-        col.changes
-            .push(table.entities.len() - 1, self.tick, self.tick, self.tick);
+        col.changes.push(row, self.tick, self.tick, self.tick);
     }
 
     /// Spawn a prefab definition with a complete tuple, hidden from ordinary gameplay queries.
@@ -378,7 +397,7 @@ impl World {
 
     /// Spawn a runtime bundle prepared in this world. A foreign bundle is returned intact.
     pub fn spawn_dynamic(&mut self, bundle: DynamicBundle) -> Result<Entity, DynamicBundle> {
-        if self.id != bundle.world {
+        if !bundle.valid_for(self) {
             return Err(bundle);
         }
         Ok(self.spawn_with_shape(bundle, Shape::default()))
@@ -390,7 +409,7 @@ impl World {
         bundle: DynamicBundle,
         shared: crate::Shared<T>,
     ) -> Result<Entity, DynamicBundle> {
-        if self.id != bundle.world {
+        if !bundle.valid_for(self) {
             return Err(bundle);
         }
         let key = self.intern_shared(shared);

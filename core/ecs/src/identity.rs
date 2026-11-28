@@ -2,9 +2,29 @@
 
 use crate::Uid;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One block amortizes process-wide ID allocation and reverse lookup.
 const SIZE: usize = 256;
+
+/// Next process-local block and occupied imported blocks beyond that frontier.
+static ISSUER: Mutex<(u64, BTreeSet<u64>)> = Mutex::new((1, BTreeSet::new()));
+/// Published import generation. Cached blocks from earlier generations are retired.
+static IMPORTS: AtomicU64 = AtomicU64::new(0);
+
+/// Reserve external IDs only after a complete import has been validated.
+pub(crate) fn import(uids: &[Uid]) {
+    if uids.is_empty() {
+        return;
+    }
+    let mut issuer = ISSUER.lock().unwrap();
+    let first = issuer.0;
+    let pages = uids.iter().map(|uid| uid.get() / SIZE as u64);
+    issuer.1.extend(pages.filter(|&page| page >= first));
+    IMPORTS.fetch_add(1, Ordering::Release);
+}
 
 /// A sequential run needs only its base slot. Irregular assignment materializes the slot map.
 #[derive(Clone)]
@@ -55,6 +75,8 @@ pub(crate) struct Identities {
     other: FxHashMap<u64, Page>,
     /// Next unused UID inside this world's reserved block, or zero before initial allocation.
     cursor: u64,
+    /// Generation of the process block containing cursor.
+    imports: u64,
     /// Total live entities.
     pub(crate) len: usize,
 }
@@ -63,12 +85,33 @@ impl Identities {
     /// Allocate the next fresh ID, reserving a process-unique page on exhaustion.
     #[inline]
     pub(crate) fn allocate(&mut self) -> Uid {
-        if self.cursor.is_multiple_of(SIZE as u64) {
-            self.cursor = Uid::block(SIZE as u64);
+        if self.cursor.is_multiple_of(SIZE as u64)
+            || self.imports != IMPORTS.load(Ordering::Acquire)
+        {
+            self.refill();
         }
         let raw = self.cursor;
         self.cursor += 1;
         Uid::allocated(raw)
+    }
+
+    /// Allocate a page without colliding with an imported identity from any world.
+    #[cold]
+    fn refill(&mut self) {
+        let mut issuer = ISSUER.lock().unwrap();
+        loop {
+            let page = issuer.0;
+            assert!(
+                page < u64::MAX / SIZE as u64,
+                "exhausted ECS stable identities"
+            );
+            issuer.0 += 1;
+            if !issuer.1.remove(&page) {
+                self.cursor = page * SIZE as u64;
+                self.imports = IMPORTS.load(Ordering::Relaxed);
+                return;
+            }
+        }
     }
 
     /// Register a validated UID and slot.
@@ -149,6 +192,7 @@ impl Identities {
             first: self.first,
             other: self.other.clone(),
             cursor: 0,
+            imports: 0,
             len: self.len,
         }
     }
