@@ -1,7 +1,7 @@
 //! Safe binding of distinct table columns and independent stores for one query run.
 
 use super::{QueryAccess, World};
-use crate::auxiliary::Auxiliary;
+use crate::auxiliary::{Auxiliary, Membership};
 use crate::column::Changes;
 use crate::family::Entry;
 use crate::shared::{Data, Interned, Pool};
@@ -183,7 +183,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
     pub(super) fn presence(&self, id: usize) -> Presence<'w> {
         let lease = self.leases.iter().find(|(key, _)| *key == id);
         match lease {
-            Some((_, Some(Lease::ReadAux(store)))) => Presence(Some(store), false),
+            Some((_, Some(Lease::ReadAux(store)))) => Presence(Some(store.membership()), false),
             // A write term is required. Rows missing its value never reach the callback.
             // The lease may already have been taken by an earlier term in this tuple.
             Some(_) => Presence(None, true),
@@ -196,13 +196,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
         &self,
         id: usize,
     ) -> Option<&'w Shared<T>> {
-        let pos = self.keys.binary_search_by_key(&id, |&(key, _)| key).ok()?;
-        let store = self.shared.get(&id)?;
-        Some(
-            (store.as_ref() as &dyn Any)
-                .downcast_ref::<Pool<T>>()?
-                .get(self.keys[pos].1),
-        )
+        shared_value(self.shared, self.keys, id)
     }
 
     /// Resolve an aggregate for the current table.
@@ -210,8 +204,30 @@ impl<'w, 'r> Bindings<'w, 'r> {
         &self,
         _: usize,
     ) -> Option<&'w TableData<T>> {
-        (self.data.get(&TypeId::of::<T>())?.as_ref() as &dyn Any).downcast_ref()
+        table_value(self.data)
     }
+}
+
+/// Resolve an interned shared key in a pinned table signature.
+pub(super) fn shared_value<'w, T: Clone + Eq + Hash + Send + Sync + 'static>(
+    shared: &'w HashMap<usize, Box<dyn Interned>>,
+    keys: &[(usize, usize)],
+    id: usize,
+) -> Option<&'w Shared<T>> {
+    let pos = keys.binary_search_by_key(&id, |&(key, _)| key).ok()?;
+    let store = shared.get(&id)?;
+    Some(
+        (store.as_ref() as &dyn Any)
+            .downcast_ref::<Pool<T>>()?
+            .get(keys[pos].1),
+    )
+}
+
+/// Resolve a table-local aggregate while structural changes are deferred.
+pub(super) fn table_value<T: Clone + Send + Sync + 'static>(
+    data: &HashMap<TypeId, Box<dyn Data>>,
+) -> Option<&TableData<T>> {
+    (data.get(&TypeId::of::<T>())?.as_ref() as &dyn Any).downcast_ref()
 }
 
 /// Bound read source for a single component type.
@@ -223,6 +239,8 @@ pub(super) enum ReadSource<'w, T> {
     Dense(&'w [T]),
     /// Independent component storage.
     Aux(&'w Auxiliary),
+    /// Individual auxiliary reads admitted by the schedule for these rows.
+    Selected(Vec<Option<&'w T>>),
     /// Optional type missing from this table.
     Missing,
 }
@@ -232,6 +250,8 @@ pub struct Write<'w, T>(pub(super) WriteSource<'w, T>);
 
 /// Concrete mutable storage borrow.
 pub(super) enum WriteSource<'w, T> {
+    /// One distinct value and stamp for each logical element of a gathered view.
+    Selected(Vec<(&'w mut T, &'w mut Tick)>, Tick),
     /// Sparse data lent in table row order for safe, disjoint worker chunks.
     Sparse(Vec<(usize, &'w mut T, &'w mut Tick)>, Tick),
     /// Aligned row and stamp slices.
@@ -242,12 +262,13 @@ pub(super) enum WriteSource<'w, T> {
 
 /// Table membership or an immutable auxiliary store for per-entity lookups.
 #[derive(Clone, Copy)]
-pub struct Presence<'w>(Option<&'w Auxiliary>, bool);
+pub struct Presence<'w>(pub(super) Option<Membership<'w>>, pub(super) bool);
 
 impl Presence<'_> {
     /// Check membership at the supplied entity, including sparse and toggle policies.
     pub(super) fn at(self, entity: Entity) -> bool {
-        self.0.map_or(self.1, |store| store.row(entity).is_some())
+        self.0
+            .map_or(self.1, |store| store.positions(entity).is_some())
     }
 
     /// Return a table-wide answer when this term does not need a per-entity lookup.

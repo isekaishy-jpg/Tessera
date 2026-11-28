@@ -9,11 +9,19 @@ use std::collections::HashMap;
 mod bundle;
 mod grouping;
 mod lookup;
+mod observe;
+pub use observe::On;
 mod query;
+mod schedule;
 pub use lookup::Lookup;
 pub use query::{
-    Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Or, Prefab, QueryAccess, QueryData,
-    QueryError, QueryFilter, QueryState, SliceMut, With, Without,
+    Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Or, Prefab, Query, QueryAccess,
+    QueryData, QueryError, QueryFilter, QueryState, SliceMut, With, Without,
+};
+pub use schedule::{
+    Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,
+    RemovedComponents, Res, ResMut, RunFlags, Schedule, ScheduleError, Signals, State,
+    StateMachine, StepCount, SystemTiming, WorldRef, in_state,
 };
 mod slots;
 mod snapshot;
@@ -64,6 +72,8 @@ pub struct World {
     registry: Registry,
     /// Typed singletons.
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// Typed event buffers published at schedule frame boundaries.
+    events: schedule::events::Events,
     /// Explicit policies for cloning resource values.
     resource_cloners: HashMap<TypeId, snapshot::ResourceCloner>,
     /// Typed component entity-field remappers keyed by descriptor index.
@@ -80,8 +90,12 @@ pub struct World {
     auxiliary: rustc_hash::FxHashMap<usize, Auxiliary>,
     /// Value-aware removal callbacks.
     hooks: HashMap<usize, RemovalHook>,
+    /// Reentrant world observers, with publication deferred across bulk mutations.
+    observers: observe::Observers,
     /// Removed entity handles for explicitly observed types.
     removed: HashMap<usize, Vec<Entity>>,
+    /// Generation of the public removal observation window.
+    removal_epoch: u64,
     /// Validated typed tuple layouts.
     plans: rustc_hash::FxHashMap<TypeId, bundle::Plan>,
     /// Most recent tuple layout for consecutive scalar spawns of the same type.
@@ -110,6 +124,7 @@ impl World {
             identities: Default::default(),
             registry: Registry::new(id),
             resources: HashMap::new(),
+            events: Default::default(),
             resource_cloners: HashMap::new(),
             remappers: HashMap::new(),
             tick: Tick::default(),
@@ -118,7 +133,9 @@ impl World {
             shared: HashMap::new(),
             auxiliary: Default::default(),
             hooks: HashMap::new(),
+            observers: Default::default(),
             removed: HashMap::new(),
+            removal_epoch: 0,
             plans: Default::default(),
             last_plan: None,
             single_transfer: None,
@@ -197,6 +214,13 @@ impl World {
 
     /// Destroy a live entity. A stale, foreign or reserved handle has no effect.
     pub fn despawn(&mut self, entity: Entity) -> bool {
+        let removed = self.despawn_inner(entity);
+        self.flush_observers();
+        removed
+    }
+
+    /// Destroy one entity without dispatching a callback inside a larger table traversal.
+    fn despawn_inner(&mut self, entity: Entity) -> bool {
         let Some(live) = self.live(entity) else {
             return false;
         };
@@ -215,6 +239,12 @@ impl World {
         for (id, value) in &detached {
             if let (Some(hook), Some(value)) = (self.hooks.get(id), value) {
                 hook(entity, value.as_ref());
+            }
+        }
+        if self.observers.watches(On::Remove) {
+            detached.sort_unstable_by_key(|item| item.0);
+            for (id, _) in &detached {
+                self.observers.enqueue(*id, On::Remove, entity);
             }
         }
         true

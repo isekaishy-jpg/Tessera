@@ -113,6 +113,7 @@ impl World {
         };
         let mut count = 0;
         let plain_world = self.hooks.is_empty()
+            && self.observers.is_empty()
             && self.removed.is_empty()
             && self.auxiliary.values().all(|s| !s.occupied());
         let matching = self.tables.sharing(id, key).to_vec();
@@ -152,10 +153,11 @@ impl World {
                 continue;
             }
             while let Some(&entity) = self.tables.list[index].entities.last() {
-                self.despawn(entity);
+                self.despawn_inner(entity);
                 count += 1;
             }
         }
+        self.flush_observers();
         count
     }
 

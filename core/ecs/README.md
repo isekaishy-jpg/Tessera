@@ -54,6 +54,49 @@ The partitioned medians ranged from 44.787 to 45.053 ms.
 | Flat | 35.038 ms | 36.4 ms | 5.503 ms | 5.410 ms |
 | Partitioned | 44.938 ms | 45.6 ms | 6.393 ms | 6.380 ms |
 
+## Scheduling
+
+Register ordinary functions with `Schedule::add(&mut world, name, function)`. Their parameters
+declare component and resource access. `Query` supports row iteration, parallel iteration,
+table slices and lookup by entity. `Res` and `ResMut` borrow typed resources. `Local` retains
+private state and `FrameAlloc` lends scratch space for one invocation. `WorldRef` provides shared
+world access. Register an immediate structural operation with `add_exclusive`.
+
+`before` and `after` order named systems or sets. `in_set` adds members, including nested sets.
+`run_if` evaluates a condition at its first applicable member each frame. `with_phases` installs
+the standard phases. `when` and `unless` select runtime flags. `StateMachine` runs exit and enter
+schedules on transitions. `FixedStep::advance` returns the capped step count and interpolation
+fraction for elapsed wall time.
+
+`run` advances the world tick and delivers events, then executes compatible functions in batches.
+Use `set_workers` to cap parallelism and `set_work` to estimate work beyond the first query.
+`run_sequential` uses the same publication boundaries on one thread. A command-created handle
+can be referenced immediately and becomes live during playback. Commands apply in system order
+after the batch. An interruption drops pending payloads. Earlier published mutations persist.
+Replacing the world during an exclusive function or deferred command ends the schedule with
+`ScheduleError::ForeignWorld`. A dynamic spawner reacquires its shared groups in the new world
+and accepts component keys resolved there.
+
+`EventWriter<T>` emits to next frame's `EventReader<T>`. Each `RemovedComponents<T>` parameter
+keeps its own cursor. Insert `Signals::default()` as a resource for deduplicated entity wakeups in
+table and row order. Register `World::observe::<T>` for `On::Add`, `On::Set` or `On::Remove`.
+Observers see published mutations. Nested notifications run in FIFO order. A panicking observer
+discards the remaining notifications and subsequent operations can dispatch again.
+
+`set_profiling(true)` records each system's last and mean execution time and the time spent
+applying deferred outputs. Run `cargo bench -p tessera-ecs --bench schedule` for the 24-system
+partitioned frame, 10,000 observed insertions, and two 600-frame gameplay simulations. The
+partitioned benchmark uses row-parallel matrix and bounds updates. The optional `-- --serial-rows`
+keeps these loops on each system's thread. Each game frame checks entity count and extracted
+state against an independent sequential run.
+
+| Scheduled workload | Median on the reference Windows machine | Limit |
+| --- | ---: | ---: |
+| 24 systems, 100 partitions, 1M entities | 35.052 ms | 35.2 ms |
+| 10k observed insertions | 1.109 ms | 1.3 ms |
+| Game frame, 2k NPCs, 57,683 final entities | 0.237 ms | 0.29 ms |
+| Game frame, 20k NPCs, 82,205 final entities | 1.899 ms | 2.03 ms |
+
 ## Storage benchmark
 
 Run `cargo bench -p tessera-ecs --bench storage` on the reference Windows machine. Append

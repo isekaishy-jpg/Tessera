@@ -1,6 +1,7 @@
 //! Typed fetches for entity rows and contiguous table slices.
 
 use super::binding::{Bindings, Presence, Read, ReadSource, Write, WriteSource};
+use super::system::Grant;
 use super::{Has, QueryAccess, QueryError, World};
 use crate::{Component, Entity, Mut, Shared, Storage, TableData, Tick};
 use std::hash::Hash;
@@ -63,6 +64,9 @@ pub trait QueryData: sealed::Term {
     /// Bind concrete values for a previously matched table.
     #[doc(hidden)]
     fn bind<'w>(p: &Self::Plan, b: &mut Bindings<'w, '_>) -> Self::View<'w>;
+    /// Bind a previously partitioned function-system grant.
+    #[doc(hidden)]
+    fn bind_system<'w>(p: &Self::Plan, g: &mut Grant<'_, 'w>) -> Self::View<'w>;
     /// Fetch one row, skipping missing auxiliary data.
     #[doc(hidden)]
     fn row<'a>(v: &'a mut Self::View<'_>, e: Entity, i: usize) -> Option<Self::Item<'a>>;
@@ -90,6 +94,7 @@ impl<'w, T: Component> Read<'w, T> {
         match &self.0 {
             ReadSource::Dense(values) => values.get(row),
             ReadSource::Aux(store) => store.get(entity),
+            ReadSource::Selected(rows) => rows[row],
             ReadSource::Missing => None,
         }
     }
@@ -105,6 +110,13 @@ impl<'w, T: Component> Read<'w, T> {
                 )
             }
             ReadSource::Aux(store) => (Self(ReadSource::Aux(store)), Self(ReadSource::Aux(store))),
+            ReadSource::Selected(mut rows) => {
+                let right = rows.split_off(mid);
+                (
+                    Self(ReadSource::Selected(rows)),
+                    Self(ReadSource::Selected(right)),
+                )
+            }
             ReadSource::Missing => (Self(ReadSource::Missing), Self(ReadSource::Missing)),
         }
     }
@@ -125,6 +137,9 @@ impl<T: Component> QueryData for &T {
     }
     fn bind<'w>(id: &usize, b: &mut Bindings<'w, '_>) -> Read<'w, T> {
         b.read(*id)
+    }
+    fn bind_system<'w>(id: &usize, g: &mut Grant<'_, 'w>) -> Self::View<'w> {
+        g.read(*id)
     }
     fn row<'a>(v: &'a mut Read<'_, T>, e: Entity, i: usize) -> Option<&'a T> {
         v.at(e, i)
@@ -162,6 +177,9 @@ impl<T: Component> QueryData for Option<&T> {
     }
     fn bind<'w>(id: &usize, b: &mut Bindings<'w, '_>) -> Read<'w, T> {
         b.read(*id)
+    }
+    fn bind_system<'w>(id: &usize, g: &mut Grant<'_, 'w>) -> Self::View<'w> {
+        g.read(*id)
     }
     fn row<'a>(v: &'a mut Read<'_, T>, e: Entity, i: usize) -> Option<Self::Item<'a>> {
         Some(v.at(e, i))
@@ -204,8 +222,15 @@ impl<T: Component> QueryData for &mut T {
     fn bind<'w>(id: &usize, b: &mut Bindings<'w, '_>) -> Write<'w, T> {
         b.write(*id)
     }
+    fn bind_system<'w>(id: &usize, g: &mut Grant<'_, 'w>) -> Self::View<'w> {
+        g.write(*id)
+    }
     fn row<'a>(v: &'a mut Write<'_, T>, e: Entity, i: usize) -> Option<Mut<'a, T>> {
         match &mut v.0 {
+            WriteSource::Selected(rows, now) => {
+                let (value, stamp) = &mut rows[i];
+                Some(Mut::tracked_row(value, stamp, *now))
+            }
             WriteSource::Sparse(slots, now) => {
                 let index = slots.binary_search_by_key(&i, |entry| entry.0).ok()?;
                 let (_, value, stamp) = &mut slots[index];
@@ -262,6 +287,13 @@ impl<T: Component> QueryData for &mut T {
                     Write(WriteSource::Sparse(right, now)),
                 )
             }
+            WriteSource::Selected(mut rows, now) => {
+                let right = rows.split_off(mid);
+                (
+                    Write(WriteSource::Selected(rows, now)),
+                    Write(WriteSource::Selected(right, now)),
+                )
+            }
             WriteSource::Aux(..) => unreachable!("singleton toggle writes stay serial"),
         }
     }
@@ -281,6 +313,7 @@ impl QueryData for Entity {
         true
     }
     fn bind(_: &(), _: &mut Bindings<'_, '_>) {}
+    fn bind_system(_: &(), _: &mut Grant<'_, '_>) {}
     fn row(_: &mut (), e: Entity, _: usize) -> Option<Entity> {
         Some(e)
     }
@@ -319,6 +352,9 @@ impl<T: Component> QueryData for Has<T> {
     fn bind<'w>(id: &usize, b: &mut Bindings<'w, '_>) -> Presence<'w> {
         b.presence(*id)
     }
+    fn bind_system<'w>(id: &usize, g: &mut Grant<'_, 'w>) -> Self::View<'w> {
+        g.presence(*id)
+    }
     fn row(v: &mut Presence<'_>, entity: Entity, _: usize) -> Option<bool> {
         Some(v.at(entity))
     }
@@ -339,7 +375,7 @@ impl<T: Component> QueryData for Has<T> {
 
 /// Implement immutable data shared by all rows in a table.
 macro_rules! table_term {
-    ($ty:ident, $key:expr, $bind:expr, $matches:expr $(, $bound:path)*) => {
+    ($ty:ident, $key:expr, $method:ident, $matches:expr $(, $bound:path)*) => {
         impl<T: Clone + Send + Sync + 'static $(+ $bound)*> sealed::Term for $ty<T> {}
         impl<T: Clone + Send + Sync + 'static $(+ $bound)*> QueryData for $ty<T> {
             type Plan = usize;
@@ -357,7 +393,11 @@ macro_rules! table_term {
             }
 
             fn bind<'w>(id: &usize, bindings: &mut Bindings<'w, '_>) -> Self::View<'w> {
-                ($bind)(bindings, *id)
+                bindings.$method::<T>(*id)
+            }
+
+            fn bind_system<'w>(id:&usize, grant:&mut Grant<'_, 'w>)->Self::View<'w> {
+                grant.$method::<T>(*id)
             }
 
             fn row<'a>(
@@ -392,14 +432,12 @@ macro_rules! table_term {
 table_term!(
     Shared,
     |w: &mut World| w.register::<Shared<T>>().index as usize,
-    Bindings::shared::<T>,
+    shared,
     |id, s: &[(usize, usize)]| s.binary_search_by_key(&id, |x| x.0).is_ok(),
     Eq,
     Hash
 );
-table_term!(TableData, |_: &mut World| 0, Bindings::data::<T>, |_, _| {
-    true
-});
+table_term!(TableData, |_: &mut World| 0, data, |_, _| { true });
 
 /// Keep single and paired dense projections on the standard slice iterator's zip/fold path.
 macro_rules! dense_tuple_iter {
@@ -436,6 +474,10 @@ macro_rules! tuple {
 
             fn bind<'w>(plan: &Self::Plan, bindings: &mut Bindings<'w, '_>) -> Self::View<'w> {
                 ($($ty::bind(&plan.$pos, bindings),)+)
+            }
+
+            fn bind_system<'w>(plan:&Self::Plan, grant:&mut Grant<'_, 'w>)->Self::View<'w> {
+                ($($ty::bind_system(&plan.$pos, grant),)+)
             }
 
             fn row<'a>(

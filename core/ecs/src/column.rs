@@ -2,13 +2,85 @@
 
 use crate::Tick;
 use std::any::Any;
+use std::any::TypeId;
 use std::ops::{Deref, DerefMut};
+use std::ptr::NonNull;
+
+/// Erased location of a pinned component allocation, captured before a schedule batch starts.
+#[derive(Clone, Copy)]
+pub(crate) struct BufferPtr {
+    /// Aligned pointer to the first element, dangling only for empty or zero-sized allocations.
+    data: NonNull<u8>,
+    /// Concrete element type of the vector.
+    ty: TypeId,
+    /// Initialized elements in the pinned allocation.
+    len: usize,
+    /// Whether the pointer came from an exclusive allocation borrow.
+    writable: bool,
+}
+
+impl BufferPtr {
+    /// Capture the pointer without creating a reference to every element.
+    pub(crate) fn read<T: Send + Sync + 'static>(values: &[T]) -> Self {
+        Self {
+            data: NonNull::from(values).cast(),
+            ty: TypeId::of::<T>(),
+            len: values.len(),
+            writable: false,
+        }
+    }
+
+    /// Capture an exclusive allocation once before distributing disjoint grants.
+    pub(crate) fn write<T: Send + Sync + 'static>(values: &mut [T]) -> Self {
+        let len = values.len();
+        Self {
+            data: NonNull::from(values).cast(),
+            ty: TypeId::of::<T>(),
+            len,
+            writable: true,
+        }
+    }
+
+    /// Borrow an in-bounds range of a pinned allocation.
+    ///
+    /// # Safety
+    /// The allocation must live throughout the resulting borrow. No write grant may cover
+    /// these elements during that time.
+    pub(crate) unsafe fn slice<'a, T: 'static>(self, start: usize, len: usize) -> &'a [T] {
+        assert_eq!(self.ty, TypeId::of::<T>());
+        assert!(start <= self.len && len <= self.len - start);
+        // SAFETY: the tag and bounds were checked and the caller pins and shares this range.
+        unsafe { std::slice::from_raw_parts(self.data.cast::<T>().as_ptr().add(start), len) }
+    }
+
+    /// Borrow a validated exclusive subrange.
+    ///
+    /// # Safety
+    /// The allocation must live throughout the borrow. No other reference may overlap the
+    /// bytes of the returned range. The original exclusive grant must admit these writes.
+    pub(crate) unsafe fn slice_mut<'a, T: 'static>(self, start: usize, len: usize) -> &'a mut [T] {
+        assert!(self.writable);
+        assert_eq!(self.ty, TypeId::of::<T>());
+        assert!(start <= self.len && len <= self.len - start);
+        // SAFETY: type, mutability and bounds were checked; the caller owns the indicated bytes.
+        unsafe { std::slice::from_raw_parts_mut(self.data.cast::<T>().as_ptr().add(start), len) }
+    }
+}
+
+// SAFETY: constructors admit only Send + Sync values. Dereference still requires a pinned grant.
+unsafe impl Send for BufferPtr {}
+// SAFETY: sharing a descriptor cannot grant access to the underlying elements.
+unsafe impl Sync for BufferPtr {}
 
 /// Owned component crossing an erased API boundary.
 pub(crate) type Owned = Box<dyn Any + Send + Sync>;
 
 /// A vector whose element type is fixed for the lifetime of a component descriptor.
 pub(crate) trait Values: Any + Send + Sync {
+    /// Capture the current initialized allocation for a structurally pinned read-only batch.
+    fn read_buffer(&self) -> BufferPtr;
+    /// Capture the current allocation before an exclusive batch partition.
+    fn write_buffer(&mut self) -> BufferPtr;
     /// Whether clearing this column could invoke a user destructor.
     fn needs_drop(&self) -> bool;
     /// Drop all rows while retaining the allocation.
@@ -30,6 +102,12 @@ pub(crate) trait Values: Any + Send + Sync {
 }
 
 impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
+    fn read_buffer(&self) -> BufferPtr {
+        BufferPtr::read(self)
+    }
+    fn write_buffer(&mut self) -> BufferPtr {
+        BufferPtr::write(self)
+    }
     fn needs_drop(&self) -> bool {
         std::mem::needs_drop::<T>()
     }

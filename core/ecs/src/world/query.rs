@@ -11,6 +11,8 @@ mod binding;
 mod data;
 mod execution;
 mod filter;
+pub(in crate::world) mod system;
+pub use system::Query;
 #[cfg(test)]
 #[path = "../../tests/boundaries/query_ticks.rs"]
 mod tick_tests;
@@ -103,6 +105,24 @@ impl QueryAccess {
     pub fn reads(&self, component: ComponentId) -> bool {
         let id = component.index as usize;
         component.world == self.world && (self.reads.contains(&id) || self.stamps.contains(&id))
+    }
+
+    /// Whether row membership remains stable while systems change component values.
+    pub(in crate::world) fn stable_selection(&self) -> bool {
+        self.stamps.is_empty()
+    }
+
+    /// Whether any projected value is exclusive.
+    pub(in crate::world) fn has_writes(&self) -> bool {
+        !self.writes.is_empty()
+    }
+
+    /// Actual value types whose selected rows may not be borrowed simultaneously.
+    pub(in crate::world) fn value_overlap(&self, other: &Self) -> bool {
+        self.writes
+            .iter()
+            .any(|id| other.reads.contains(id) || other.writes.contains(id))
+            || other.writes.iter().any(|id| self.reads.contains(id))
     }
 
     /// True for an exclusive value borrow of this descriptor.

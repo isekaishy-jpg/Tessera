@@ -1,6 +1,6 @@
 //! Component operations sharing the world's slot and table lifecycle.
 
-use super::{Live, World};
+use super::{Live, On, World};
 use crate::auxiliary::Auxiliary;
 use crate::column::{Changes, Mut, Owned};
 use crate::table::{Location, factory};
@@ -36,6 +36,10 @@ impl World {
         }
         if let Some(hook) = self.hooks.get(&id) {
             hook(entity, value);
+        }
+        if !self.observers.is_empty() {
+            self.observers.enqueue(id, On::Remove, entity);
+            self.flush_observers();
         }
     }
 
@@ -88,13 +92,17 @@ impl World {
         entity: Entity,
         value: T,
     ) -> Result<Option<T>, StorageError> {
-        let previous = self.insert_value(entity, value)?;
+        let (id, previous) = self.insert_value(entity, value)?;
         if !self.hooks.is_empty()
             && let Some(old) = &previous
-            && let Some(id) = self.registry.find::<T>()
-            && let Some(hook) = self.hooks.get(&(id.index as usize))
+            && let Some(hook) = self.hooks.get(&id)
         {
             hook(entity, old);
+        }
+        if !self.observers.is_empty() {
+            let event = if previous.is_some() { On::Set } else { On::Add };
+            self.observers.enqueue(id, event, entity);
+            self.flush_observers();
         }
         Ok(previous)
     }
@@ -105,28 +113,29 @@ impl World {
         &mut self,
         entity: Entity,
         value: T,
-    ) -> Result<Option<T>, StorageError> {
+    ) -> Result<(usize, Option<T>), StorageError> {
         let from = self
             .live(entity)
             .ok_or(StorageError::MissingEntity(entity))?
             .location;
-        if T::STORAGE != Storage::Dense {
-            if let Some(id) = self.registry.find::<T>()
-                && let Some(store) = self.auxiliary.get_mut(&(id.index as usize))
-            {
-                return Ok(store.insert(entity, value, self.tick));
+        if let Some(id) = self.registry.find::<T>().map(|c| c.index as usize) {
+            if T::STORAGE == Storage::Dense {
+                if let Some(mut old) = self.dense_mut::<T>(from, id) {
+                    return Ok((id, Some(std::mem::replace(&mut *old, value))));
+                }
+            } else if let Some(store) = self.auxiliary.get_mut(&id) {
+                return Ok((id, store.insert(entity, value, self.tick)));
             }
-            let id = self.prepare::<T>()?;
-            return Ok(self
+        }
+        let id = self.prepare::<T>()?;
+        if T::STORAGE != Storage::Dense {
+            let old = self
                 .auxiliary
                 .get_mut(&id)
                 .unwrap()
-                .insert(entity, value, self.tick));
+                .insert(entity, value, self.tick);
+            return Ok((id, old));
         }
-        if let Some(mut old) = self.get_mut::<T>(entity) {
-            return Ok(Some(std::mem::replace(&mut *old, value)));
-        }
-        let id = self.prepare::<T>()?;
         let dest = self.tables.edge(from.table, id, self.tick);
         let (at, swapped, removed) = self.tables.migrate(entity, from, dest, self.tick);
         debug_assert!(removed.is_none());
@@ -141,7 +150,7 @@ impl World {
         column
             .changes
             .push(at.row as usize, self.tick, self.tick, self.tick);
-        Ok(None)
+        Ok((id, None))
     }
 
     /// Borrow a value on a live entity.
@@ -167,6 +176,12 @@ impl World {
         if T::STORAGE != Storage::Dense {
             return self.auxiliary.get_mut(&id)?.get_mut(entity, self.tick);
         }
+        self.dense_mut(at, id)
+    }
+
+    /// Borrow a dense component after resolving its live location and descriptor.
+    #[inline]
+    fn dense_mut<T: Component>(&mut self, at: Location, id: usize) -> Option<Mut<'_, T>> {
         let table = &mut self.tables.list[at.table as usize];
         let pos = table.position(id)?;
         table.uniform_spawn = None;
@@ -230,6 +245,7 @@ impl World {
 
     /// Advance the removal observation window for all tracked types.
     pub fn clear_removed(&mut self) {
+        self.removal_epoch = self.removal_epoch.wrapping_add(1);
         self.removed.values_mut().for_each(Vec::clear);
     }
 

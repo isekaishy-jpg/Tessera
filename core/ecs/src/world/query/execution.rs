@@ -188,6 +188,101 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         Some(tables)
     }
 
+    /// Apply table predicates and any smallest-set sparse driver without borrowing values.
+    #[inline(always)]
+    fn select(
+        &self,
+        w: &World,
+        i: usize,
+        candidates: &mut Option<FxHashMap<usize, Vec<usize>>>,
+    ) -> Option<Rows> {
+        let entities = &w.tables.list[i].entities;
+        if entities.is_empty() {
+            return None;
+        }
+        let class = F::table(&self.filter, w, i, self.last);
+        if class == Match::None {
+            return None;
+        }
+        let rows = if let Some(groups) = candidates {
+            let mut rows = groups.remove(&i)?;
+            if class == Match::Rows {
+                let accepts = F::rows(&self.filter, w, i, self.last);
+                rows.retain(|&r| accepts(r));
+            }
+            Rows::Some(rows)
+        } else if class == Match::All {
+            Rows::All
+        } else {
+            let accepts = F::rows(&self.filter, w, i, self.last);
+            Rows::Some((0..entities.len()).filter(|&r| accepts(r)).collect())
+        };
+        if matches!(&rows,Rows::Some(rows) if rows.is_empty()) {
+            return None;
+        }
+        Some(rows)
+    }
+
+    /// Freeze the exact readable or writable ranges before parallel batch publication.
+    pub(in crate::world) fn selection(
+        &mut self,
+        world: &World,
+    ) -> Result<super::system::Selection, QueryError> {
+        self.refresh(world)?;
+        let mut selected = super::system::Selection::new(self.tables.len());
+        let mut candidates = self.candidates(world);
+        let required_aux: Vec<_> = self
+            .access
+            .required
+            .iter()
+            .filter_map(|k| world.auxiliary.get(k))
+            .collect();
+        for &table in &self.tables {
+            if candidates.is_none() {
+                let entities = &world.tables.list[table].entities;
+                if entities.is_empty() {
+                    continue;
+                }
+                let class = F::table(&self.filter, world, table, self.last);
+                if class == Match::None {
+                    continue;
+                }
+                if class == Match::All && required_aux.is_empty() {
+                    selected.push(table, 0..entities.len());
+                } else {
+                    let accepts = F::rows(&self.filter, world, table, self.last);
+                    selected.select_rows(table, entities.len(), |i| {
+                        (class == Match::All || accepts(i))
+                            && required_aux.iter().all(|s| s.row(entities[i]).is_some())
+                    });
+                }
+                continue;
+            }
+            let Some(mut rows) = self.select(world, table, &mut candidates) else {
+                continue;
+            };
+            let entities = &world.tables.list[table].entities;
+            if !required_aux.is_empty() {
+                let eligible =
+                    |row: usize| required_aux.iter().all(|s| s.row(entities[row]).is_some());
+                match &mut rows {
+                    Rows::All => {
+                        rows = Rows::Some((0..entities.len()).filter(|&r| eligible(r)).collect())
+                    }
+                    Rows::Some(indices) => indices.retain(|&r| eligible(r)),
+                }
+            }
+            rows.ranges(entities.len(), |range| selected.push(table, range));
+        }
+        Ok(selected)
+    }
+
+    /// Advance a successfully published scheduled invocation's independent cursor.
+    pub(in crate::world) fn observed(&mut self, tick: Tick, elapsed: u64) {
+        self.last = tick;
+        self.last_elapsed = elapsed;
+    }
+
     /// Apply table predicates and row-level filters before binding mutable fetches.
     #[inline(always)]
     fn visit_tables(
@@ -199,37 +294,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         self.refresh(w)?;
         let mut candidates = self.candidates(w);
         for &i in &self.tables {
-            let entities = &w.tables.list[i].entities;
-            if entities.is_empty() {
+            let Some(rows) = self.select(w, i, &mut candidates) else {
                 continue;
-            }
-            let class = F::table(&self.filter, w, i, self.last);
-            if class == Match::None {
-                continue;
-            }
-            let rows = if let Some(groups) = &mut candidates {
-                let Some(mut rows) = groups.remove(&i) else {
-                    continue;
-                };
-                if class == Match::Rows {
-                    rows.retain(|&r| F::row(&self.filter, w, entities[r], self.last));
-                }
-                Rows::Some(rows)
-            } else if class == Match::All {
-                Rows::All
-            } else {
-                Rows::Some(
-                    entities
-                        .iter()
-                        .enumerate()
-                        .filter(|&(_, &e)| F::row(&self.filter, w, e, self.last))
-                        .map(|(r, _)| r)
-                        .collect(),
-                )
             };
-            if matches!(&rows,Rows::Some(rows) if rows.is_empty()) {
-                continue;
-            }
             let candidates = match &rows {
                 Rows::Some(rows) if parallel => Some(rows.as_slice()),
                 _ => None,
@@ -310,7 +377,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let Some(live) = w.live(e) else { continue };
             let at = live.location;
             let t = at.table as usize;
-            if self.tables.binary_search(&t).is_err() || !F::row(&self.filter, w, e, self.last) {
+            if self.tables.binary_search(&t).is_err()
+                || !F::rows(&self.filter, w, t, self.last)(at.row as usize)
+            {
                 continue;
             }
             let (mut bindings, _) = Bindings::new(w, t, &self.access, None);

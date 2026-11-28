@@ -104,6 +104,7 @@ impl World {
         copy.resource_cloners.clone_from(&self.resource_cloners);
         copy.remappers.clone_from(&self.remappers);
         copy.hooks.clone_from(&self.hooks);
+        copy.observers = self.observers.snapshot();
         copy.removed = self.removed.keys().map(|&k| (k, Vec::new())).collect();
         Ok(copy)
     }

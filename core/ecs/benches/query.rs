@@ -5,46 +5,9 @@ use common::*;
 use std::{hint::black_box, time::Instant};
 use tessera_ecs::{Disabled, QueryState, World};
 
-/// Bounds center and radius.
-type Bounds = Field<[f32; 4], 3>;
-/// Cell index.
-type Cell = Field<u32, 4>;
-/// Per-axis velocity.
-type Velocity = Field<[f32; 3], 5>;
-/// Light color and range.
-type Light = Field<[f32; 4], 6>;
-/// Per-cell physics body index.
-type Body = Field<u32, 7>;
-/// Script asset index.
-type Script = Field<u32, 8>;
-
-/// Independent expected sum for one repetition of the eight queries.
-fn expected(specs: &[Spec]) -> f64 {
-    specs
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let p = s.pose.0;
-            let mut sum = f64::from(p[0]) + f64::from(p[7]) + (i / CELL) as f64;
-            if s.flags & 1 != 0 {
-                sum += f64::from(s.mesh.0[0]) + f64::from(p[7]);
-            }
-            if s.flags & 2 != 0 {
-                sum += 1.0;
-            }
-            if s.flags & 4 != 0 {
-                sum += 10.0 + f64::from(p[1]);
-            }
-            if s.flags & 8 != 0 {
-                sum += (i % CELL) as f64 + f64::from(p[2]);
-            }
-            if s.flags & 16 != 0 {
-                sum += ((i % CELL) % 31) as f64;
-            }
-            sum
-        })
-        .sum()
-}
+#[path = "common/frame.rs"]
+mod frame;
+use frame::*;
 
 /// Median, preserving the measured observations for the report.
 fn median(samples: &[f64]) -> f64 {
@@ -74,7 +37,7 @@ fn update(w: &mut World, q: &mut QueryState<(&Pose, &mut Matrix)>) -> (Vec<f64>,
 /// Execute the serial workload with an independent correctness oracle.
 fn measure(partitioned: bool) -> bool {
     let specs = prototypes();
-    let expected = expected(&specs) * 3.0;
+    let expected = expected(&specs).iter().sum::<f64>() * 3.0;
     let mut world = World::new();
     let mut entities = Vec::new();
     for (cell, chunk) in specs.chunks_exact(CELL).enumerate() {

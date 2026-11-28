@@ -20,6 +20,11 @@ harness = false
 name = "query"
 harness = false
 
+[[bench]]
+name = "schedule"
+harness = false
+
 [dependencies]
+bumpalo = "3.20.4"
 rustc-hash = "2"
 smallvec = { version = "1.15.1", features = ["const_generics"] }

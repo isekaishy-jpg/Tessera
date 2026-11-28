@@ -62,8 +62,14 @@ impl Pending for Bytes {
 /// Assemble and publish runtime-selected shapes without allocating one box per component per row.
 /// Resolving keys once amortizes metadata lookup across a scene or script batch.
 pub struct DynamicSpawner<'a> {
-    /// Exclusive world borrow pins tables and shared group keys across the batch.
+    /// Exclusive world borrow permits structural publication and observer callbacks.
     world: &'a mut World,
+    /// Provenance of the cached descriptor indices.
+    origin: crate::entity::WorldId,
+    /// Compaction by an observer invalidates cached table and shared key indices.
+    revision: u64,
+    /// Owned shared group values for reinterning after a callback compacts the world.
+    regroup: Vec<(usize, GroupResolver)>,
     /// One reusable typed cell per registered descriptor.
     slots: Vec<Option<Box<dyn Pending>>>,
     /// Pending descriptors in insertion order.
@@ -78,10 +84,16 @@ pub struct DynamicSpawner<'a> {
     shapes: rustc_hash::FxHashMap<u64, u32>,
 }
 
+/// Restore an owned shared grouping value after its old table was retired.
+type GroupResolver = Box<dyn Fn(&mut World) -> (usize, usize) + Send + Sync>;
+
 impl World {
     /// Prepare a reusable variable-shape spawn stream.
     pub fn dynamic_spawner(&mut self) -> DynamicSpawner<'_> {
         DynamicSpawner {
+            origin: self.id,
+            revision: self.table_revision,
+            regroup: Vec::new(),
             world: self,
             slots: Vec::new(),
             active: Vec::new(),
@@ -107,6 +119,9 @@ impl DynamicSpawner<'_> {
     /// Create per-type staging storage on first use.
     #[inline]
     fn slot<T: Component>(&mut self, id: usize) -> &mut Option<T> {
+        if self.origin != self.world.id {
+            self.refresh_group();
+        }
         if self.slots.len() <= id {
             self.slots.resize_with(id + 1, || None);
         }
@@ -137,6 +152,9 @@ impl DynamicSpawner<'_> {
     /// Stage one opaque runtime component by its world-local descriptor.
     pub fn write_bytes(&mut self, id: ComponentId, bytes: &[u8]) -> Result<(), StorageError> {
         self.world.prepare_bytes(id, bytes)?;
+        if self.origin != self.world.id {
+            self.refresh_group();
+        }
         let index = id.index as usize;
         if self.slots.len() <= index {
             self.slots.resize_with(index + 1, || None);
@@ -168,13 +186,44 @@ impl DynamicSpawner<'_> {
 
     /// Set or replace a shared key for subsequent spawns.
     pub fn group<T: Clone + Send + Sync + Hash + Eq + 'static>(&mut self, value: Shared<T>) {
+        self.refresh_group();
+        let pinned = (!self.world.observers.is_empty()).then(|| value.clone());
         let (id, key) = self.world.intern_shared(value);
         match self.group.binary_search_by_key(&id, |&(c, _)| c) {
             Ok(p) if self.group[p].1 == key => return,
             Ok(p) => self.group[p].1 = key,
             Err(p) => self.group.insert(p, (id, key)),
         }
+        if let Some(value) = pinned {
+            self.regroup.retain(|(old, _)| *old != id);
+            self.regroup.push((
+                id,
+                Box::new(move |world| world.intern_shared(value.clone())),
+            ));
+        }
         self.shapes.clear();
+    }
+
+    /// Rebuild just the grouping keys and table cache when an observer compacted the world.
+    #[inline]
+    fn refresh_group(&mut self) {
+        let replaced = self.origin != self.world.id;
+        if replaced || self.revision != self.world.table_revision {
+            if replaced {
+                self.clear();
+                self.slots.clear();
+            }
+            self.group.clear();
+            for (id, bind) in &mut self.regroup {
+                let pair = bind(self.world);
+                *id = pair.0;
+                self.group.push(pair);
+            }
+            self.group.sort_unstable();
+            self.shapes.clear();
+            self.revision = self.world.table_revision;
+            self.origin = self.world.id;
+        }
     }
 
     /// Discard staged component values, preserving the grouping and allocated storage.
@@ -191,6 +240,7 @@ impl DynamicSpawner<'_> {
 
     /// Publish one row and return its live entity. The next row starts empty.
     pub fn spawn(&mut self) -> Entity {
+        self.refresh_group();
         let cached = self
             .small
             .then(|| self.shapes.get(&self.mask).copied())
@@ -221,6 +271,8 @@ impl DynamicSpawner<'_> {
         }
         self.mask = 0;
         self.small = true;
+        self.world.observe_spawn(entity);
+        self.world.flush_observers();
         entity
     }
 }

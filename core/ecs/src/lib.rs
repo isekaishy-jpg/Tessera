@@ -33,6 +33,29 @@
 //! movement.each(&mut world, |(mut p, v)| p.0 += v.0).unwrap();
 //! assert_eq!(world.lookup::<Position>().get(e).unwrap().0, 7);
 //! ```
+//!
+//! Schedule a typed function after deferred entity creation.
+//!
+//! ```
+//! use tessera_ecs::{Commands, Component, Query, ResMut, Schedule, World};
+//!
+//! #[derive(Clone)]
+//! struct Score(u32);
+//! impl Component for Score {}
+//!
+//! let mut world = World::new();
+//! world.insert_resource(0u32);
+//! let mut schedule = Schedule::new();
+//! schedule.add(&mut world, "spawn", |commands: &mut Commands<'_>| {
+//!     commands.spawn((Score(7),));
+//! }).unwrap();
+//! schedule.add(&mut world, "sum", |mut q: Query<'_, &Score>, mut total: ResMut<'_, u32>| {
+//!     q.each(|score| *total += score.0);
+//! }).unwrap();
+//! schedule.after("sum", "spawn").unwrap();
+//! schedule.run(&mut world).unwrap();
+//! assert_eq!(world.resource::<u32>(), Some(&7));
+//! ```
 
 mod auxiliary;
 mod column;
@@ -54,6 +77,11 @@ pub use shared::{Partition, Shared, TableData};
 pub use tick::Tick;
 pub use world::{
     Added, Bundle, Changed, ComponentKey, Disabled, DynamicBundle, DynamicSpawner, Enabled, Has,
-    IncludeDisabled, Lookup, Or, Prefab, QueryAccess, QueryData, QueryError, QueryFilter,
-    QueryState, SliceMut, With, Without, World, WorldCounters,
+    IncludeDisabled, Lookup, On, Or, Prefab, Query, QueryAccess, QueryData, QueryError,
+    QueryFilter, QueryState, SliceMut, With, Without, World, WorldCounters,
+};
+pub use world::{
+    Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,
+    RemovedComponents, Res, ResMut, RunFlags, Schedule, ScheduleError, Signals, State,
+    StateMachine, StepCount, SystemTiming, WorldRef, in_state,
 };

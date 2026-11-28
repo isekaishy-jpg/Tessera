@@ -267,7 +267,28 @@ impl World {
         }
         let entity = self.spawn_at(plan.table);
         bundle.write(self, entity, plan);
+        self.observe_spawn(entity);
+        self.flush_observers();
         Ok(entity)
+    }
+
+    /// Publish a command's reserved handle directly with its validated bundle.
+    pub(super) fn spawn_reserved<B: Bundle>(
+        &mut self,
+        ticket: crate::Reservation,
+        bundle: B,
+    ) -> Result<(), StorageError> {
+        let entity = ticket.entity();
+        if entity.world != self.id {
+            return Err(StorageError::MissingEntity(entity));
+        }
+        let plan = self.bundle_plan::<B>()?;
+        self.activate(entity, plan.table);
+        ticket.commit();
+        bundle.write(self, entity, plan);
+        self.observe_spawn(entity);
+        self.flush_observers();
+        Ok(())
     }
 
     /// Grow a busy tuple's columns together, reducing copies while the table is filling.
@@ -320,7 +341,9 @@ impl World {
             let entity = self.spawn_at(plan.table);
             bundle.write(self, entity, plan);
             entities.push(entity);
+            self.observe_spawn(entity);
         }
+        self.flush_observers();
         Ok(entities)
     }
 
@@ -366,6 +389,8 @@ impl World {
         for e in bundle.entries {
             (e.write)(self, entity, dest, e.id.index as usize, e.value);
         }
+        self.observe_spawn(entity);
+        self.flush_observers();
         entity
     }
 

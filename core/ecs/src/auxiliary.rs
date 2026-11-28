@@ -1,6 +1,6 @@
 //! Independent sparse sets and packed toggle tags.
 
-use crate::column::{Changes, Mut, Owned, Values};
+use crate::column::{BufferPtr, Changes, Mut, Owned, Values};
 use crate::{Component, Entity, Storage, Tick};
 use std::any::Any;
 
@@ -36,7 +36,87 @@ pub(crate) enum Auxiliary {
     Toggle(Toggles),
 }
 
+/// Immutable membership index retained for one batch with structural writes deferred.
+#[derive(Clone, Copy)]
+pub(crate) enum Membership<'w> {
+    /// Value position plus one for each entity slot.
+    Sparse(&'w [usize]),
+    /// Per-entity bits with one shared zero-sized representative.
+    Toggle(&'w [u64]),
+}
+
+impl Membership<'_> {
+    /// Return the value position and the independently tracked stamp position.
+    pub(crate) fn positions(self, entity: Entity) -> Option<(usize, usize)> {
+        let slot = entity.index as usize;
+        match self {
+            Self::Sparse(indices) => {
+                let row = indices.get(slot)?.checked_sub(1)?;
+                Some((row, row))
+            }
+            Self::Toggle(bits) => {
+                (bits.get(slot / 64)? & (1 << (slot % 64)) != 0).then_some((0, slot))
+            }
+        }
+    }
+}
+
+/// Three disjoint parts of an independent store for the duration of a batch.
+#[derive(Clone, Copy)]
+pub(crate) struct AuxBuffer<'w> {
+    /// Stable mapping from entity to row.
+    pub(crate) members: Membership<'w>,
+    /// Real initialized component values.
+    pub(crate) values: BufferPtr,
+    /// Writable stamps only when a batch declares a write.
+    pub(crate) stamps: Option<BufferPtr>,
+}
+
 impl Auxiliary {
+    /// Borrow membership separately from values and row stamps.
+    pub(crate) fn membership(&self) -> Membership<'_> {
+        match self {
+            Self::Sparse(s) => Membership::Sparse(&s.indices),
+            Self::Toggle(t) => Membership::Toggle(&t.bits),
+        }
+    }
+    /// Project immutable storage without an exclusive world borrow.
+    pub(crate) fn read_buffer(&self) -> AuxBuffer<'_> {
+        let (members, values) = match self {
+            Self::Sparse(s) => (Membership::Sparse(&s.indices), s.values.read_buffer()),
+            Self::Toggle(t) => (Membership::Toggle(&t.bits), t.value.read_buffer()),
+        };
+        AuxBuffer {
+            members,
+            values,
+            stamps: None,
+        }
+    }
+
+    /// Pin underlying values and independent row stamps before lending any writer a row.
+    pub(crate) fn write_buffer(&mut self, now: Tick) -> AuxBuffer<'_> {
+        let (members, values, changes, len) = match self {
+            Self::Sparse(s) => (
+                Membership::Sparse(&s.indices),
+                s.values.write_buffer(),
+                &mut s.changes,
+                s.slots.len(),
+            ),
+            Self::Toggle(t) => (
+                Membership::Toggle(&t.bits),
+                t.value.write_buffer(),
+                &mut t.changes,
+                t.bits.len() * 64,
+            ),
+        };
+        changes.latest = now;
+        let stamps = Some(BufferPtr::write(changes.written.rows_mut(len)));
+        AuxBuffer {
+            members,
+            values,
+            stamps,
+        }
+    }
     /// Lend disjoint sparse values and stamps in table row order to parallel workers.
     pub(crate) fn sparse_writes<T: Component>(
         &mut self,

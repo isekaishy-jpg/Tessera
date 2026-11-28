@@ -1,7 +1,7 @@
 //! Table and row predicates for typed queries.
 
 use super::{QueryAccess, QueryError, World};
-use crate::{Component, Entity, Storage, Tick};
+use crate::{Component, Storage, Tick};
 use std::marker::PhantomData;
 
 /// Require component membership.
@@ -67,6 +67,9 @@ pub trait QueryFilter: sealed::Filter {
     /// Prepared predicate state.
     #[doc(hidden)]
     type Plan;
+    /// Whether table signatures alone determine row membership.
+    #[doc(hidden)]
+    const TABLE_ONLY: bool = false;
     /// Opt-in to disabled and prefab tables.
     #[doc(hidden)]
     const INCLUDE: bool = false;
@@ -76,9 +79,14 @@ pub trait QueryFilter: sealed::Filter {
     /// Test a whole table before examining its rows.
     #[doc(hidden)]
     fn table(p: &Self::Plan, w: &World, t: usize, last: Tick) -> Match;
-    /// Test an individual live entity.
+    /// Bind the table once before checking individual row offsets.
     #[doc(hidden)]
-    fn row(p: &Self::Plan, w: &World, e: Entity, last: Tick) -> bool;
+    fn rows<'a>(
+        p: &'a Self::Plan,
+        w: &'a World,
+        table: usize,
+        last: Tick,
+    ) -> impl Fn(usize) -> bool + 'a;
 }
 
 /// Empty filters accept every otherwise eligible row.
@@ -88,14 +96,15 @@ macro_rules! all {
         impl QueryFilter for $ty {
             type Plan = ();
             const INCLUDE: bool = $include;
+            const TABLE_ONLY: bool = true;
             fn plan(_: &mut World, _: &mut QueryAccess, _: bool) -> Result<(), QueryError> {
                 Ok(())
             }
             fn table(_: &(), _: &World, _: usize, _: Tick) -> Match {
                 Match::All
             }
-            fn row(_: &(), _: &World, _: Entity, _: Tick) -> bool {
-                true
+            fn rows<'a>(_: &'a (), _: &'a World, _: usize, _: Tick) -> impl Fn(usize) -> bool + 'a {
+                |_| true
             }
         }
     };
@@ -131,22 +140,13 @@ fn presence<T: Component>(id: usize, w: &World, t: usize) -> Match {
     }
 }
 
-/// Test membership for dense or auxiliary data.
-fn has<T: Component>(id: usize, w: &World, e: Entity) -> bool {
-    if T::STORAGE == Storage::Dense {
-        let at = w.live(e).unwrap().location;
-        w.tables.list[at.table as usize].position(id).is_some()
-    } else {
-        w.auxiliary[&id].row(e).is_some()
-    }
-}
-
 /// Generate the component-membership predicates.
 macro_rules! member {
     ($ty:ident,$negative:expr,$toggle:expr) => {
         impl<T: Component> sealed::Filter for $ty<T> {}
         impl<T: Component> QueryFilter for $ty<T> {
             type Plan = usize;
+            const TABLE_ONLY: bool = matches!(T::STORAGE, Storage::Dense);
             fn plan(
                 w: &mut World,
                 a: &mut QueryAccess,
@@ -172,8 +172,23 @@ macro_rules! member {
                 let state = presence::<T>(*p, w, t);
                 if $negative { state.invert() } else { state }
             }
-            fn row(p: &usize, w: &World, e: Entity, _: Tick) -> bool {
-                has::<T>(*p, w, e) != $negative
+            fn rows<'a>(
+                p: &'a usize,
+                w: &'a World,
+                t: usize,
+                _: Tick,
+            ) -> impl Fn(usize) -> bool + 'a {
+                let table = &w.tables.list[t];
+                let dense = table.position(*p).is_some();
+                let auxiliary = w.auxiliary.get(p);
+                move |i| {
+                    let present = if T::STORAGE == Storage::Dense {
+                        dense
+                    } else {
+                        auxiliary.is_some_and(|a| a.row(table.entities[i]).is_some())
+                    };
+                    present != $negative
+                }
             }
         }
     };
@@ -215,9 +230,36 @@ macro_rules! stamp {
                 }
                 Match::Rows
             }
-            fn row(_: &usize, w: &World, e: Entity, last: Tick) -> bool {
-                w.$get::<T>(e)
-                    .is_some_and(|tick| tick.is_newer_than(last, w.tick))
+            fn rows<'a>(
+                p: &'a usize,
+                w: &'a World,
+                t: usize,
+                last: Tick,
+            ) -> impl Fn(usize) -> bool + 'a {
+                let table = &w.tables.list[t];
+                let aux = w.auxiliary.get(p);
+                let changes = if T::STORAGE == Storage::Dense {
+                    table.position(*p).map(|col| &table.columns[col].changes)
+                } else {
+                    aux.map(|a| a.changes())
+                };
+                let stamps = changes.and_then(|c| {
+                    if $added {
+                        c.added.as_ref()
+                    } else {
+                        Some(&c.written)
+                    }
+                });
+                let now = w.tick;
+                move |i| {
+                    let row = if T::STORAGE == Storage::Dense {
+                        Some(i)
+                    } else {
+                        aux.and_then(|a| a.row(table.entities[i]))
+                    };
+                    row.zip(stamps)
+                        .is_some_and(|(row, s)| s.at(row).is_newer_than(last, now))
+                }
             }
         }
     };
@@ -232,6 +274,7 @@ macro_rules! filters {
         impl<$($t: QueryFilter),+> QueryFilter for ($($t,)+) {
             type Plan = ($($t::Plan,)+);
             const INCLUDE: bool = $($t::INCLUDE)||+;
+            const TABLE_ONLY: bool = $($t::TABLE_ONLY)&&+;
 
             fn plan(
                 world: &mut World, access: &mut QueryAccess, required: bool,
@@ -243,8 +286,10 @@ macro_rules! filters {
                 Match::All$(.and($t::table(&plan.$i, world, table, last)))+
             }
 
-            fn row(plan: &Self::Plan, world: &World, entity: Entity, last: Tick) -> bool {
-                $($t::row(&plan.$i, world, entity, last))&&+
+            fn rows<'a>(plan: &'a Self::Plan, world: &'a World, table: usize, last: Tick)
+                -> impl Fn(usize) -> bool + 'a {
+                let predicates = ($($t::rows(&plan.$i,world,table,last),)+);
+                move |row| $(predicates.$i(row))&&+
             }
         }
 
@@ -252,6 +297,7 @@ macro_rules! filters {
         impl<$($t: QueryFilter),+> QueryFilter for Or<($($t,)+)> {
             type Plan = ($($t::Plan,)+);
             const INCLUDE: bool = $($t::INCLUDE)||+;
+            const TABLE_ONLY: bool = $($t::TABLE_ONLY)&&+;
 
             fn plan(
                 world: &mut World, access: &mut QueryAccess, _: bool,
@@ -263,8 +309,10 @@ macro_rules! filters {
                 Match::None$(.or($t::table(&plan.$i, world, table, last)))+
             }
 
-            fn row(plan: &Self::Plan, world: &World, entity: Entity, last: Tick) -> bool {
-                $($t::row(&plan.$i, world, entity, last))||+
+            fn rows<'a>(plan: &'a Self::Plan, world: &'a World, table: usize, last: Tick)
+                -> impl Fn(usize) -> bool + 'a {
+                let predicates = ($($t::rows(&plan.$i,world,table,last),)+);
+                move |row| $(predicates.$i(row))||+
             }
         }
     };
