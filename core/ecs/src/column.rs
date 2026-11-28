@@ -70,6 +70,11 @@ pub(crate) struct Stamps {
 }
 
 impl Stamps {
+    /// Materialize writable row stamps before a query splits the column into chunks.
+    pub(crate) fn rows_mut(&mut self, len: usize) -> &mut [Tick] {
+        self.rows.resize(len, self.base);
+        &mut self.rows
+    }
     /// Visit matching rows of a uniform run or its explicit per-row tick vector.
     #[inline]
     pub(crate) fn each_newer(
@@ -215,13 +220,21 @@ pub struct Mut<'a, T: ?Sized> {
     /// Borrowed value.
     value: &'a mut T,
     /// Tracker consumed on the first write.
-    changes: Option<&'a mut Changes>,
+    changes: Option<Tracking<'a>>,
     /// Existing row.
     row: usize,
     /// Number of rows eligible for timestamps.
     len: usize,
     /// Tick used for the write.
     now: Tick,
+}
+
+/// A scalar lookup can defer stamp allocation. A query borrows an already disjoint stamp.
+enum Tracking<'a> {
+    /// Entire tracker under an exclusive world borrow.
+    Column(&'a mut Changes),
+    /// One row whose column upper bound has already been advanced.
+    Row(&'a mut Tick),
 }
 
 impl<'a, T: ?Sized> Mut<'a, T> {
@@ -235,9 +248,20 @@ impl<'a, T: ?Sized> Mut<'a, T> {
     ) -> Self {
         Self {
             value,
-            changes: Some(changes),
+            changes: Some(Tracking::Column(changes)),
             row,
             len,
+            now,
+        }
+    }
+
+    /// Bind a query row to its own change stamp.
+    pub(crate) fn tracked_row(value: &'a mut T, stamp: &'a mut Tick, now: Tick) -> Self {
+        Self {
+            value,
+            changes: Some(Tracking::Row(stamp)),
+            row: 0,
+            len: 0,
             now,
         }
     }
@@ -253,9 +277,13 @@ impl<T: ?Sized> Deref for Mut<'_, T> {
 impl<T: ?Sized> DerefMut for Mut<'_, T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut T {
-        if let Some(changes) = self.changes.take() {
-            changes.written.set(self.row, self.len, self.now);
-            changes.latest = self.now;
+        match self.changes.take() {
+            Some(Tracking::Column(changes)) => {
+                changes.written.set(self.row, self.len, self.now);
+                changes.latest = self.now;
+            }
+            Some(Tracking::Row(stamp)) => *stamp = self.now,
+            None => {}
         }
         self.value
     }

@@ -142,6 +142,7 @@ impl World {
                 let pool = self.pool.exclusive();
                 pool.reserve_free(table.entities.len());
                 count += table.entities.len();
+                self.tables.counters.despawns += table.entities.len() as u64;
                 for e in table.entities.drain(..) {
                     self.slots.remove(e.index);
                     let uid = self.uids[e.index as usize].take().unwrap();

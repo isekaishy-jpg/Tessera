@@ -100,6 +100,8 @@ pub(crate) fn factory<T: Clone + Send + Sync + 'static>() -> Box<dyn Family> {
 /// Owns every archetype and its secondary indices. Table zero is always the empty shape.
 #[derive(Clone)]
 pub(crate) struct Tables {
+    /// Structural counts for the world that owns these tables.
+    pub(crate) counters: crate::WorldCounters,
     /// Component-major vector headers make per-entity lookup independent of table allocation.
     pub(crate) values: Families,
     /// Stable table slots.
@@ -117,6 +119,7 @@ pub(crate) struct Tables {
 impl Default for Tables {
     fn default() -> Self {
         let mut tables = Self {
+            counters: Default::default(),
             values: Families::default(),
             list: Vec::new(),
             by_shape: Default::default(),
@@ -180,6 +183,7 @@ impl Tables {
             entities: Vec::new(),
             edges: HashMap::new(),
         });
+        self.counters.tables_created += 1;
         table
     }
 
@@ -250,6 +254,7 @@ impl Tables {
             }
         }
         let swapped = src.remove_owner(row);
+        self.counters.moves += 1;
         (dst.append(entity, to), swapped, removed)
     }
 

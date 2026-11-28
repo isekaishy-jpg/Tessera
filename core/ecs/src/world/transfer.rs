@@ -285,6 +285,7 @@ impl World {
                 .push(len, dest.tick, dest.tick, dest.tick);
         }
         let swapped = src.remove_owner(at.row as usize);
+        self.tables.counters.moves += 1;
         self.repair(swapped, at);
     }
 }

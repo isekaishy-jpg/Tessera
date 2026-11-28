@@ -16,6 +16,10 @@ workspace = true
 name = "storage"
 harness = false
 
+[[bench]]
+name = "query"
+harness = false
+
 [dependencies]
 rustc-hash = "2"
 smallvec = { version = "1.15.1", features = ["const_generics"] }

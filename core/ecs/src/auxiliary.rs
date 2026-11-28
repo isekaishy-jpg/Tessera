@@ -37,6 +37,53 @@ pub(crate) enum Auxiliary {
 }
 
 impl Auxiliary {
+    /// Lend disjoint sparse values and stamps in table row order to parallel workers.
+    pub(crate) fn sparse_writes<T: Component>(
+        &mut self,
+        entities: &[Entity],
+        candidates: &[usize],
+        now: Tick,
+    ) -> Vec<(usize, &mut T, &mut Tick)> {
+        let Self::Sparse(store) = self else {
+            unreachable!("requires sparse storage")
+        };
+        let mut positions: Vec<_> = candidates
+            .iter()
+            .filter_map(|&row| {
+                let slot = entities[row].index as usize;
+                Some((store.indices.get(slot)?.checked_sub(1)?, row))
+            })
+            .collect();
+        positions.sort_unstable();
+        let mut ordered = Vec::with_capacity(positions.len());
+        store.changes.latest = now;
+        let mut stamps = store.changes.written.rows_mut(store.slots.len());
+        let mut values = (store.values.as_mut() as &mut dyn Any)
+            .downcast_mut::<Vec<T>>()
+            .unwrap()
+            .as_mut_slice();
+        let mut start = 0;
+        for (at, row) in positions {
+            let offset = at - start;
+            let (_, value_tail) = values.split_at_mut(offset);
+            let (_, stamp_tail) = stamps.split_at_mut(offset);
+            let (value, rest) = value_tail.split_first_mut().unwrap();
+            let (stamp, remainder) = stamp_tail.split_first_mut().unwrap();
+            ordered.push((row, value, stamp));
+            values = rest;
+            stamps = remainder;
+            start = at + 1;
+        }
+        ordered.sort_unstable_by_key(|entry| entry.0);
+        ordered
+    }
+    /// Dense member indices of a sparse set, suitable for driving a required sparse term.
+    pub(crate) fn sparse_slots(&self) -> Option<&[u32]> {
+        match self {
+            Self::Sparse(s) => Some(&s.slots),
+            Self::Toggle(_) => None,
+        }
+    }
     /// Whether this store has any live membership.
     pub(crate) fn occupied(&self) -> bool {
         match self {

@@ -21,6 +21,39 @@ implementations. Register snapshot-enabled resources with `insert_clone_resource
 source handles. A transfer rebinds references among the entities moved in that call and carries
 their UIDs across worlds. Removal callbacks apply to logical removal and destruction.
 
+Replacing a component calls its removal hook with the previous value after the new value is
+installed. Removal logs track membership loss. `World::counters` counts spawns, logical
+despawns, archetype changes and outgoing transfers (both in `moves`), and table creations.
+A cloned world starts its own counts with the tables it copied.
+
+## Queries
+
+Prepare `QueryState<Data, Filter>` once per world. Data can be an entity, a read or write
+borrow, an optional read, `Has<T>`, a shared value, table data, or a tuple of up to eight terms.
+`each` visits matching rows. `each_in` follows an input list, repeats included, skipping
+foreign and stale handles. `each_slices` supplies contiguous matching ranges for dense terms.
+Taking a mutable slice stamps every row in its range. `par_each` splits disjoint row chunks and
+joins the workers before returning. Writes to a singleton toggle representative run serially.
+Use `world.lookup::<T>()` for repeated component reads under a shared world borrow.
+
+Use `With<T>`, `Without<T>`, `Changed<T>`, `Added<T>` and `Enabled<T>` as filters.
+Filter tuples are conjunctions and `Or<(A, B)>` accepts either predicate. `IncludeDisabled`
+includes disabled entities and prefab definitions. Each query tracks its own last completed
+run. Advance the world tick between observation windows. Query access declarations describe
+logical conflicts. Simultaneous execution also requires physically disjoint storage borrows.
+
+Run `cargo bench -p tessera-ecs --bench query` to check the serial and disabled workloads.
+The same release fixture as the storage benchmark repeats eight query shapes three times
+over one million entities and checks the aggregate against an independent calculation.
+The table gives the median of five interleaved flat and partitioned rounds. The flat
+24-pass medians ranged from 34.916 to 38.165 ms, with one round above the limit.
+The partitioned medians ranged from 44.787 to 45.053 ms.
+
+| Layout | 24 passes | Limit | Transform update, all rows | Transform update, 1% disabled |
+| --- | ---: | ---: | ---: | ---: |
+| Flat | 35.038 ms | 36.4 ms | 5.503 ms | 5.410 ms |
+| Partitioned | 44.938 ms | 45.6 ms | 6.393 ms | 6.380 ms |
+
 ## Storage benchmark
 
 Run `cargo bench -p tessera-ecs --bench storage` on the reference Windows machine. Append

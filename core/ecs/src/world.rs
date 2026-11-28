@@ -8,6 +8,13 @@ use std::collections::HashMap;
 
 mod bundle;
 mod grouping;
+mod lookup;
+mod query;
+pub use lookup::Lookup;
+pub use query::{
+    Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Or, Prefab, QueryAccess, QueryData,
+    QueryError, QueryFilter, QueryState, SliceMut, With, Without,
+};
 mod slots;
 mod snapshot;
 mod storage;
@@ -26,6 +33,19 @@ struct Live {
     location: Location,
     /// Only the current incarnation resolves.
     generation: u32,
+}
+
+/// Cumulative structural work performed by one world.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WorldCounters {
+    /// Entities created, including materialized reservations.
+    pub spawns: u64,
+    /// Logical destructions, including partition unloads.
+    pub despawns: u64,
+    /// Archetype changes and transfers out of this world.
+    pub moves: u64,
+    /// Tables created, including the initial empty table and shapes later compacted.
+    pub tables_created: u64,
 }
 
 /// An isolated entity namespace with a type registry, resources and change clock.
@@ -50,6 +70,8 @@ pub struct World {
     remappers: HashMap<usize, snapshot::Remapper>,
     /// Current change clock.
     tick: Tick,
+    /// Extended tick count distinguishes dormant queries across a complete 32-bit wrap.
+    elapsed_ticks: u64,
     /// Archetype rows and dense component values.
     tables: Tables,
     /// Interned shared component values, independent for each type.
@@ -91,6 +113,7 @@ impl World {
             resource_cloners: HashMap::new(),
             remappers: HashMap::new(),
             tick: Tick::default(),
+            elapsed_ticks: 0,
             tables: Tables::default(),
             shared: HashMap::new(),
             auxiliary: Default::default(),
@@ -106,6 +129,11 @@ impl World {
     /// Number of live entities, excluding pending reservations.
     pub fn len(&self) -> usize {
         self.identities.len
+    }
+
+    /// Read structural counts. A snapshot starts its own counts with the tables it copied.
+    pub fn counters(&self) -> WorldCounters {
+        self.tables.counters
     }
 
     /// Whether the world has zero live entities.
@@ -177,6 +205,7 @@ impl World {
         self.repair(swapped, live.location);
         detached.extend(dense.into_iter().map(|(id, value)| (id, Some(value))));
         self.retire(entity);
+        self.tables.counters.despawns += 1;
         self.with_pool(|pool| pool.recycle(entity));
         for (id, _) in &detached {
             if let Some(log) = self.removed.get_mut(id) {
@@ -243,6 +272,7 @@ impl World {
 
     /// Advance one tick. The returned tick reports whether retained observations need a sweep.
     pub fn advance_tick(&mut self) -> Tick {
+        self.elapsed_ticks = self.elapsed_ticks.wrapping_add(1);
         self.tick = Tick::from_raw(self.tick.raw().wrapping_add(1));
         if self.tick.sweep_due() {
             for table in &mut self.tables.list {
@@ -263,6 +293,7 @@ impl World {
     fn activate(&mut self, entity: Entity, table: u32) {
         let uid = self.identities.allocate();
         self.activate_uid(entity, table, uid);
+        self.tables.counters.spawns += 1;
     }
 
     /// Publish an allocated handle with an already validated stable identity.

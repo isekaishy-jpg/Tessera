@@ -1,0 +1,257 @@
+//! Safe binding of distinct table columns and independent stores for one query run.
+
+use super::{QueryAccess, World};
+use crate::auxiliary::Auxiliary;
+use crate::column::Changes;
+use crate::family::Entry;
+use crate::shared::{Data, Interned, Pool};
+use crate::{Component, Entity, Shared, TableData, Tick};
+use smallvec::SmallVec;
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+use std::hash::Hash;
+
+/// One access granted after validating the query's complete set of terms.
+enum Lease<'w> {
+    /// Immutable dense column.
+    Read(&'w Entry),
+    /// Unique dense column and its tracking metadata.
+    Write(&'w mut Entry, &'w mut Changes),
+    /// Shared sparse set or toggle store.
+    ReadAux(&'w Auxiliary),
+    /// Unique sparse set or toggle store.
+    WriteAux(&'w mut Auxiliary),
+}
+
+/// Type-erased leases consumed while constructing the typed fetches for a table.
+pub struct Bindings<'w, 'r> {
+    /// World descriptor index and its lease. Only exclusive leases are consumed.
+    leases: SmallVec<[(usize, Option<Lease<'w>>); 8]>,
+    /// Index of the current table in each dense family.
+    index: usize,
+    /// Sorted dense types in the table.
+    dense: &'w [usize],
+    /// Shared value keys in the table.
+    keys: &'w [(usize, usize)],
+    /// World-local shared pools.
+    shared: &'w HashMap<usize, Box<dyn Interned>>,
+    /// Table aggregates.
+    data: &'w HashMap<TypeId, Box<dyn Data>>,
+    /// Live rows in table order.
+    entities: &'w [Entity],
+    /// Candidate rows for parallel auxiliary writes.
+    candidates: Option<&'r [usize]>,
+    /// Current change tick.
+    now: Tick,
+}
+
+impl<'w, 'r> Bindings<'w, 'r> {
+    /// Split world storage into nonoverlapping leases and the table's entity slice.
+    #[inline]
+    pub(super) fn new(
+        world: &'w mut World,
+        index: usize,
+        access: &QueryAccess,
+        candidates: Option<&'r [usize]>,
+    ) -> (Self, &'w [Entity]) {
+        let table = &mut world.tables.list[index];
+        let mut leases = SmallVec::new();
+        let values = &mut world.tables.values;
+        if access.writes.is_empty() {
+            for &id in &access.reads {
+                if table.position(id).is_some() {
+                    leases.push((id, Some(Lease::Read(values.entry(id)))));
+                }
+            }
+        } else if let [id] = access.writes[..]
+            && access.reads.len() <= 1
+        {
+            let read = access
+                .reads
+                .first()
+                .copied()
+                .filter(|&r| table.position(r).is_some());
+            if let Some(pos) = table.position(id) {
+                let write = if let Some(r) = read {
+                    let (a, b) = values.pair_mut(id, r);
+                    leases.push((r, Some(Lease::Read(b))));
+                    a
+                } else {
+                    values.entry_mut(id)
+                };
+                table.uniform_spawn = None;
+                leases.push((
+                    id,
+                    Some(Lease::Write(write, &mut table.columns[pos].changes)),
+                ));
+            } else if let Some(r) = read {
+                leases.push((r, Some(Lease::Read(values.entry(r)))));
+            }
+        } else {
+            let mut columns = table
+                .shape
+                .dense
+                .iter()
+                .copied()
+                .zip(&mut table.columns)
+                .peekable();
+            for (id, family) in values.iter_mut() {
+                if columns.peek().is_none_or(|(key, _)| *key != id) {
+                    continue;
+                }
+                let (_, col) = columns.next().unwrap();
+                if access.writes.contains(&id) {
+                    table.uniform_spawn = None;
+                    leases.push((id, Some(Lease::Write(family, &mut col.changes))));
+                } else if access.reads.contains(&id) {
+                    leases.push((id, Some(Lease::Read(family))));
+                }
+            }
+        }
+        for (&id, store) in &mut world.auxiliary {
+            if access.writes.contains(&id) {
+                leases.push((id, Some(Lease::WriteAux(store))));
+            } else if access.reads.contains(&id) || access.has.contains(&id) {
+                leases.push((id, Some(Lease::ReadAux(store))));
+            }
+        }
+        let rows = table.entities.as_slice();
+        (
+            Self {
+                leases,
+                index,
+                dense: &table.shape.dense,
+                keys: &table.shape.shared,
+                shared: &world.shared,
+                data: &table.data,
+                entities: rows,
+                candidates,
+                now: world.tick,
+            },
+            rows,
+        )
+    }
+
+    /// Bind immutable values; duplicate reads may share their lease.
+    #[inline]
+    pub(super) fn read<T: Component>(&self, id: usize) -> Read<'w, T> {
+        Read(
+            match self
+                .leases
+                .iter()
+                .find(|(key, _)| *key == id)
+                .and_then(|(_, v)| v.as_ref())
+            {
+                Some(Lease::Read(v)) => ReadSource::Dense(&v.typed::<T>().unwrap()[self.index]),
+                Some(Lease::ReadAux(store)) => ReadSource::Aux(store),
+                None => ReadSource::Missing,
+                _ => unreachable!("query validation forbids a read overlapping a write"),
+            },
+        )
+    }
+
+    /// Take unique ownership of a validated mutable component lease.
+    #[inline]
+    pub(super) fn write<T: Component>(&mut self, id: usize) -> Write<'w, T> {
+        let lease = self
+            .leases
+            .iter_mut()
+            .find(|(key, _)| *key == id)
+            .and_then(|(_, v)| v.take());
+        Write(match lease {
+            Some(Lease::Write(v, changes)) => {
+                changes.latest = self.now;
+                let values = &mut v.typed_mut::<T>()[self.index];
+                WriteSource::Dense(
+                    values,
+                    changes.written.rows_mut(self.entities.len()),
+                    self.now,
+                )
+            }
+            Some(Lease::WriteAux(store))
+                if let Some(rows) = self.candidates
+                    && T::STORAGE == crate::Storage::Sparse =>
+            {
+                WriteSource::Sparse(store.sparse_writes(self.entities, rows, self.now), self.now)
+            }
+            Some(Lease::WriteAux(store)) => WriteSource::Aux(store, self.now),
+            _ => unreachable!("required write bound on a matching table"),
+        })
+    }
+
+    /// Bind presence separately from values so Has can accompany a mutable term.
+    pub(super) fn presence(&self, id: usize) -> Presence<'w> {
+        let lease = self.leases.iter().find(|(key, _)| *key == id);
+        match lease {
+            Some((_, Some(Lease::ReadAux(store)))) => Presence(Some(store), false),
+            // A write term is required. Rows missing its value never reach the callback.
+            // The lease may already have been taken by an earlier term in this tuple.
+            Some(_) => Presence(None, true),
+            None => Presence(None, self.dense.binary_search(&id).is_ok()),
+        }
+    }
+
+    /// Resolve the value interned for one grouping component.
+    pub(super) fn shared<T: Clone + Hash + Eq + Send + Sync + 'static>(
+        &self,
+        id: usize,
+    ) -> Option<&'w Shared<T>> {
+        let pos = self.keys.binary_search_by_key(&id, |&(key, _)| key).ok()?;
+        let store = self.shared.get(&id)?;
+        Some(
+            (store.as_ref() as &dyn Any)
+                .downcast_ref::<Pool<T>>()?
+                .get(self.keys[pos].1),
+        )
+    }
+
+    /// Resolve an aggregate for the current table.
+    pub(super) fn data<T: Clone + Send + Sync + 'static>(
+        &self,
+        _: usize,
+    ) -> Option<&'w TableData<T>> {
+        (self.data.get(&TypeId::of::<T>())?.as_ref() as &dyn Any).downcast_ref()
+    }
+}
+
+/// Bound read source for a single component type.
+pub struct Read<'w, T>(pub(super) ReadSource<'w, T>);
+
+/// Concrete immutable storage borrow.
+pub(super) enum ReadSource<'w, T> {
+    /// Contiguous table values.
+    Dense(&'w [T]),
+    /// Independent component storage.
+    Aux(&'w Auxiliary),
+    /// Optional type missing from this table.
+    Missing,
+}
+
+/// Bound write source, including exclusive change metadata.
+pub struct Write<'w, T>(pub(super) WriteSource<'w, T>);
+
+/// Concrete mutable storage borrow.
+pub(super) enum WriteSource<'w, T> {
+    /// Sparse data lent in table row order for safe, disjoint worker chunks.
+    Sparse(Vec<(usize, &'w mut T, &'w mut Tick)>, Tick),
+    /// Aligned row and stamp slices.
+    Dense(&'w mut [T], &'w mut [Tick], Tick),
+    /// An independent store capable of yielding one exclusive row at a time.
+    Aux(&'w mut Auxiliary, Tick),
+}
+
+/// Table membership or an immutable auxiliary store for per-entity lookups.
+#[derive(Clone, Copy)]
+pub struct Presence<'w>(Option<&'w Auxiliary>, bool);
+
+impl Presence<'_> {
+    /// Check membership at the supplied entity, including sparse and toggle policies.
+    pub(super) fn at(self, entity: Entity) -> bool {
+        self.0.map_or(self.1, |store| store.row(entity).is_some())
+    }
+
+    /// Return a table-wide answer when this term does not need a per-entity lookup.
+    pub(super) fn uniform(self) -> Option<bool> {
+        self.0.is_none().then_some(self.1)
+    }
+}

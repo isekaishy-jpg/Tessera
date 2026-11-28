@@ -27,6 +27,77 @@ impl Component for Hidden {
 }
 
 #[test]
+fn structural_counts_distinguish_movement_from_entity_lifetime() {
+    let mut w = World::new();
+    let start = w.counters();
+    assert_eq!(start.tables_created, 1);
+    let ticket = w.reserve();
+    let empty = w.materialize(ticket).unwrap();
+    let rows = w.spawn_batch((0..3).map(|i| (Position(i),))).unwrap();
+    let mut spawner = w.dynamic_spawner();
+    spawner.group(Shared(Partition(1)));
+    let grouped = spawner.spawn();
+    assert_eq!(w.counters().spawns, 5);
+    w.insert(empty, Position(9)).unwrap();
+    w.insert(empty, Position(10)).unwrap();
+    w.insert(empty, Hidden).unwrap();
+    w.set_shared(rows[0], Shared(Partition(1))).unwrap();
+    let mut other = World::new();
+    w.move_to(&mut other, &rows[1..2]).unwrap();
+    assert_eq!(other.counters().spawns, 0);
+    assert_eq!(w.counters().moves, 3);
+    let copy = w.clone_world().unwrap();
+    assert_eq!(copy.counters().moves, 0);
+    assert_eq!(copy.counters().spawns, 0);
+    assert_eq!(w.despawn_shared(&Shared(Partition(1))), 2);
+    assert!(!w.despawn(grouped));
+    w.despawn(empty);
+    assert_eq!(w.counters().despawns, 3);
+    let before_trim = w.counters();
+    w.trim_tables(0);
+    assert_eq!(w.counters(), before_trim);
+    assert_eq!(w.len(), 1);
+    assert_eq!(other.len(), 1);
+}
+
+#[test]
+fn replacement_hooks_receive_old_values_without_reporting_membership_loss() {
+    let mut w = World::new();
+    let e = w.spawn((Position(2), Effect(3), Hidden)).unwrap();
+    w.track_removed::<Position>();
+    w.track_removed::<Effect>();
+    w.track_removed::<Hidden>();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let log = calls.clone();
+    w.on_remove::<Position>(move |_, p| {
+        assert_eq!(p.0, 2);
+        log.fetch_add(1, Ordering::Relaxed);
+    });
+    let log = calls.clone();
+    w.on_remove::<Effect>(move |_, p| {
+        assert_eq!(p.0, 3);
+        log.fetch_add(1, Ordering::Relaxed);
+    });
+    let log = calls.clone();
+    w.on_remove::<Hidden>(move |_, _| {
+        log.fetch_add(1, Ordering::Relaxed);
+    });
+    assert_eq!(w.insert(e, Position(4)).unwrap(), Some(Position(2)));
+    assert_eq!(w.insert(e, Effect(5)).unwrap(), Some(Effect(3)));
+    assert!(w.insert(e, Hidden).unwrap().is_some());
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    w.on_remove::<Position>(|_, old| {
+        assert_eq!(old.0, 4);
+        panic!("replacement");
+    });
+    assert!(catch_unwind(AssertUnwindSafe(|| w.insert(e, Position(11)))).is_err());
+    assert_eq!(w.get::<Position>(e), Some(&Position(11)));
+    assert!(w.removed::<Position>().is_empty());
+    assert!(w.removed::<Effect>().is_empty());
+    assert!(w.removed::<Hidden>().is_empty());
+}
+
+#[test]
 fn normal_lifecycle_preserves_rows_values_and_stamps() {
     let mut world = World::new();
     let rows = world

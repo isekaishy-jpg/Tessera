@@ -13,6 +13,26 @@
 //! let uid = world.uid(future).unwrap();
 //! assert_eq!(world.resolve(uid), Some(future));
 //! ```
+//!
+//! Prepare a query once and reuse it across structural edits.
+//!
+//! ```
+//! use tessera_ecs::{Component, QueryState, World};
+//!
+//! #[derive(Clone)]
+//! struct Position(i32);
+//! impl Component for Position {}
+//! #[derive(Clone)]
+//! struct Velocity(i32);
+//! impl Component for Velocity {}
+//!
+//! let mut world = World::new();
+//! let e = world.spawn((Position(2), Velocity(5))).unwrap();
+//! let mut movement = QueryState::<(&mut Position, &Velocity)>::new(&mut world).unwrap();
+//! world.advance_tick();
+//! movement.each(&mut world, |(mut p, v)| p.0 += v.0).unwrap();
+//! assert_eq!(world.lookup::<Position>().get(e).unwrap().0, 7);
+//! ```
 
 mod auxiliary;
 mod column;
@@ -32,4 +52,8 @@ pub use entity::{Entity, Reservation, Uid};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};
 pub use shared::{Partition, Shared, TableData};
 pub use tick::Tick;
-pub use world::{Bundle, ComponentKey, DynamicBundle, DynamicSpawner, World};
+pub use world::{
+    Added, Bundle, Changed, ComponentKey, Disabled, DynamicBundle, DynamicSpawner, Enabled, Has,
+    IncludeDisabled, Lookup, Or, Prefab, QueryAccess, QueryData, QueryError, QueryFilter,
+    QueryState, SliceMut, With, Without, World, WorldCounters,
+};

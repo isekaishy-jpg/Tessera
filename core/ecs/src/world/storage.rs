@@ -88,6 +88,24 @@ impl World {
         entity: Entity,
         value: T,
     ) -> Result<Option<T>, StorageError> {
+        let previous = self.insert_value(entity, value)?;
+        if !self.hooks.is_empty()
+            && let Some(old) = &previous
+            && let Some(id) = self.registry.find::<T>()
+            && let Some(hook) = self.hooks.get(&(id.index as usize))
+        {
+            hook(entity, old);
+        }
+        Ok(previous)
+    }
+
+    /// Install the new value before any replacement callback can unwind.
+    #[inline]
+    fn insert_value<T: Component>(
+        &mut self,
+        entity: Entity,
+        value: T,
+    ) -> Result<Option<T>, StorageError> {
         let from = self
             .live(entity)
             .ok_or(StorageError::MissingEntity(entity))?

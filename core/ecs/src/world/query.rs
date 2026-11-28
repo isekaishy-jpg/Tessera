@@ -1,0 +1,178 @@
+//! Query descriptors, validated access and world-bound table plans.
+
+use super::World;
+use crate::entity::WorldId;
+use crate::{Component, ComponentId, Entity, StorageError, Tick};
+use smallvec::SmallVec;
+use std::fmt;
+use std::marker::PhantomData;
+
+mod binding;
+mod data;
+mod execution;
+mod filter;
+#[cfg(test)]
+#[path = "../../tests/boundaries/query_ticks.rs"]
+mod tick_tests;
+pub use data::{QueryData, SliceMut};
+pub use filter::{Added, Changed, Enabled, IncludeDisabled, Or, QueryFilter, With, Without};
+
+/// Dense marker excluding an entity from ordinary queries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Disabled;
+impl Component for Disabled {}
+
+/// Prefab definitions are excluded from ordinary gameplay queries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Prefab;
+impl Component for Prefab {}
+
+/// Return whether a row owns T without borrowing its value.
+pub struct Has<T>(PhantomData<fn() -> T>);
+
+/// Query construction or execution failed before invoking a row callback.
+#[derive(Debug, Eq, PartialEq)]
+pub enum QueryError {
+    /// A mutable value borrow conflicts with another term in this query.
+    Alias(&'static str),
+    /// Component registration rejected the specified storage policy.
+    Storage(StorageError),
+    /// This state was prepared for a different world.
+    ForeignWorld,
+    /// This data shape cannot expose contiguous slices.
+    NotContiguous,
+    /// Enabled requires a packed toggle type.
+    ExpectedToggle(&'static str),
+}
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Alias(t) => write!(f, "overlapping query access to {t}"),
+            Self::Storage(e) => e.fmt(f),
+            Self::ForeignWorld => f.write_str("query belongs to another world"),
+            Self::NotContiguous => f.write_str("query terms cannot yield table slices"),
+            Self::ExpectedToggle(t) => write!(f, "{t} is not a toggle component"),
+        }
+    }
+}
+impl std::error::Error for QueryError {}
+impl From<StorageError> for QueryError {
+    fn from(value: StorageError) -> Self {
+        Self::Storage(value)
+    }
+}
+
+/// World-local component access of a prepared query.
+#[derive(Clone)]
+pub struct QueryAccess {
+    /// Descriptor namespace for this access declaration.
+    world: WorldId,
+    /// Immutable component data.
+    reads: SmallVec<[usize; 8]>,
+    /// Exclusive component data including tracking.
+    writes: SmallVec<[usize; 4]>,
+    /// Membership needed as a data result.
+    has: SmallVec<[usize; 4]>,
+    /// Required sparse components eligible to drive traversal.
+    sparse: SmallVec<[usize; 4]>,
+    /// Filters inspecting change metadata.
+    stamps: SmallVec<[usize; 4]>,
+    /// Types required by every branch of the query.
+    required: SmallVec<[usize; 4]>,
+    /// Types excluded by every branch of the query.
+    excluded: SmallVec<[usize; 4]>,
+}
+
+impl QueryAccess {
+    /// Empty access declaration bound to its descriptor catalogue.
+    fn new(world: WorldId) -> Self {
+        Self {
+            world,
+            reads: Default::default(),
+            writes: Default::default(),
+            has: Default::default(),
+            sparse: Default::default(),
+            stamps: Default::default(),
+            required: Default::default(),
+            excluded: Default::default(),
+        }
+    }
+
+    /// True for immutable value or change-metadata reads of this descriptor.
+    pub fn reads(&self, component: ComponentId) -> bool {
+        let id = component.index as usize;
+        component.world == self.world && (self.reads.contains(&id) || self.stamps.contains(&id))
+    }
+
+    /// True for an exclusive value borrow of this descriptor.
+    pub fn writes(&self, component: ComponentId) -> bool {
+        component.world == self.world && self.writes.contains(&(component.index as usize))
+    }
+
+    /// Check for overlapping value or tick access on potentially matching entities.
+    /// Conjunctions prove disjointness. OR predicates conservatively permit overlap.
+    pub fn conflicts(&self, other: &Self) -> bool {
+        if self.world != other.world
+            || self.required.iter().any(|id| other.excluded.contains(id))
+            || other.required.iter().any(|id| self.excluded.contains(id))
+        {
+            return false;
+        }
+        self.writes.iter().any(|id| {
+            other.reads.contains(id) || other.stamps.contains(id) || other.writes.contains(id)
+        }) || other
+            .writes
+            .iter()
+            .any(|id| self.reads.contains(id) || self.stamps.contains(id))
+    }
+
+    /// Record a typed value borrow and reject overlapping mutable access immediately.
+    fn value<T: Component>(
+        &mut self,
+        world: &mut World,
+        write: bool,
+        required: bool,
+    ) -> Result<usize, QueryError> {
+        let id = world.prepare::<T>()?;
+        if self.writes.contains(&id) || (write && self.reads.contains(&id)) {
+            return Err(QueryError::Alias(std::any::type_name::<T>()));
+        }
+        if write {
+            self.writes.push(id);
+        } else if !self.reads.contains(&id) {
+            self.reads.push(id);
+        }
+        if required && !self.required.contains(&id) {
+            self.required.push(id);
+        }
+        if required && T::STORAGE == crate::Storage::Sparse && !self.sparse.contains(&id) {
+            self.sparse.push(id);
+        }
+        Ok(id)
+    }
+}
+
+/// Reusable tuple and filter plan tied to the originating world.
+pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
+    /// World provenance for all component and table indices.
+    world: WorldId,
+    /// Prepared data terms and filters.
+    data: D::Plan,
+    /// Prepared row and table predicates.
+    filter: F::Plan,
+    /// Checked component access.
+    access: QueryAccess,
+    /// Table indices retained until compaction.
+    tables: Vec<usize>,
+    /// Number of table signatures processed.
+    scanned: usize,
+    /// Compaction revision of the cached table list.
+    revision: u64,
+    /// Change cursor for this particular query.
+    last: Tick,
+    /// Extended time of the last successful run.
+    last_elapsed: u64,
+    /// Default exclusions by world-local type index.
+    excluded: [usize; 2],
+}

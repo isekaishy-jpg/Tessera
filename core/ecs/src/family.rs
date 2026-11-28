@@ -46,7 +46,7 @@ impl<T: Clone + Send + Sync + 'static> Family for Vec<Vec<T>> {
 }
 
 /// Cache the erased object's concrete type ID beside the pointer so lookup can be inlined.
-struct Entry {
+pub(crate) struct Entry {
     /// Read once from the actual family at installation.
     ty: TypeId,
     /// Never replaced independently of its cached type.
@@ -63,7 +63,7 @@ impl Entry {
     }
     /// Borrow a checked family without another indirect call to Any::type_id.
     #[inline]
-    fn typed<T: 'static>(&self) -> Option<&Vec<Vec<T>>> {
+    pub(crate) fn typed<T: 'static>(&self) -> Option<&Vec<Vec<T>>> {
         if self.ty != TypeId::of::<Vec<Vec<T>>>() {
             return None;
         }
@@ -73,7 +73,7 @@ impl Entry {
     }
     /// Exclusively borrow a checked family for a registered write.
     #[inline]
-    fn typed_mut<T: 'static>(&mut self) -> &mut Vec<Vec<T>> {
+    pub(crate) fn typed_mut<T: 'static>(&mut self) -> &mut Vec<Vec<T>> {
         assert_eq!(self.ty, TypeId::of::<Vec<Vec<T>>>());
         let ptr = std::ptr::from_mut(self.inner.as_mut()).cast::<Vec<Vec<T>>>();
         // SAFETY: the type check describes this allocation and self is exclusively borrowed.
@@ -97,6 +97,28 @@ impl Clone for Families {
 }
 
 impl Families {
+    /// Borrow two distinct families without traversing the full component catalogue.
+    pub(crate) fn pair_mut(&mut self, a: usize, b: usize) -> (&mut Entry, &mut Entry) {
+        let [first, second] = self.0.get_disjoint_mut([a, b]).unwrap();
+        (first.as_mut().unwrap(), second.as_mut().unwrap())
+    }
+    /// Borrow distinct families once while binding a table query.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut Entry)> {
+        self.0
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(id, entry)| Some((id, entry.as_mut()?)))
+    }
+    /// Borrow the tagged family for a dense query component.
+    #[inline]
+    pub(crate) fn entry(&self, id: usize) -> &Entry {
+        self.0[id].as_ref().unwrap()
+    }
+    /// Exclusively borrow the tagged family for a writable query component.
+    #[inline]
+    pub(crate) fn entry_mut(&mut self, id: usize) -> &mut Entry {
+        self.0[id].as_mut().unwrap()
+    }
     /// Install one family's typed storage.
     pub(crate) fn register(&mut self, id: usize, make: fn() -> Box<dyn Family>) {
         if self.0.len() <= id {

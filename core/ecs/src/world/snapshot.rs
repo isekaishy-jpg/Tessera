@@ -52,8 +52,13 @@ impl World {
         let mut copy = World::new();
         let id = copy.id;
         copy.tick = self.tick;
+        copy.elapsed_ticks = self.elapsed_ticks;
         copy.registry = self.registry.snapshot(id);
         copy.tables = self.tables.clone();
+        copy.tables.counters = crate::WorldCounters {
+            tables_created: copy.tables.list.len() as u64,
+            ..Default::default()
+        };
         copy.slots = self.slots.clone();
         copy.uids.clone_from(&self.uids);
         copy.pool = Allocator::new(Pool::snapshot(id, self.uids.iter().map(Option::is_some)));

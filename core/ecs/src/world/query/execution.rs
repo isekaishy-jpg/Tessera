@@ -1,0 +1,326 @@
+//! Match signatures, select candidate rows and execute typed callbacks.
+
+use super::binding::Bindings;
+use super::filter::Match;
+use super::*;
+use rustc_hash::FxHashMap;
+use std::ops::Range;
+
+/// Selected indices in table order. Dense unfiltered execution avoids allocating an index list.
+enum Rows {
+    /// Every row in the table.
+    All,
+    /// Only these rows.
+    Some(Vec<usize>),
+}
+
+impl Rows {
+    /// Visit each contiguous range exactly once.
+    fn ranges(&self, len: usize, mut visit: impl FnMut(Range<usize>)) {
+        match self {
+            Self::All => visit(0..len),
+            Self::Some(indices) => {
+                let mut rest = indices.as_slice();
+                while let Some((&start, tail)) = rest.split_first() {
+                    let mut end = start + 1;
+                    rest = tail;
+                    while let Some((&next, tail)) = rest.split_first() {
+                        if next != end {
+                            break;
+                        }
+                        end += 1;
+                        rest = tail;
+                    }
+                    visit(start..end);
+                }
+            }
+        }
+    }
+
+    /// Rebase the selected indices when splitting typed slices into worker chunks.
+    fn split(self, mid: usize) -> (Self, Self) {
+        match self {
+            Self::All => (Self::All, Self::All),
+            Self::Some(mut rows) => {
+                let mut right = rows.split_off(rows.partition_point(|&i| i < mid));
+                for r in &mut right {
+                    *r -= mid;
+                }
+                (Self::Some(rows), Self::Some(right))
+            }
+        }
+    }
+}
+
+/// Visit one bound table or worker chunk.
+#[inline(always)]
+fn each_row<D: QueryData>(
+    mut view: D::View<'_>,
+    entities: &[Entity],
+    rows: Rows,
+    mut visit: impl for<'r> FnMut(D::Item<'r>),
+) {
+    if let Rows::All = rows
+        && D::SLICES
+    {
+        if let Some(slice) = D::slice(&mut view, entities, 0..entities.len()) {
+            D::dense_iter(slice, entities.len()).for_each(visit);
+        }
+        return;
+    }
+    rows.ranges(entities.len(), |range| {
+        if D::SLICES {
+            let count = range.len();
+            if let Some(slice) = D::slice(&mut view, entities, range) {
+                D::dense_iter(slice, count).for_each(&mut visit);
+            }
+            return;
+        }
+        for i in range {
+            if let Some(item) = D::row(&mut view, entities[i], i) {
+                visit(item);
+            }
+        }
+    });
+}
+
+/// Split only independently borrowable views. Scoped workers leave no detached pool threads.
+fn parallel<D: QueryData, V: for<'r> Fn(D::Item<'r>) + Sync>(
+    view: D::View<'_>,
+    entities: &[Entity],
+    rows: Rows,
+    workers: usize,
+    visit: &V,
+) {
+    if workers <= 1 || entities.len() < 2048 || !D::divisible(&view) {
+        each_row::<D>(view, entities, rows, visit);
+        return;
+    }
+    let mid = entities.len() / 2;
+    let (a, b) = D::split(view, mid);
+    let (left, right) = entities.split_at(mid);
+    let (selected_a, selected_b) = rows.split(mid);
+    std::thread::scope(|scope| {
+        scope.spawn(move || parallel::<D, V>(a, left, selected_a, workers / 2, visit));
+        parallel::<D, V>(b, right, selected_b, workers - workers / 2, visit);
+    });
+}
+
+impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
+    /// Validate value borrows and initialize an independent change window.
+    pub fn new(world: &mut World) -> Result<Self, QueryError> {
+        let mut access = QueryAccess::new(world.id);
+        let data = D::plan(world, &mut access)?;
+        let filter = F::plan(world, &mut access, true)?;
+        let excluded = [
+            world.register::<Disabled>().index as usize,
+            world.register::<Prefab>().index as usize,
+        ];
+        if !F::INCLUDE {
+            access.excluded.extend(excluded);
+        }
+        Ok(Self {
+            world: world.id,
+            data,
+            filter,
+            access,
+            tables: Vec::new(),
+            scanned: 0,
+            revision: world.table_revision,
+            last: Tick::from_raw(world.tick.raw().wrapping_sub(Tick::MAX_AGE)),
+            last_elapsed: world.elapsed_ticks,
+            excluded,
+        })
+    }
+
+    /// Checked component borrows for this query.
+    pub fn access(&self) -> &QueryAccess {
+        &self.access
+    }
+
+    /// Refresh append-only matches, or rebuild them after table compaction.
+    fn refresh(&mut self, w: &World) -> Result<(), QueryError> {
+        if self.world != w.id {
+            return Err(QueryError::ForeignWorld);
+        }
+        if self.revision != w.table_revision {
+            self.tables.clear();
+            self.scanned = 0;
+            self.revision = w.table_revision;
+        }
+        if w.elapsed_ticks.wrapping_sub(self.last_elapsed) >= u64::from(Tick::MAX_AGE) {
+            self.last = Tick::from_raw(w.tick.raw().wrapping_sub(Tick::MAX_AGE));
+        } else {
+            self.last.clamp(w.tick);
+        }
+        for i in self.scanned..w.tables.list.len() {
+            let table = &w.tables.list[i];
+            if !F::INCLUDE && self.excluded.iter().any(|&id| table.position(id).is_some()) {
+                continue;
+            }
+            if D::matches(&self.data, &table.shape.dense, &table.shape.shared) {
+                self.tables.push(i);
+            }
+        }
+        self.scanned = w.tables.list.len();
+        Ok(())
+    }
+
+    /// Group the smallest required sparse set's live members by current table and row.
+    fn candidates(&self, w: &World) -> Option<FxHashMap<usize, Vec<usize>>> {
+        let slots = self
+            .access
+            .sparse
+            .iter()
+            .filter_map(|id| w.auxiliary.get(id)?.sparse_slots())
+            .min_by_key(|s| s.len())?;
+        let mut tables = FxHashMap::<usize, Vec<usize>>::default();
+        for &slot in slots {
+            let at = w.slots.get(slot).unwrap().location;
+            tables
+                .entry(at.table as usize)
+                .or_default()
+                .push(at.row as usize);
+        }
+        for rows in tables.values_mut() {
+            rows.sort_unstable();
+        }
+        Some(tables)
+    }
+
+    /// Apply table predicates and row-level filters before binding mutable fetches.
+    #[inline(always)]
+    fn visit_tables(
+        &mut self,
+        w: &mut World,
+        parallel: bool,
+        mut visit: impl for<'a> FnMut(D::View<'a>, &'a [Entity], Rows),
+    ) -> Result<(), QueryError> {
+        self.refresh(w)?;
+        let mut candidates = self.candidates(w);
+        for &i in &self.tables {
+            let entities = &w.tables.list[i].entities;
+            if entities.is_empty() {
+                continue;
+            }
+            let class = F::table(&self.filter, w, i, self.last);
+            if class == Match::None {
+                continue;
+            }
+            let rows = if let Some(groups) = &mut candidates {
+                let Some(mut rows) = groups.remove(&i) else {
+                    continue;
+                };
+                if class == Match::Rows {
+                    rows.retain(|&r| F::row(&self.filter, w, entities[r], self.last));
+                }
+                Rows::Some(rows)
+            } else if class == Match::All {
+                Rows::All
+            } else {
+                Rows::Some(
+                    entities
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, &e)| F::row(&self.filter, w, e, self.last))
+                        .map(|(r, _)| r)
+                        .collect(),
+                )
+            };
+            if matches!(&rows,Rows::Some(rows) if rows.is_empty()) {
+                continue;
+            }
+            let candidates = match &rows {
+                Rows::Some(rows) if parallel => Some(rows.as_slice()),
+                _ => None,
+            };
+            let (mut bindings, entities) = Bindings::new(w, i, &self.access, candidates);
+            let view = D::bind(&self.data, &mut bindings);
+            visit(view, entities, rows);
+        }
+        self.last = w.tick;
+        self.last_elapsed = w.elapsed_ticks;
+        Ok(())
+    }
+
+    /// Visit matching rows in the current world.
+    #[inline(always)]
+    pub fn each(
+        &mut self,
+        w: &mut World,
+        mut visit: impl for<'r> FnMut(D::Item<'r>),
+    ) -> Result<(), QueryError> {
+        self.visit_tables(w, false, |view, entities, rows| {
+            each_row::<D>(view, entities, rows, &mut visit)
+        })
+    }
+
+    /// Visit disjoint chunks in parallel, joining every worker before returning.
+    pub fn par_each(
+        &mut self,
+        w: &mut World,
+        visit: impl for<'r> Fn(D::Item<'r>) + Sync,
+    ) -> Result<(), QueryError> {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        self.par_each_with_workers(w, workers, visit)
+    }
+
+    /// Dispatch with a known worker budget, including on single-core test hosts.
+    pub(super) fn par_each_with_workers(
+        &mut self,
+        w: &mut World,
+        workers: usize,
+        visit: impl for<'r> Fn(D::Item<'r>) + Sync,
+    ) -> Result<(), QueryError> {
+        self.visit_tables(w, true, |view, entities, rows| {
+            parallel::<D, _>(view, entities, rows, workers, &visit)
+        })
+    }
+
+    /// Visit contiguous matching runs. Sparse value projections have no table slices.
+    pub fn each_slices(
+        &mut self,
+        w: &mut World,
+        mut visit: impl for<'r> FnMut(D::Slice<'r>),
+    ) -> Result<(), QueryError> {
+        if !D::SLICES {
+            if self.world != w.id {
+                return Err(QueryError::ForeignWorld);
+            }
+            return Err(QueryError::NotContiguous);
+        }
+        self.visit_tables(w, false, |mut view, entities, rows| {
+            rows.ranges(entities.len(), |range| {
+                if let Some(slice) = D::slice(&mut view, entities, range) {
+                    visit(slice);
+                }
+            });
+        })
+    }
+
+    /// Visit matching live entities in caller order, including repeated handles.
+    pub fn each_in(
+        &mut self,
+        w: &mut World,
+        entities: &[Entity],
+        mut visit: impl for<'r> FnMut(D::Item<'r>),
+    ) -> Result<(), QueryError> {
+        self.refresh(w)?;
+        for &e in entities {
+            let Some(live) = w.live(e) else { continue };
+            let at = live.location;
+            let t = at.table as usize;
+            if self.tables.binary_search(&t).is_err() || !F::row(&self.filter, w, e, self.last) {
+                continue;
+            }
+            let (mut bindings, _) = Bindings::new(w, t, &self.access, None);
+            let mut view = D::bind(&self.data, &mut bindings);
+            if let Some(item) = D::row(&mut view, e, at.row as usize) {
+                visit(item);
+            }
+        }
+        self.last = w.tick;
+        self.last_elapsed = w.elapsed_ticks;
+        Ok(())
+    }
+}
