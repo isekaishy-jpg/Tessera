@@ -155,6 +155,8 @@ impl Encoder<'_> {
 
 /// Reader for one logical payload. Container sizes and recursion are bounded before allocation.
 pub struct Decoder<'a, 'p> {
+    /// Read-only application context for typed codecs such as asset handles.
+    world: &'p crate::World,
     /// Unconsumed input, with the original slice lifetime.
     pub(crate) bytes: &'a [u8],
     /// Evolution plan shared by all records.
@@ -172,14 +174,21 @@ impl<'a, 'p> Decoder<'a, 'p> {
         bytes: &'a [u8],
         plan: &'p DecodePlan,
         ids: &'p dyn Fn(u64) -> Option<Entity>,
+        world: &'p crate::World,
     ) -> Self {
         Self {
+            world,
             bytes,
             plan,
             ids,
             budget: bytes.len().saturating_mul(8).saturating_add(65536),
             depth: 0,
         }
+    }
+
+    /// Read a destination resource while constructing a logical value.
+    pub fn resource<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.world.resource::<T>()
     }
     /// Borrow initialized input bytes and advance the cursor.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8]> {

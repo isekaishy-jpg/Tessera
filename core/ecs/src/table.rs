@@ -133,6 +133,23 @@ impl Default for Tables {
 }
 
 impl Tables {
+    /// Resolve a table with one shared key added or replaced.
+    pub(crate) fn keyed(&mut self, from: u32, id: usize, key: usize, now: Tick) -> u32 {
+        let shape = &self.list[from as usize].shape;
+        let pos = shape
+            .shared
+            .binary_search_by_key(&id, |&(component, _)| component);
+        if pos.is_ok_and(|i| shape.shared[i].1 == key) {
+            return from;
+        }
+        let mut shape = shape.clone();
+        match pos {
+            Ok(i) => shape.shared[i].1 = key,
+            Err(i) => shape.shared.insert(i, (id, key)),
+        }
+        self.resolve(shape, now)
+    }
+
     /// All tables containing an interned shared value.
     pub(crate) fn sharing(&self, id: usize, key: usize) -> &[u32] {
         self.by_shared.get(&(id, key)).map_or(&[], Vec::as_slice)

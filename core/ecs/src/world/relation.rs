@@ -13,6 +13,7 @@ mod movement;
 mod name;
 pub(in crate::world) mod prefab;
 mod propagate;
+mod sections;
 pub(super) use index::Graph;
 pub(super) use movement::GraphMove;
 pub(super) use name::Names;
@@ -254,6 +255,14 @@ impl World {
         if TypeId::of::<R>() == TypeId::of::<ChildOf>() {
             self.names.reparent(source, Some(target))?;
         }
+        if !self.external.edges.is_empty() {
+            self.external
+                .forget::<R>(source, if R::EXCLUSIVE { None } else { self.uid(target) });
+            if R::SYMMETRIC {
+                self.external
+                    .forget::<R>(target, if R::EXCLUSIVE { None } else { self.uid(source) });
+            }
+        }
         let k = self.relation_kind::<R>();
         let mut notices = Notices::default();
         self.link_one::<R>(k, source, target, &mut notices);
@@ -270,12 +279,27 @@ impl World {
         source: Entity,
         target: Entity,
     ) -> Result<bool, StorageError> {
-        let Some(k) = self.graph.find::<R>() else {
-            return Ok(false);
-        };
         if !self.targets::<R>(source).any(|e| e == target) {
+            if let Some(uid) = self.saved_uid(target)
+                && self.external.edges.get(&source).is_some_and(|edges| {
+                    edges.iter().any(|edge| {
+                        edge.codec.ty == TypeId::of::<R>()
+                            && self.external.uids[&edge.target] == uid
+                    })
+                })
+            {
+                if TypeId::of::<R>() == TypeId::of::<ChildOf>() {
+                    self.names.reparent(source, None)?;
+                }
+                self.external.forget::<R>(source, Some(uid));
+                return Ok(true);
+            }
             return Ok(false);
         }
+        let k = self
+            .graph
+            .find::<R>()
+            .expect("live edge has a relation kind");
         if TypeId::of::<R>() == TypeId::of::<ChildOf>() {
             self.names.reparent(source, None)?;
         }

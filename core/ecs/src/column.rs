@@ -93,6 +93,10 @@ pub(crate) trait Values: Any + Send + Sync {
     fn clone_at(&self, row: usize) -> Owned;
     /// Move one element directly into another vector for this descriptor.
     fn transfer(&mut self, row: usize, other: &mut dyn Values);
+    /// Move the complete initialized column, taking its allocation when the target is empty.
+    fn append_to(&mut self, target: &mut dyn Values);
+    /// Detach the complete initialized allocation so its values can be dropped after publication.
+    fn detach_all(&mut self) -> Box<dyn Values>;
     /// Detach one element without running its destructor.
     fn take(&mut self, row: usize) -> Owned;
     /// Reserve space for additional rows.
@@ -130,6 +134,17 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
     fn take(&mut self, row: usize) -> Owned {
         Box::new(self.swap_remove(row))
     }
+    fn append_to(&mut self, other: &mut dyn Values) {
+        let target = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
+        if target.is_empty() {
+            std::mem::swap(target, self);
+        } else {
+            target.append(self);
+        }
+    }
+    fn detach_all(&mut self) -> Box<dyn Values> {
+        Box::new(std::mem::take(self))
+    }
     fn reserve_rows(&mut self, count: usize) {
         self.reserve(count);
     }
@@ -148,6 +163,20 @@ pub(crate) struct Stamps {
 }
 
 impl Stamps {
+    /// Append one uniform timestamp range without materializing a uniform column.
+    fn append(&mut self, len: usize, count: usize, tick: Tick) {
+        if len == 0 {
+            self.fill(tick);
+            return;
+        }
+        if self.rows.is_empty() {
+            if self.base == tick {
+                return;
+            }
+            self.rows.resize(len, self.base);
+        }
+        self.rows.resize(len + count, tick);
+    }
     /// All live rows were written at the same tick.
     pub(crate) fn fill(&mut self, tick: Tick) {
         self.base = tick;
@@ -249,6 +278,14 @@ pub(crate) struct Changes {
 }
 
 impl Changes {
+    /// Record a batch transferred into this world at the same destination tick.
+    pub(crate) fn append(&mut self, len: usize, count: usize, now: Tick) {
+        self.written.append(len, count, now);
+        if let Some(adds) = &mut self.added {
+            adds.append(len, count, now);
+        }
+        self.latest = now;
+    }
     /// Append timestamps when adding or migrating a value.
     #[inline]
     pub(crate) fn push(&mut self, len: usize, written: Tick, added: Tick, now: Tick) {

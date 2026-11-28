@@ -397,6 +397,7 @@ fn zero_width_sequence_elements_round_trip_and_invalid_keys_fail_at_binding() {
 }
 
 #[test]
+#[cfg(not(miri))] // The exact frame boundary is also checked directly under both Miri models.
 fn runtime_schema_headers_use_the_same_limit_on_save_and_load() {
     use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
     let mut world = World::new();

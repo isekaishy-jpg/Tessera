@@ -59,12 +59,14 @@
 
 extern crate self as tessera_ecs;
 
+mod assets;
 mod auxiliary;
 mod column;
 mod component;
 mod entity;
 mod family;
 mod identity;
+mod lod;
 pub mod reflect;
 mod registry;
 mod shared;
@@ -72,9 +74,11 @@ mod table;
 mod tick;
 mod world;
 
+pub use assets::{Assets, Handle, WeakHandle};
 pub use column::Mut;
 pub use component::{Buffer, Component, EntityRemapper, Storage, StorageError};
 pub use entity::{Entity, Reservation, Uid};
+pub use lod::LodPolicy;
 pub use reflect::{FieldHandle, Quat, Reflect, ReflectError, Schema, Value, Vec3};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};
 pub use shared::{Partition, Shared, TableData};
@@ -85,9 +89,9 @@ pub use world::relation::{
 };
 pub use world::{
     Added, Bundle, Changed, ComponentKey, Disabled, DynamicBundle, DynamicSpawner, Enabled, Has,
-    IncludeDisabled, Inherit, InheritedSlice, Lookup, On, Or, Prefab, Query, QueryAccess,
-    QueryData, QueryError, QueryFilter, QueryState, SliceMut, Up, With, Without, World,
-    WorldCounters,
+    IncludeDisabled, Inherit, InheritedSlice, LoadOptions, Lookup, Merge, On, Or, Prefab, Query,
+    QueryAccess, QueryData, QueryError, QueryFilter, QueryState, SliceMut, Up, With, Without,
+    World, WorldCounters,
 };
 pub use world::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,

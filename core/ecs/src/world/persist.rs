@@ -5,16 +5,22 @@ use crate::{Component, Entity, Reflect, Reservation, Schema, Uid};
 use std::any::{Any, TypeId};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::{cell::RefCell, collections::BTreeMap};
 
 mod column;
 mod frame;
 pub(super) mod graph;
 mod runtime;
+pub(super) mod scene;
+mod shared;
 use frame::{Cursor, blob, count};
 use graph::SceneGraph;
+pub use scene::LoadOptions;
 
 /// File signature includes an incompatible format version.
 const MAGIC: &[u8; 8] = b"TSECS\0\x01\0";
+/// Scene files include the external endpoint directory after their local identities.
+const SCENE_MAGIC: &[u8; 8] = b"TSECS\0\x02\0";
 
 /// Component and resource namespaces are independent.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -23,6 +29,8 @@ pub(super) enum Role {
     Component,
     /// One typed singleton.
     Resource,
+    /// Interned value shared by all rows of a table.
+    Shared,
 }
 
 /// Data initialized and owned by a private import until the file has passed validation.
@@ -51,7 +59,7 @@ pub(super) struct Codec {
     /// Set only for registered singleton types.
     resource_map: Option<ResourceMap>,
     /// Local identity catches two types claiming one stable wire name.
-    ty: TypeId,
+    pub(super) ty: TypeId,
     /// Per-type storage tag or singleton.
     tag: u8,
     /// Logical definition pinned independently of world storage.
@@ -131,17 +139,43 @@ impl World {
             }
         }
         rows.sort_unstable_by_key(|row| row.0);
+        self.save_rows(&rows, false)
+    }
+    /// Encode either a complete world or a selection with an explicit external directory.
+    fn save_rows(&self, rows: &[(Uid, Entity)], selection: bool) -> Result<Vec<u8>> {
         let mut bytes = Vec::with_capacity(rows.len().saturating_mul(32));
-        bytes.extend_from_slice(MAGIC);
+        let extended = selection
+            || self
+                .reflection
+                .codecs
+                .keys()
+                .any(|(role, _)| *role == Role::Shared);
+        bytes.extend_from_slice(if extended { SCENE_MAGIC } else { MAGIC });
         count(&mut bytes, rows.len())?;
-        for &(uid, _) in &rows {
+        for &(uid, _) in rows {
             bytes.extend_from_slice(&uid.get().to_le_bytes());
         }
-        let resolve = |e| self.uid(e);
+        let external = RefCell::new(BTreeMap::new());
+        let resolve = |e| {
+            if !selection {
+                return self.uid(e).or_else(|| {
+                    let uid = self.external.uids.get(&e).copied()?;
+                    self.resolve(uid).map(|_| uid)
+                });
+            }
+            let uid = self.saved_uid(e)?;
+            if rows.binary_search_by_key(&uid, |row| row.0).is_err() {
+                external.borrow_mut().insert(uid, e);
+            }
+            Some(uid)
+        };
         let section_count = bytes.len();
         count(&mut bytes, 0)?;
         let mut sections = 0u32;
-        for ((_, name), codec) in &self.reflection.codecs {
+        for ((role, name), codec) in &self.reflection.codecs {
+            if selection && *role == Role::Resource {
+                continue;
+            }
             let start = bytes.len();
             bytes.push(codec.tag);
             blob(&mut bytes, name.as_bytes())?;
@@ -150,7 +184,7 @@ impl World {
             bytes.resize(header + 8, 0);
             let records = (codec.save)(
                 self,
-                &rows,
+                rows,
                 &mut Encoder {
                     bytes: &mut bytes,
                     ids: &resolve,
@@ -168,14 +202,24 @@ impl World {
             sections += 1;
         }
         bytes[section_count..section_count + 4].copy_from_slice(&sections.to_le_bytes());
-        self.save_runtime(&rows, &mut bytes)?;
-        self.save_graph(&rows, &mut bytes)?;
+        self.save_runtime(rows, &mut bytes)?;
+        let mut external = external.into_inner();
+        self.save_graph(rows, &mut bytes, selection, &mut external)?;
+        if extended {
+            scene::insert_directory(&mut bytes, section_count, external)?;
+        }
         Ok(bytes)
     }
     /// Merge a complete file into this world, returning the new entities in file order.
     pub fn load(&mut self, bytes: &[u8]) -> Result<Vec<Entity>> {
+        self.load_with(bytes, LoadOptions::default())
+    }
+    /// Decode a world or scene atomically under the caller's identity and reference policy.
+    pub fn load_with(&mut self, bytes: &[u8], options: LoadOptions) -> Result<Vec<Entity>> {
         let mut file = Cursor(bytes);
-        if file.take(MAGIC.len())? != MAGIC {
+        let signature = file.take(MAGIC.len())?;
+        let extended = signature == SCENE_MAGIC;
+        if !extended && signature != MAGIC {
             return Err(error("unsupported ECS file signature"));
         }
         let n = file.count()?;
@@ -184,26 +228,37 @@ impl World {
         for raw in directory.chunks_exact(8) {
             let uid = Uid::from_saved(u64::from_le_bytes(raw.try_into().unwrap()))
                 .ok_or_else(|| error("invalid zero UID"))?;
-            if uids.last().is_some_and(|previous| *previous >= uid) || self.resolve(uid).is_some() {
+            if uids.last().is_some_and(|previous| *previous >= uid)
+                || (!options.fresh_uids && self.resolve(uid).is_some())
+            {
                 return Err(error("duplicate or unordered entity identity"));
             }
             uids.push(uid);
         }
+        let outside =
+            scene::Endpoints::read(&mut file, extended, &uids, self, options.keep_external)?;
         let tickets: Vec<_> = (0..n).map(|_| self.reserve()).collect();
         let entities: Vec<_> = tickets.iter().map(Reservation::entity).collect();
         let resolve = |raw| {
             let uid = Uid::from_saved(raw)?;
-            let i = uids.binary_search(&uid).ok()?;
-            Some(entities[i])
+            if let Ok(i) = uids.binary_search(&uid) {
+                Some(entities[i])
+            } else {
+                outside
+                    .uids
+                    .binary_search(&uid)
+                    .ok()
+                    .map(|i| outside.handles[i])
+            }
         };
         let mut columns = Vec::new();
         let mut seen = BTreeSet::new();
         for _ in 0..file.count()? {
             let tag = file.take(1)?[0];
-            let role = if tag == 3 {
-                Role::Resource
-            } else {
-                Role::Component
+            let role = match tag {
+                3 => Role::Resource,
+                4 => Role::Shared,
+                _ => Role::Component,
             };
             let name = file.text()?;
             let key = (role, name.to_owned());
@@ -218,14 +273,14 @@ impl World {
             let source = file.schema()?;
             let plan = DecodePlan::new(source, &codec.schema)?;
             let records = file.count()?;
-            let mut input = Decoder::new(file.blob()?, &plan, &resolve);
+            let mut input = Decoder::new(file.blob()?, &plan, &resolve, self);
             columns.push((codec.stage)(n, records, &mut input)?);
             if !input.bytes.is_empty() {
                 return Err(error("trailing component data"));
             }
         }
         self.stage_runtime(&mut file, n, &mut columns)?;
-        let graph = SceneGraph::read(self, &mut file, n)?;
+        let graph = SceneGraph::read(self, &mut file, n, &outside.handles)?;
         if !file.0.is_empty() {
             return Err(error("trailing world data"));
         }
@@ -234,9 +289,18 @@ impl World {
             column.shapes(self, &mut shapes);
         }
         crate::identity::import(&uids);
+        crate::identity::import(&outside.uids);
+        for (token, uid) in outside.tokens {
+            self.external.bind(token, uid);
+        }
         for (((ticket, &entity), &uid), &shape) in
             tickets.into_iter().zip(&entities).zip(&uids).zip(&shapes)
         {
+            let uid = if options.fresh_uids {
+                self.identities.allocate()
+            } else {
+                uid
+            };
             self.activate_uid(entity, shape, uid);
             ticket.commit();
         }
@@ -245,7 +309,7 @@ impl World {
             .into_iter()
             .filter_map(|column| column.publish(self, &entities, &shapes))
             .collect();
-        graph.publish(self, &entities);
+        graph.publish(self, &entities, &outside.handles);
         for &entity in &entities {
             self.observe_spawn(entity);
         }

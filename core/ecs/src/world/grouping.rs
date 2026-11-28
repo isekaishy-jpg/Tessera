@@ -19,13 +19,10 @@ impl World {
             .ok_or(StorageError::MissingEntity(entity))?
             .location;
         let (id, key) = self.intern_shared(value);
-        let mut shape = self.tables.list[from.table as usize].shape.clone();
-        match shape.shared.binary_search_by_key(&id, |&(c, _)| c) {
-            Ok(pos) if shape.shared[pos].1 == key => return Ok(()),
-            Ok(pos) => shape.shared[pos].1 = key,
-            Err(pos) => shape.shared.insert(pos, (id, key)),
+        let to = self.tables.keyed(from.table, id, key, self.tick);
+        if to == from.table {
+            return Ok(());
         }
-        let to = self.tables.resolve(shape, self.tick);
         let (at, swapped, _) = self.tables.migrate(entity, from, to, self.tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
@@ -112,14 +109,15 @@ impl World {
             return 0;
         };
         let mut count = 0;
-        let plain_world = self.hooks.is_empty()
+        let uncomplicated = self.hooks.is_empty()
             && self.names.is_empty()
-            && self.graph.is_empty()
             && self.observers.is_empty()
             && self.removed.is_empty()
+            && self.external.edges.is_empty()
             && self.auxiliary.values().all(|s| !s.occupied());
         let matching = self.tables.sharing(id, key).to_vec();
-        if !self.graph.is_empty() {
+        let bulk = uncomplicated && self.detach_closed_graph(&matching);
+        if !bulk && !self.graph.is_empty() {
             // Removing edges can migrate sources to new tables in this same partition.
             let selected: Vec<_> = matching
                 .iter()
@@ -131,23 +129,19 @@ impl World {
             self.flush_observers();
             return selected.len();
         }
+        let mut retired = Vec::new();
         for index in matching {
             let index = index as usize;
-            if plain_world
-                && self.tables.list[index]
-                    .shape
-                    .dense
-                    .iter()
-                    .all(|&id| !self.tables.values.get(id).column(index).needs_drop())
-            {
+            if bulk {
                 let table = &mut self.tables.list[index];
                 table.uniform_spawn = None;
                 for (&id, c) in table.shape.dense.iter().zip(&mut table.columns) {
-                    self.tables
-                        .values
-                        .get_mut(id)
-                        .column_mut(index)
-                        .clear_rows();
+                    let values = self.tables.values.get_mut(id).column_mut(index);
+                    if values.needs_drop() {
+                        retired.push(values.detach_all());
+                    } else {
+                        values.clear_rows();
+                    }
                     let observed = c.changes.added.is_some();
                     c.changes = Default::default();
                     if observed {
@@ -172,6 +166,7 @@ impl World {
             }
         }
         self.flush_observers();
+        drop(retired);
         count
     }
 

@@ -11,6 +11,7 @@ mod grouping;
 mod lookup;
 mod observe;
 mod persist;
+pub use persist::LoadOptions;
 mod reflection;
 pub use observe::On;
 mod query;
@@ -30,6 +31,8 @@ pub use schedule::{
 mod slots;
 mod snapshot;
 mod storage;
+mod stream;
+pub use stream::Merge;
 mod writer;
 pub use writer::{ComponentKey, DynamicSpawner};
 mod transfer;
@@ -75,6 +78,8 @@ pub struct World {
     uids: Vec<Option<Uid>>,
     /// Live entity by stable UID.
     identities: crate::identity::Identities,
+    /// Foreign endpoints retained during private scene loading.
+    external: persist::scene::Externals,
     /// Descriptor catalogue.
     registry: Registry,
     /// Logical names and field operations bound to this world's descriptors.
@@ -137,6 +142,7 @@ impl World {
             slots: slots::Slots::default(),
             uids: Vec::new(),
             identities: Default::default(),
+            external: Default::default(),
             registry: Registry::new(id),
             reflection: Default::default(),
             resources: HashMap::new(),
@@ -381,6 +387,9 @@ impl World {
     /// Remove a known-live slot and its stable identifier after detaching the row.
     #[inline]
     fn retire(&mut self, e: Entity) -> Uid {
+        if !self.external.edges.is_empty() {
+            self.external.edges.remove(&e);
+        }
         if !self.names.is_empty() {
             self.names.remove(e);
         }

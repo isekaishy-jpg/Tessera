@@ -33,6 +33,8 @@ enum Access {
 /// Component descriptors keyed both by local ID and stable names.
 #[derive(Default, Clone)]
 pub(super) struct Catalogue {
+    /// Wire name for each enrolled shared component descriptor.
+    pub(super) shared: FxHashMap<usize, String>,
     /// Registered relationship markers with stable names.
     pub(super) relations: BTreeMap<String, super::persist::graph::RelationCodec>,
     /// Explicitly persisted component and resource codecs in wire-name order.
@@ -210,6 +212,17 @@ impl World {
         rows: &[Entity],
     ) -> Result<()> {
         let info = self.registry.entry(index);
+        if let Some(name) = self.reflection.shared.get(&index) {
+            let wire = (super::persist::Role::Shared, name.clone());
+            if dest
+                .reflection
+                .codecs
+                .get(&wire)
+                .is_some_and(|codec| codec.ty != self.reflection.codecs[&wire].ty)
+            {
+                return Err(error("conflicting shared component name"));
+            }
+        }
         let source = ComponentId {
             world: self.id,
             index: index as u32,
@@ -239,6 +252,14 @@ impl World {
     }
     /// Bind the incoming descriptor and component persistence policy to the destination's index.
     pub(super) fn copy_transfer_schema(&self, dest: &mut Self, index: usize, key: usize) {
+        if let Some(name) = self.reflection.shared.get(&index) {
+            let wire = (super::persist::Role::Shared, name.clone());
+            dest.reflection.shared.insert(key, name.clone());
+            dest.reflection
+                .codecs
+                .entry(wire.clone())
+                .or_insert_with(|| self.reflection.codecs[&wire].clone());
+        }
         let Some(desc) = self.reflection.components.get(&index) else {
             return;
         };

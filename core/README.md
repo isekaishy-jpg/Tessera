@@ -8,5 +8,6 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
 - **Crates:** `ecs` (`tessera-ecs`) owns entities, resources, component storage, change tracking
   and world transfers. It runs typed systems, deferred commands and frame events, and owns
   relationship indices, named hierarchies, prefab inheritance, field reflection and world files.
+  It streams scene sections, resolves typed asset paths and supplies simulation tier policies.
   Its companion `ecs-derive` supplies the `Component` and `Reflect` derives.
   See the [ECS guide](ecs/README.md) for API and benchmark entry points.

@@ -170,6 +170,38 @@ world, 100k string-owning units and a 10k-row editor scene. The native persisten
 On the reference i5-9600K, 100k random field reads took 9.368 ms. Saving and loading the
 100k units took 6.268 and 27.390 ms. The editor scene took 1.163 and 4.006 ms.
 
+## Streaming scenes
+
+`save_scene(&entities)` writes selected rows in UID order and records references to other
+entities by UID. Register table-shared values with `persist_shared::<T>()`. Give each worker
+the component and relation registrations needed by the scene. Use `load_with` and
+`LoadOptions { keep_external: true, ..Default::default() }` to retain unresolved references
+while decoding on the worker. `LoadOptions::fresh_uids` gives each instance its own identities.
+Full-world files from build 50 remain readable.
+
+`main.merge_section(side, Partition(id))` consumes the worker world, preserves its material
+keys and returns handles in source table and row order. Its resources stay world-local.
+For frame-budgeted preparation, use `main.prepare_merge(side, Some(Partition(id)))`, call
+`step(&main, row_budget)` until it returns `true`, then call `finish(&mut main)`. Each row
+is visited once for reservation and once for remapping. The final exclusive call validates
+the destination and publishes the rows, graph and names before dispatching observers.
+Dropping the preparation cancels its reservations. `despawn_shared(&Shared(Partition(id)))`
+unloads the section and applies ordinary relationship cleanup across its boundary.
+
+Insert a clone of the same `Assets<A>` resource into worlds using `Handle<A>` or
+`WeakHandle<A>`. Enroll the handle as a persisted component or use it within a reflected type.
+`assets.get(path)` acquires a strong handle and `handle.replace(value)` installs a payload.
+Saving stores the path. Weak handles can find a reloaded slot and keep its path while unloaded.
+
+`LodPolicy::new(&[1, 4, 16], &[(9., 11.), (29., 31.)])` defines three simulation tiers.
+Use `tier(previous, distance)` to select a shared tier, then `due(tier, frame)` inside a
+shared-value table slice query to update each eligible table.
+
+Run `cargo bench -p tessera-ecs --bench streaming` for worker load, main-thread publication,
+section unload, scene instancing and simulation cadence. The 50k scene contains 1,000 roots,
+49,000 NPCs with owned routes, typed mesh handles and eight shared material values.
+The benchmark checks all 200,000 resident positions and partitions after unload.
+
 ## Storage benchmark
 
 Run `cargo bench -p tessera-ecs --bench storage` on the reference Windows machine. Append

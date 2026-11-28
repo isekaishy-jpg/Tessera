@@ -15,6 +15,38 @@ pub(super) struct Incoming {
 }
 
 impl Incoming {
+    /// Detach a complete reverse list without visiting or unlinking individual forward values.
+    pub(super) fn take(&mut self, dense: bool, target: Entity) -> Vec<Entity> {
+        self.positions.remove(&target);
+        if dense {
+            self.dense
+                .get_mut(target.index as usize)
+                .map(std::mem::take)
+                .unwrap_or_default()
+        } else {
+            self.sparse.remove(&target).unwrap_or_default()
+        }
+    }
+
+    /// Install an independently owned reverse list for a newly activated target.
+    pub(super) fn adopt(&mut self, dense: bool, target: Entity, sources: Vec<Entity>) {
+        if sources.len() >= 256 {
+            self.positions.insert(
+                target,
+                sources.iter().enumerate().map(|(i, &e)| (e, i)).collect(),
+            );
+        }
+        if dense {
+            let at = target.index as usize;
+            if self.dense.len() <= at {
+                self.dense.resize_with(at + 1, Vec::new);
+            }
+            debug_assert!(self.dense[at].is_empty());
+            self.dense[at] = sources;
+        } else {
+            self.sparse.insert(target, sources);
+        }
+    }
     /// Borrow sources for an already validated live target.
     pub(super) fn get(&self, dense: bool, target: Entity) -> &[Entity] {
         if dense {

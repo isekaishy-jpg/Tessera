@@ -1,5 +1,5 @@
 //! Preflight names and cut edges at the boundary of a two-world move.
-use super::{ChildOf, Cleanup, Entity, Notices, StorageError, World};
+use super::{Cleanup, Entity, Notices, StorageError, World};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{collections::HashMap, sync::Arc};
 
@@ -29,7 +29,7 @@ impl GraphMove {
         entities: &[Entity],
     ) -> Result<Self, StorageError> {
         let mut plan = Self::default();
-        if w.graph.is_empty() && w.names.is_empty() {
+        if w.graph.is_empty() && w.names.is_empty() && w.external.edges.is_empty() {
             return Ok(plan);
         }
         let mut selected = FxHashSet::default();
@@ -44,14 +44,42 @@ impl GraphMove {
             if !w.contains(e) {
                 return Err(StorageError::MissingEntity(e));
             }
+            if let Some(edges) = w.external.edges.get(&e) {
+                for edge in edges {
+                    let name = edge.codec.name;
+                    if w.reflection.relations.contains_key(name)
+                        && plan.schemas.insert(name)
+                        && dest
+                            .reflection
+                            .relations
+                            .get(name)
+                            .is_some_and(|codec| codec.ty != edge.codec.ty)
+                    {
+                        return Err(StorageError::Reflection(crate::reflect::error(
+                            "conflicting deferred relation registration",
+                        )));
+                    }
+                }
+            }
             if let Some(name) = w.name(e) {
-                let parent = w.target::<ChildOf>(e).filter(|p| selected.contains(p));
-                if parent.is_none()
-                    && (dest.names.in_scope(None, name).is_some() || !roots.insert(name))
+                let parent = w
+                    .names
+                    .scope(e)
+                    .filter(|p| selected.contains(p) || w.external.uids.contains_key(p));
+                let external_scope = parent.and_then(|p| {
+                    w.external
+                        .uids
+                        .get(&p)
+                        .map(|&uid| dest.external.canonical(uid).unwrap_or(p))
+                });
+                if (parent.is_none() || external_scope.is_some())
+                    && (dest.names.in_scope(external_scope, name).is_some()
+                        || !roots.insert((external_scope, name)))
                 {
                     return Err(StorageError::DuplicateName(name.to_owned()));
                 }
-                plan.names.push((e, parent, Arc::from(name)));
+                plan.names
+                    .push((e, external_scope.or(parent), Arc::from(name)));
             }
             for (k, kind) in w.graph.kinds.iter().enumerate() {
                 targets.clear();
@@ -97,7 +125,11 @@ impl GraphMove {
         map: &HashMap<Entity, Entity>,
         remap_components: impl FnOnce(&mut World),
     ) {
-        if self.outgoing.is_empty() && self.incoming.is_empty() && self.names.is_empty() {
+        if self.outgoing.is_empty()
+            && self.incoming.is_empty()
+            && self.names.is_empty()
+            && self.schemas.is_empty()
+        {
             remap_components(dest);
             return;
         }
@@ -128,7 +160,11 @@ impl GraphMove {
             }
         }
         for (e, parent, name) in self.names {
-            dest.names.assign(map[&e], parent.map(|p| map[&p]), name);
+            dest.names.assign(
+                map[&e],
+                parent.map(|p| map.get(&p).copied().unwrap_or(p)),
+                name,
+            );
         }
         let mut owned = Vec::new();
         for (k, s, t) in self.incoming {
@@ -152,7 +188,13 @@ impl World {
     /// Copy only authoritative links; the clone builds independent reverse directories.
     pub(in crate::world) fn copy_graph(&self, copy: &mut Self) {
         let id = copy.id;
-        let map = |e: Entity| Entity { world: id, ..e };
+        let map = |e: Entity| {
+            if e.world == self.id {
+                Entity { world: id, ..e }
+            } else {
+                e
+            }
+        };
         copy.names = self.names.snapshot(map);
         let mut targets = Vec::new();
         for kind in &self.graph.kinds {

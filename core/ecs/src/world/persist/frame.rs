@@ -5,13 +5,18 @@ use serde::{Serialize, de::DeserializeOwned};
 /// Maximum JSON size for one logical or runtime declaration.
 const SCHEMA_LIMIT: usize = 1 << 20;
 
-/// Apply the same header limit used by the reader before emitting its bytes.
-pub(super) fn schema(out: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
-    let data = serde_json::to_vec(value).map_err(|e| error(e.to_string()))?;
+/// A schema section has one limit across all storage policies and both wire directions.
+fn checked_header(data: &[u8]) -> Result<&[u8]> {
     if data.len() > SCHEMA_LIMIT {
         return Err(error("schema header too large"));
     }
-    blob(out, &data)
+    Ok(data)
+}
+
+/// Apply the same header limit used by the reader before emitting its bytes.
+pub(super) fn schema(out: &mut Vec<u8>, value: &impl Serialize) -> Result<()> {
+    let data = serde_json::to_vec(value).map_err(|e| error(e.to_string()))?;
+    blob(out, checked_header(&data)?)
 }
 
 /// Write a bounded wire count.
@@ -31,10 +36,7 @@ pub(super) struct Cursor<'a>(pub(super) &'a [u8]);
 impl<'a> Cursor<'a> {
     /// Read one bounded JSON schema header, leaving the payload in the cursor.
     pub(super) fn schema<T: DeserializeOwned>(&mut self) -> Result<T> {
-        let bytes = self.blob()?;
-        if bytes.len() > SCHEMA_LIMIT {
-            return Err(error("schema header too large"));
-        }
+        let bytes = checked_header(self.blob()?)?;
         serde_json::from_slice(bytes).map_err(|e| error(e.to_string()))
     }
     /// Advance only when all requested bytes are present.
@@ -57,3 +59,7 @@ impl<'a> Cursor<'a> {
         std::str::from_utf8(self.blob()?).map_err(|_| error("invalid UTF-8 name"))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/boundaries/schema_frame.rs"]
+mod tests;

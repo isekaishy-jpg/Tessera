@@ -7,19 +7,19 @@ use crate::{Entity, StorageError};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Row layout prepared before either world relinquishes ownership.
-struct TransferTable {
+pub(super) struct TransferTable {
     /// Destination table ID.
-    table: u32,
+    pub(super) table: u32,
     /// Destination column positions in source column order.
-    columns: Vec<usize>,
+    pub(super) columns: Vec<usize>,
 }
 
 /// Prepared source-to-destination schema for a validated set of entities.
-struct TransferPlan {
+pub(super) struct TransferPlan {
     /// Dense layouts indexed by source table ID.
-    tables: HashMap<u32, TransferTable>,
+    pub(super) tables: HashMap<u32, TransferTable>,
     /// Source and destination registry indices for participating auxiliary stores.
-    auxiliary: Vec<(usize, usize)>,
+    pub(super) auxiliary: Vec<(usize, usize)>,
 }
 
 /// A single source table may reuse its validated destination layout across scalar calls.
@@ -48,6 +48,7 @@ impl World {
         if let [entity] = *entities
             && self.graph.is_empty()
             && self.names.is_empty()
+            && self.external.uids.is_empty()
             && let Some(cache) = self.single_transfer.take()
         {
             let from = self
@@ -56,6 +57,8 @@ impl World {
                 .location;
             let reuse = cache.source == from.table
                 && cache.target == (dest.id, dest.table_revision)
+                && self.reflection.shared.is_empty()
+                && dest.reflection.shared.is_empty()
                 && self.auxiliary.values().all(|s| s.row(entity).is_none());
             if reuse {
                 let uid = self.uids[entity.index as usize].unwrap();
@@ -78,16 +81,32 @@ impl World {
             }
         }
         let graph_move = super::relation::GraphMove::prepare(self, dest, entities)?;
-        let TransferPlan {
-            mut tables,
-            mut auxiliary,
-        } = self.prepare_transfer(dest, entities)?;
         let tickets: Vec<_> = entities.iter().map(|_| dest.reserve()).collect();
         let handles: HashMap<_, _> = entities
             .iter()
             .copied()
             .zip(tickets.iter().map(|t| t.entity()))
             .collect();
+        let map = |e| handles.get(&e).copied().unwrap_or(e);
+        let TransferPlan {
+            mut tables,
+            mut auxiliary,
+        } = self.prepare_transfer(dest, entities, &map)?;
+        if !self.external.uids.is_empty() {
+            for (&token, &uid) in &self.external.uids {
+                dest.external.bind(token, uid);
+            }
+            for &e in entities {
+                if let Some(edges) = self.external.edges.remove(&e) {
+                    for edge in edges {
+                        dest.external.defer(super::persist::scene::DeferredEdge {
+                            source: handles[&e],
+                            ..edge
+                        });
+                    }
+                }
+            }
+        }
         let mut moved = Vec::with_capacity(entities.len());
         for (&entity, ticket) in entities.iter().zip(tickets) {
             let live = self.live(entity).unwrap();
@@ -161,6 +180,7 @@ impl World {
         &self,
         dest: &mut Self,
         entities: &[Entity],
+        map: &dyn Fn(Entity) -> Entity,
     ) -> Result<TransferPlan, StorageError> {
         let mut seen = HashSet::with_capacity(entities.len());
         let mut tables = BTreeSet::new();
@@ -177,18 +197,54 @@ impl World {
             }
             tables.insert(live.location.table);
         }
-        let mut needed = BTreeSet::new();
-        for &table in &tables {
-            let shape = &self.tables.list[table as usize].shape;
-            needed.extend(shape.dense.iter().copied());
-            needed.extend(shape.shared.iter().map(|&(id, _)| id));
-        }
         let aux: Vec<_> = self
             .auxiliary
             .iter()
             .filter(|(_, s)| entities.iter().any(|&e| s.row(e).is_some()))
             .map(|(&id, _)| id)
             .collect();
+        let keys = self.prepare_shared_keys(dest, &tables, map);
+        self.transfer_layouts(dest, tables, aux, entities, None, keys)
+    }
+
+    /// Stage each distinct key before the destination creates tables or runs application code.
+    pub(super) fn prepare_shared_keys(
+        &self,
+        dest: &Self,
+        tables: &BTreeSet<u32>,
+        map: &dyn Fn(Entity) -> Entity,
+    ) -> crate::shared::PreparedKeys {
+        let mut values = crate::shared::PreparedKeys::default();
+        for &table in tables {
+            for &(id, key) in &self.tables.list[table as usize].shape.shared {
+                values.entry((id, key)).or_insert_with(|| {
+                    let other = dest
+                        .registry
+                        .matching(self.registry.entry(id))
+                        .and_then(|other| dest.shared.get(&(other.index as usize)));
+                    self.shared[&id].prepare_key(key, other.map(Box::as_ref), map)
+                });
+            }
+        }
+        values
+    }
+
+    /// Rebind storage descriptors and shared keys once per participating archetype.
+    pub(super) fn transfer_layouts(
+        &self,
+        dest: &mut Self,
+        tables: BTreeSet<u32>,
+        aux: Vec<usize>,
+        entities: &[Entity],
+        partition: Option<crate::Partition>,
+        mut prepared: crate::shared::PreparedKeys,
+    ) -> Result<TransferPlan, StorageError> {
+        let mut needed = BTreeSet::new();
+        for &table in &tables {
+            let shape = &self.tables.list[table as usize].shape;
+            needed.extend(shape.dense.iter().copied());
+            needed.extend(shape.shared.iter().map(|&(id, _)| id));
+        }
         needed.extend(&aux);
         for &id in &needed {
             dest.registry
@@ -217,6 +273,8 @@ impl World {
                 .or_insert_with(|| src.empty());
             src.prepare_transfer(dst);
         }
+        let section = partition.map(|p| dest.intern_shared(crate::Shared(p)));
+        let mut keys = HashMap::new();
         let tables: HashMap<_, _> = tables
             .into_iter()
             .map(|table| {
@@ -231,9 +289,14 @@ impl World {
                         .shared
                         .entry(dst_id)
                         .or_insert_with(|| interner.empty());
-                    shape
-                        .shared
-                        .push((dst_id, interner.import_key(key, dst.as_mut())));
+                    let imported = keys
+                        .entry((id, key))
+                        .or_insert_with(|| prepared.remove(&(id, key)).unwrap()(dst.as_mut()));
+                    shape.shared.push((dst_id, *imported));
+                }
+                if let Some((id, key)) = section {
+                    shape.shared.retain(|&(other, _)| other != id);
+                    shape.shared.push((id, key));
                 }
                 shape.shared.sort_unstable();
                 let target = dest.tables.resolve(shape, dest.tick);

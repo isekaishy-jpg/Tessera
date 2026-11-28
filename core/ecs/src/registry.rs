@@ -80,6 +80,13 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Find a descriptor corresponding to another world's registration without creating one.
+    pub(crate) fn matching(&self, info: &ComponentInfo) -> Option<ComponentId> {
+        match info.rust_type {
+            Some(ty) => self.typed.get(&ty).copied(),
+            None => self.dynamic.get(&info.name).copied(),
+        }
+    }
     /// Get the source descriptor by an internally validated local index.
     pub(crate) fn entry(&self, index: usize) -> &ComponentInfo {
         &self.entries[index]

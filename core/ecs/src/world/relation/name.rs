@@ -13,6 +13,18 @@ pub(in crate::world) struct Names {
 }
 
 impl Names {
+    /// Current indexed parent, including a worker's unresolved external scope.
+    pub(super) fn scope(&self, e: Entity) -> Option<Entity> {
+        self.by_entity.get(&e)?.0
+    }
+    /// Named source rows and their qualified scopes for checked bulk publication.
+    pub(in crate::world) fn entries(
+        &self,
+    ) -> impl Iterator<Item = (Entity, Option<Entity>, &Arc<str>)> {
+        self.by_entity
+            .iter()
+            .map(|(&e, (parent, name))| (e, *parent, name))
+    }
     /// Rebuild independent indices in a world with remapped handles.
     pub(super) fn snapshot(&self, map: impl Fn(Entity) -> Entity) -> Self {
         let mut out = Self::default();
@@ -26,7 +38,11 @@ impl Names {
         self.by_entity.is_empty()
     }
     /// Resolve a segment in its immediate scope.
-    pub(super) fn in_scope(&self, parent: Option<Entity>, segment: &str) -> Option<Entity> {
+    pub(in crate::world) fn in_scope(
+        &self,
+        parent: Option<Entity>,
+        segment: &str,
+    ) -> Option<Entity> {
         self.scopes.get(&parent)?.get(segment).copied()
     }
     /// Reject a sibling collision before unlinking anything.
@@ -55,7 +71,7 @@ impl Names {
         Some(name)
     }
     /// Publish an already validated name into a single parent scope.
-    pub(super) fn assign(&mut self, e: Entity, scope: Option<Entity>, name: Arc<str>) {
+    pub(in crate::world) fn assign(&mut self, e: Entity, scope: Option<Entity>, name: Arc<str>) {
         self.remove(e);
         self.scopes
             .entry(scope)
@@ -88,7 +104,11 @@ impl World {
         if name.is_empty() || name.contains('/') {
             return Err(StorageError::InvalidName);
         }
-        let parent = self.target::<ChildOf>(e);
+        let parent = self.target::<ChildOf>(e).or_else(|| {
+            self.external.edges.get(&e)?.iter().find_map(|edge| {
+                (edge.codec.ty == std::any::TypeId::of::<ChildOf>()).then_some(edge.target)
+            })
+        });
         self.names.check(e, parent, name)?;
         self.names.assign(e, parent, Arc::from(name));
         Ok(())

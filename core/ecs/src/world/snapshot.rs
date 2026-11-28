@@ -95,7 +95,7 @@ impl World {
         copy.shared = self
             .shared
             .iter()
-            .map(|(&k, v)| (k, v.as_ref().duplicate()))
+            .map(|(&k, v)| (k, v.as_ref().duplicate(&map)))
             .collect();
         copy.resources = self
             .resources
@@ -104,6 +104,7 @@ impl World {
             .collect();
         copy.resource_cloners.clone_from(&self.resource_cloners);
         copy.remap_resources(&map);
+        copy.external = self.external.snapshot(&map);
         copy.remappers.clone_from(&self.remappers);
         copy.hooks.clone_from(&self.hooks);
         copy.observers = self.observers.snapshot();
