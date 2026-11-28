@@ -427,6 +427,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-ecs-smoke"
+version = "0.1.0"
+dependencies = [
+ "tessera-ecs",
+ "tessera-luau",
+]
+
+[[package]]
 name = "tessera-luau"
 version = "0.1.0"
 dependencies = [

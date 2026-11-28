@@ -6,7 +6,9 @@ A 3D game engine and editor in one tool, written in Rust with Vulkan rendering.
 
 Alpha. The first engine crate is `platform/vk` (`tessera-vk`): Vulkan bindings generated from the pinned Vulkan SDK (see `platform/vk/README.md`).
 
-The ECS foundation in `core/ecs` provides world-local entities, stable IDs and typed resources.
+The [ECS](core/ecs/README.md) supports scheduling, streamed scenes, prefabs, persistence and
+editor undo. The [Luau bridge](platform/luau/README.md) runs scripts against selected entities.
+The [headless ECS smoke test](tests/ecs-smoke/README.md) exercises them together.
 
 ## Layout
 

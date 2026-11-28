@@ -1,0 +1,161 @@
+# Sprint 11 ECS qualification
+
+On November 28, 2026, all eight release benchmark targets passed in one sequential run on the
+reference machine. The closest result was the 24-system scheduled frame at 35.188 ms against
+a 35.200 ms limit. The headless playback test also reproduced the scripted state after undo,
+redo and reload across both scheduler modes and both Luau backends.
+
+## Reproduce the measurements
+
+Reference host: Intel Core i5-9600K at 3.70 GHz, six physical cores, Windows 10 Pro 19045.
+The compiler was rustc 1.95.0, LLVM 22.1.2, targeting `x86_64-pc-windows-msvc`. Use the
+workspace lockfile and the optimized Cargo bench profile. Run each command separately so
+the workloads do not compete. Each fixture checks its own outputs and exits unsuccessfully
+when a gated median exceeds its limit.
+
+```text
+cargo bench -p tessera-ecs --bench storage
+cargo bench -p tessera-ecs --bench query
+cargo bench -p tessera-ecs --bench schedule
+cargo bench -p tessera-ecs --bench relations
+cargo bench -p tessera-ecs --bench reflection
+cargo bench -p tessera-ecs --bench streaming
+cargo bench -p tessera-ecs --bench history
+cargo bench -p tessera-luau --bench script
+```
+
+The tables give medians over the listed observations. The million-row storage working set is
+one live process observation per layout. Earlier script-item qualification observed a flat
+serial frame of 38.495 ms, a partitioned disabled update of 6.674 ms against its 6.576 ms
+run-specific limit, and a 100k field read of 10.388 ms. Each passed in a subsequent isolated
+run. The tables below use the final validation run throughout.
+
+## Storage and queries
+
+Flat and partitioned worlds use the same million-row mixed population. The partitioned layout
+contains 100 cells. Memory includes the returned entity handles. The query limit at 1% disabled
+is 103% of that layout's measured baseline. The baselines here were 5.508 and 6.426 ms.
+
+| Workload | Unit | Flat | Flat limit | Partitioned | Partitioned limit | Samples per layout |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1M entities, working-set growth | MiB | 152.910 | 171.000 | 188.305 | 214.000 | 1 |
+| Generic spawn, 10k | ms | 1.190 | 2.400 | 1.850 | 3.200 | 100 |
+| Clone 1M entities | ms | 33.779 | 75.000 | 61.629 | 75.000 | 5 |
+| Random reads, 100k | ms | 2.797 | 3.800 | 2.942 | 3.800 | 20 |
+| Change and find, 10k | ms | 2.052 | 2.900 | 2.945 | 3.600 | 20 |
+| Add toggle, 100k | ms | 6.026 | 7.700 | 5.998 | 7.700 | 20 |
+| Remove toggle, 100k | ms | 2.784 | 6.700 | 2.901 | 6.700 | 20 |
+| Add sparse component, 10k | ms | 0.732 | 0.880 | 0.816 | 0.880 | 20 |
+| Remove sparse component, 10k | ms | 0.503 | 0.740 | 0.543 | 0.740 | 20 |
+| 24 serial systems on 1M | ms | 35.371 | 36.400 | 44.437 | 45.600 | 12 |
+| Update with 1% disabled | ms | 5.437 | 5.673 | 6.291 | 6.619 | 15 |
+
+| Workload | Unit | Measured | Limit | Samples |
+| --- | --- | ---: | ---: | ---: |
+| Unload partition, 10k | ms | 0.092 | 0.100 | 10 |
+| Typed spawn, 10k × five components | ms | 0.861 | 0.900 | 10 |
+| Batch spawn, 100k | ms | 3.663 | 7.300 | 7 |
+| Transfer between worlds, 10k | ms | 1.909 | 6.000 | 7 |
+| Storage section unload, 50k | ms | 0.731 | 8.600 | 7 |
+
+## Scheduling and relations
+
+The game fixture checks extracted values over 540 measured frames. The small and large scenes
+finished with 57,683 and 82,205 live entities. The hierarchy fixture also reported 0.079 ms for
+the edits alone in its 100-reparent workload.
+
+| Workload | Unit | Measured | Limit | Samples |
+| --- | --- | ---: | ---: | ---: |
+| 24 scheduled systems on 1M | ms | 35.188 | 35.200 | 12 |
+| Observed insert, 10k | ms | 1.073 | 1.300 | 15 |
+| Game frame at 57,683 entities | ms | 0.246 | 0.290 | 540 |
+| Game frame at 82,205 entities | ms | 1.968 | 2.030 | 540 |
+
+| Workload | Unit | Measured | Limit | Samples |
+| --- | --- | ---: | ---: | ---: |
+| Create 300k relations | ms | 58.447 | 158.000 | 5 |
+| Scan forward pairs | ms | 0.427 | 0.620 | 55 |
+| Reverse lookup, 10k | ms | 0.198 | 0.550 | 55 |
+| Despawn 1k and recount | ms | 2.439 | 2.800 | 5 |
+| Propagate, 110k | ms | 0.758 | 1.100 | 19 |
+| List 100k children | ms | 0.803 | 1.600 | 13 |
+| Incremental order after 100 reparents | ms | 0.206 | 0.350 | 50 |
+| Propagate, 100k | ms | 1.328 | 2.600 | 50 |
+| Instantiate 100k prefabs | ms | 7.062 | 27.000 | 5 |
+| Working-set growth, 100k instances | MiB | 4.875 | 5.300 | 5 |
+| Read inherited values, 100k | ms | 0.091 | 0.190 | 5 |
+
+## Reflection, streaming and history
+
+The persistence fixtures save and reload complete units and editor scenes. Streaming reports
+worker loading and main-thread publication separately. The LOD fixture also measured 1.031 ms
+per frame for 1% reclassification. Rollback capture with moving rows averaged 0.835 ms per
+frame over eight changed frames.
+
+| Workload | Unit | Measured | Limit | Samples |
+| --- | --- | ---: | ---: | ---: |
+| Read 100k field handles among 1M | ms | 8.543 | 9.700 | 15 |
+| Save 100k units | ms | 6.437 | 11.700 | 11 |
+| Load 100k units | ms | 28.518 | 40.100 | 11 |
+| Save 10k editor entities | ms | 1.144 | 2.000 | 11 |
+| Load 10k editor entities | ms | 4.016 | 7.000 | 11 |
+
+| Workload | Unit | Measured | Limit | Samples |
+| --- | --- | ---: | ---: | ---: |
+| Worker load, 50k | ms | 30.766 | 56.000 | 9 |
+| Main-thread merge, 50k | ms | 6.882 | 9.200 | 9 |
+| Unload live section, 50k | ms | 3.361 | 8.600 | 9 |
+| Fresh scene instance, 1k | ms | 0.440 | 1.000 | 9 |
+| LOD bucket update | ms/frame | 0.146 | 0.160 | 9 |
+
+| Workload | Unit | Measured | Limit | Samples |
+| --- | --- | ---: | ---: | ---: |
+| Capture 300k × two components | ms | 0.273 | 1.500 | 9 |
+| Restore 300k × two components | ms | 0.574 | 3.700 | 9 |
+| Undo 100 editor rows | µs | 10.800 | 90.000 | 11 |
+| Profiling cost per system per run | ns/system/run | 83.675 | 130.000 | 11 |
+
+## Luau execution
+
+Each run updates all three position axes from velocity. Per-entity, list and packed calls
+visit every tenth owner in a 100,000-row world. Whole-column calls update all rows of the
+32-byte transform and 12-byte velocity components. Medians cover 19 complete updates after
+four warm-ups. The fixture checks every resulting position, skipped owner, rotation, scale
+and velocity. Timings include Rust dispatch and any required copies and writeback.
+
+| Workload | Owners | Native (ms) | Native limit (ms) | Interpreter (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Separate per-entity calls | 10,000 | 2.8509 | 3 | 3.2176 |
+| One call over the list | 10,000 | 2.1381 | 3 | 2.5483 |
+| Packed selected leaves | 10,000 | 0.2625 | 0.5 | 1.6377 |
+| Whole columns | 100,000 | 1.2900 | 1.35 | 15.2639 |
+
+## Functional checks
+
+- Run `cargo test -p tessera-ecs` for generational IDs, storage growth, queries, deterministic
+  scheduling, relationships, persistence, streaming and history. Native persistence tests
+  run a fixed corpus of 4,000 corrupt inputs. Schedule tests exercise physical loan conflicts,
+  deferred command order and the sequential path. Cache tests cover growth, moves, slot
+  reuse, trim and over-aligned values.
+- Run `cargo test -p tessera-luau` and `cargo test -p tessera-luau --no-default-features`
+  for script grants, managed fields, transactional buffer publication, dynamic records,
+  memory limits and execution deadlines. Both configurations execute real Luau.
+- Run `cargo test -p tessera-ecs-smoke` for the cross-process scenario and CLI failure path.
+  The two known state checksums and the commands for human playback are in the [smoke guide](README.md).
+- The staged gate runs all nine ECS integration targets under both Miri borrow models with
+  strict provenance. The installed Miri was 0.1.0 from nightly commit `e7815e522`. Miri runs
+  the reduced 16-input corruption corpus plus structural validation tests. Native tests cover
+  the C++ VM and the smoke executable. Reproduce the ECS portion using the commands below.
+
+```powershell
+$previousMiriFlags = $env:MIRIFLAGS
+try {
+    foreach ($modelFlags in '-Zmiri-strict-provenance', '-Zmiri-strict-provenance -Zmiri-tree-borrows') {
+        $env:MIRIFLAGS = $modelFlags
+        cargo +nightly miri test -p tessera-ecs --tests
+        if ($LASTEXITCODE -ne 0) { throw "Miri failed with $modelFlags" }
+    }
+} finally {
+    $env:MIRIFLAGS = $previousMiriFlags
+}
+```
