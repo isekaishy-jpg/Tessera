@@ -6,6 +6,8 @@ A 3D game engine and editor in one tool, written in Rust with Vulkan rendering.
 
 Alpha. The first engine crate is `platform/vk` (`tessera-vk`): Vulkan bindings generated from the pinned Vulkan SDK (see `platform/vk/README.md`).
 
+The ECS foundation in `core/ecs` provides world-local entities, stable IDs and typed resources.
+
 ## Layout
 
 One Cargo workspace. Each layer folder holds crates one level deep (`<layer>/<crate>/`), except the nested role crates (see Rules), and a `README.md` with its rules. A crate depends only on its own layer and the layers below it in this table:

@@ -138,6 +138,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-ecs"
+version = "0.1.0"
+
+[[package]]
 name = "tessera-vk"
 version = "0.1.0"
 dependencies = [

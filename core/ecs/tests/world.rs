@@ -1,0 +1,148 @@
+//! Public world identity, descriptor, resource and clock contracts.
+
+use std::alloc::Layout;
+use std::any::{TypeId, type_name};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::thread;
+use tessera_ecs::{RegistryError, Reservation, Tick, World};
+
+#[test]
+fn stale_and_foreign_handles_are_rejected() {
+    let mut first = World::new();
+    let mut second = World::new();
+    let entity = first.spawn_empty();
+    let other = second.spawn_empty();
+    let uid = first.uid(entity).unwrap();
+    assert_ne!(second.uid(other), Some(uid));
+    assert_eq!(second.resolve(uid), None);
+    assert!(!first.despawn(other));
+    assert!(!second.contains(entity));
+    assert!(first.despawn(entity));
+    assert!(first.is_empty());
+    let replacement = first.spawn_empty();
+    assert_ne!(replacement, entity);
+    assert!(!first.despawn(entity));
+    assert_eq!(first.resolve(uid), None);
+    assert_eq!(first.uid(entity), None);
+    assert!(first.contains(replacement));
+}
+
+#[test]
+fn reservations_activate_out_of_order_and_cancel_cleanly() {
+    let mut world = World::new();
+    let early = world.reserve();
+    let canceled = early.entity();
+    let late = world.reserve();
+    let live = world.materialize(late).unwrap();
+    assert!(!world.contains(canceled));
+    assert_eq!(world.len(), 1);
+    drop(early);
+    let ticket = world.reserve();
+    assert_ne!(ticket.entity(), canceled);
+    let mut foreign = World::new();
+    let ticket = foreign.materialize(ticket).unwrap_err();
+    assert!(foreign.is_empty());
+    let next = world.materialize(ticket).unwrap();
+    assert_eq!(world.resolve(world.uid(next).unwrap()), Some(next));
+    assert!(world.contains(live));
+    assert!(!world.contains(canceled));
+    assert_eq!(world.len(), 2);
+    let orphan = world.reserve();
+    drop(world);
+    drop(orphan);
+}
+
+#[test]
+fn workers_reserve_distinct_entities() {
+    fn shared<T: Send + Sync>() {}
+    fn movable<T: Send>() {}
+    shared::<World>();
+    movable::<Reservation>();
+    let mut world = World::new();
+    let tickets: Vec<_> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| (0..16).map(|_| world.reserve()).collect::<Vec<_>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap())
+            .collect()
+    });
+    let entities: HashSet<_> = tickets.iter().map(Reservation::entity).collect();
+    assert_eq!(entities.len(), 64);
+    assert!(world.is_empty());
+    for ticket in tickets.into_iter().rev() {
+        assert!(entities.contains(&world.materialize(ticket).unwrap()));
+    }
+    assert_eq!(world.len(), entities.len());
+}
+
+#[test]
+fn registry_separates_runtime_and_typed_identity() {
+    let mut world = World::new();
+    let mut other = World::new();
+    let name = type_name::<Vec<u16>>();
+    let layout = Layout::new::<Vec<u16>>();
+    let typed = world.register::<Vec<u16>>();
+    assert_eq!(world.registry().find::<Vec<u16>>(), Some(typed));
+    assert_eq!(typed, world.register::<Vec<u16>>());
+    let info = world.registry().get(typed).unwrap();
+    assert_eq!(info.name(), name);
+    assert_eq!(info.layout(), layout);
+    assert_eq!(info.rust_type(), Some(TypeId::of::<Vec<u16>>()));
+    let dynamic = world.register_dynamic(name, layout).unwrap();
+    assert_ne!(typed, dynamic);
+    assert_eq!(world.registry().get(dynamic).unwrap().rust_type(), None);
+    assert_eq!(
+        world.register_dynamic(name, Layout::new::<()>()),
+        Err(RegistryError::LayoutConflict(name.into()))
+    );
+    assert_eq!(world.register_dynamic(name, layout), Ok(dynamic));
+    assert_eq!(
+        world.register_dynamic("  ", layout),
+        Err(RegistryError::EmptyName)
+    );
+    let foreign = other.register::<Vec<u16>>();
+    assert!(world.registry().get(foreign).is_none());
+    assert!(other.registry().get(typed).is_none());
+}
+
+#[test]
+fn resources_transfer_ownership() {
+    let mut world = World::new();
+    let value = Arc::new(42);
+    let weak = Arc::downgrade(&value);
+    assert!(world.insert_resource(value).is_none());
+    assert!(world.resource::<i32>().is_none());
+    let original = world.insert_resource(Arc::new(7_i32)).unwrap();
+    assert_eq!(*original, 42);
+    drop(original);
+    assert!(weak.upgrade().is_none());
+    *Arc::make_mut(world.resource_mut::<Arc<i32>>().unwrap()) += 1;
+    assert_eq!(*world.remove_resource::<Arc<i32>>().unwrap(), 8);
+    assert!(world.remove_resource::<Arc<i32>>().is_none());
+}
+
+#[test]
+fn ticks_order_wraparound_and_saturate_at_the_sweep() {
+    let before = Tick::from_raw(u32::MAX - 2);
+    let recent = Tick::from_raw(u32::MAX);
+    let now = Tick::from_raw(1);
+    assert!(recent.is_newer_than(before, now));
+    assert!(!before.is_newer_than(recent, now));
+    assert!(!recent.is_newer_than(recent, now));
+    assert!(now.is_newer_than(recent, now));
+    let mut ancient = Tick::from_raw(now.raw().wrapping_sub(Tick::MAX_AGE + 17));
+    ancient.clamp(now);
+    assert_eq!(ancient.raw(), now.raw().wrapping_sub(Tick::MAX_AGE));
+    let mut still_recent = recent;
+    still_recent.clamp(now);
+    assert_eq!(still_recent, recent);
+    assert!(Tick::from_raw(Tick::SWEEP_INTERVAL).sweep_due());
+    assert!(Tick::from_raw(0).sweep_due());
+    assert!(!before.sweep_due());
+    let mut world = World::new();
+    assert_eq!(world.advance_tick(), now);
+    assert_eq!(world.tick(), now);
+}
