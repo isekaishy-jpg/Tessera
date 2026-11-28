@@ -117,6 +117,13 @@ impl GraphMove {
         Ok(plan)
     }
 
+    /// Boundary sources still resolve their original targets before the transfer retires slots.
+    pub(in crate::world) fn capture_boundary(&self, w: &mut World) {
+        for &(_, source, _) in &self.incoming {
+            w.touch(source);
+        }
+    }
+
     /// Both row batches are committed; restore each derived index before callbacks.
     pub(in crate::world) fn publish(
         self,

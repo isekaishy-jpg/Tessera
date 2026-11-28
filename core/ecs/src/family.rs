@@ -47,6 +47,8 @@ impl<T: Clone + Send + Sync + 'static> Family for Vec<Vec<T>> {
 
 /// Cache the erased object's concrete type ID beside the pointer so lookup can be inlined.
 pub(crate) struct Entry {
+    /// Invalidates immutable rollback copies on each grant of mutable access.
+    pub(crate) revision: u64,
     /// Read once from the actual family at installation.
     ty: TypeId,
     /// Never replaced independently of its cached type.
@@ -57,6 +59,7 @@ impl Entry {
     /// Derive the tag from the owned trait object itself.
     fn new(inner: Box<dyn Family>) -> Self {
         Self {
+            revision: 0,
             ty: inner.as_ref().type_id(),
             inner,
         }
@@ -75,9 +78,19 @@ impl Entry {
     #[inline]
     pub(crate) fn typed_mut<T: 'static>(&mut self) -> &mut Vec<Vec<T>> {
         assert_eq!(self.ty, TypeId::of::<Vec<Vec<T>>>());
-        let ptr = std::ptr::from_mut(self.inner.as_mut()).cast::<Vec<Vec<T>>>();
+        let ptr = std::ptr::from_mut(self.write()).cast::<Vec<Vec<T>>>();
         // SAFETY: the type check describes this allocation and self is exclusively borrowed.
         unsafe { &mut *ptr }
+    }
+
+    /// All supported mutable accesses pass through this gate before values are exposed.
+    #[inline]
+    fn write(&mut self) -> &mut dyn Family {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .expect("family revision exhausted");
+        self.inner.as_mut()
     }
 }
 
@@ -139,7 +152,7 @@ impl Families {
     /// Exclusive erased family.
     #[inline]
     pub(crate) fn get_mut(&mut self, id: usize) -> &mut dyn Family {
-        self.0[id].as_mut().unwrap().inner.as_mut()
+        self.0[id].as_mut().unwrap().write()
     }
     /// Borrow the compact array of vector headers for a known Rust type.
     #[inline]

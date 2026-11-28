@@ -17,7 +17,7 @@ impl World {
         let g = self.prepare_writable::<G>()?;
         let k = self.refresh_order::<R>()?;
         let order = self.graph.kinds[k].order.as_ref().unwrap();
-        if L::STORAGE != Storage::Dense || G::STORAGE != Storage::Dense {
+        if self.editing() || L::STORAGE != Storage::Dense || G::STORAGE != Storage::Dense {
             let rows: Vec<_> = order
                 .levels
                 .iter()

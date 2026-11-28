@@ -141,6 +141,10 @@ impl World {
             .live(entity)
             .ok_or(StorageError::MissingEntity(entity))?
             .location;
+        if self.editing() {
+            self.prepare::<T>()?;
+            self.touch(entity);
+        }
         if let Some(id) = self.registry.find::<T>().map(|c| c.index as usize) {
             if T::STORAGE == Storage::Dense {
                 if let Some(mut old) = self.dense_mut::<T>(from, id) {
@@ -200,6 +204,9 @@ impl World {
         let at = self.live(entity)?.location;
         let id = self.registry.find::<T>()?.index as usize;
         if T::STORAGE != Storage::Dense {
+            if self.editing() && self.auxiliary.get(&id)?.row(entity).is_some() {
+                self.touch(entity);
+            }
             return self.auxiliary.get_mut(&id)?.get_mut(entity, self.tick);
         }
         self.dense_mut(at, id)
@@ -212,8 +219,11 @@ impl World {
         at: Location,
         id: usize,
     ) -> Option<Mut<'_, T>> {
+        let pos = self.tables.list[at.table as usize].position(id)?;
+        if self.editing() {
+            self.touch(self.tables.list[at.table as usize].entities[at.row as usize]);
+        }
         let table = &mut self.tables.list[at.table as usize];
-        let pos = table.position(id)?;
         table.uniform_spawn = None;
         let col = &mut table.columns[pos];
         let values = self.tables.values.typed_mut::<T>(id, at.table as usize);
@@ -242,11 +252,15 @@ impl World {
         let from = self.live(entity)?.location;
         let id = self.registry.find::<T>()?.index as usize;
         if T::STORAGE != Storage::Dense {
+            if self.editing() && self.auxiliary.get(&id)?.row(entity).is_some() {
+                self.touch(entity);
+            }
             let value = self.auxiliary.get_mut(&id)?.remove::<T>(entity)?;
             return Some((id, value));
         }
         let value = {
             self.tables.list[from.table as usize].position(id)?;
+            self.touch(entity);
             let to = self.tables.edge(from.table, id, self.tick);
             let (at, swapped, removed) = self.tables.migrate(entity, from, to, self.tick);
             self.repair(swapped, from);

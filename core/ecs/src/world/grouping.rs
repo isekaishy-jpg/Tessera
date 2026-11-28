@@ -23,6 +23,7 @@ impl World {
         if to == from.table {
             return Ok(());
         }
+        self.touch(entity);
         let (at, swapped, _) = self.tables.migrate(entity, from, to, self.tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
@@ -109,7 +110,8 @@ impl World {
             return 0;
         };
         let mut count = 0;
-        let uncomplicated = self.hooks.is_empty()
+        let uncomplicated = self.journal.is_none()
+            && self.hooks.is_empty()
             && self.names.is_empty()
             && self.observers.is_empty()
             && self.removed.is_empty()
@@ -134,6 +136,7 @@ impl World {
             let index = index as usize;
             if bulk {
                 let table = &mut self.tables.list[index];
+                table.rows_changed();
                 table.uniform_spawn = None;
                 for (&id, c) in table.shape.dense.iter().zip(&mut table.columns) {
                     let values = self.tables.values.get_mut(id).column_mut(index);
@@ -224,6 +227,9 @@ impl World {
             for &(id, key) in &t.shape.shared {
                 keys.entry(id).or_default().insert(key);
             }
+        }
+        if let Some(journal) = &self.journal {
+            journal.keep_keys(&mut keys);
         }
         let empty = HashSet::new();
         for (&id, pool) in &mut self.shared {

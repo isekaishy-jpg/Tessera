@@ -36,6 +36,10 @@ harness = false
 name = "streaming"
 harness = false
 
+[[bench]]
+name = "history"
+harness = false
+
 [dependencies]
 tessera-ecs-derive.workspace = true
 serde = { version = "1", features = ["derive"] }

@@ -13,6 +13,10 @@ pub(in crate::world) struct Names {
 }
 
 impl Names {
+    /// Retain an owned record without exposing a borrow across an editor change.
+    pub(in crate::world) fn capture(&self, e: Entity) -> Option<(Option<Entity>, Arc<str>)> {
+        self.by_entity.get(&e).cloned()
+    }
     /// Current indexed parent, including a worker's unresolved external scope.
     pub(super) fn scope(&self, e: Entity) -> Option<Entity> {
         self.by_entity.get(&e)?.0
@@ -79,23 +83,27 @@ impl Names {
             .insert(name.clone(), e);
         self.by_entity.insert(e, (scope, name));
     }
-    /// Change the scope of an existing name after a prevalidated reparent.
-    pub(super) fn reparent(
+}
+
+impl World {
+    /// Preserve the old name scope in the journal after checking the prospective scope.
+    pub(super) fn touch_relation<R: super::Relation>(
         &mut self,
         e: Entity,
         parent: Option<Entity>,
     ) -> Result<(), StorageError> {
-        if let Some((old, name)) = self.by_entity.get(&e)
-            && *old != parent
+        if std::any::TypeId::of::<R>() == std::any::TypeId::of::<ChildOf>()
+            && let Some((old, name)) = self.names.capture(e)
+            && old != parent
         {
-            self.check(e, parent, name)?;
-            self.assign(e, parent, name.clone());
+            self.names.check(e, parent, &name)?;
+            self.touch(e);
+            self.names.assign(e, parent, name);
+        } else {
+            self.touch(e);
         }
         Ok(())
     }
-}
-
-impl World {
     /// Name a live entity in its parent's scope. Slashes and empty segments are rejected.
     pub fn set_name(&mut self, e: Entity, name: &str) -> Result<(), StorageError> {
         if !self.contains(e) {
@@ -110,11 +118,16 @@ impl World {
             })
         });
         self.names.check(e, parent, name)?;
+        self.touch(e);
         self.names.assign(e, parent, Arc::from(name));
         Ok(())
     }
     /// Remove the name while preserving the entity and its descendants.
     pub fn clear_name(&mut self, e: Entity) -> bool {
+        if self.name(e).is_none() {
+            return false;
+        }
+        self.touch(e);
         self.names.remove(e).is_some()
     }
     /// A live entity's own segment.

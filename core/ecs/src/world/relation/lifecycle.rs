@@ -88,6 +88,26 @@ impl World {
         mut toggles: FxHashMap<Entity, Detached>,
     ) -> Retirement {
         let mut pending: SmallVec<[Entity; 4]> = roots.into_iter().collect();
+        if self.editing() {
+            let mut visited = rustc_hash::FxHashSet::default();
+            let mut closure = pending.to_vec();
+            while let Some(e) = closure.pop() {
+                if !self.contains(e) || !visited.insert(e) {
+                    continue;
+                }
+                self.touch(e);
+                for k in 0..self.graph.kinds.len() {
+                    let cascade = self.graph.kinds[k].ops.cleanup == Cleanup::DespawnSource;
+                    let owners: SmallVec<[Entity; 4]> = self.incoming(Some(k), e).iter().collect();
+                    for owner in owners {
+                        self.touch(owner);
+                        if cascade {
+                            closure.push(owner);
+                        }
+                    }
+                }
+            }
+        }
         let mut retired = Retirement::default();
         let mut outgoing = Vec::new();
         while let Some(e) = pending.pop() {

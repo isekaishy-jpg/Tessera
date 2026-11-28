@@ -219,6 +219,19 @@ impl Registry {
         self.direct[Self::bucket(ty)].get_or_insert((ty, id));
     }
 
+    /// Installed descriptors in their stable registration order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (ComponentId, &ComponentInfo)> {
+        self.entries.iter().enumerate().map(|(i, info)| {
+            (
+                ComponentId {
+                    world: self.world,
+                    index: i as u32,
+                },
+                info,
+            )
+        })
+    }
+
     /// Read a descriptor by ID. Foreign registry IDs do not resolve.
     pub fn get(&self, id: ComponentId) -> Option<&ComponentInfo> {
         if id.world != self.world {

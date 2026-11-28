@@ -73,6 +73,16 @@ pub(crate) struct AuxBuffer<'w> {
 }
 
 impl Auxiliary {
+    /// Population and bytes occupied by values, reverse indices and packed membership.
+    pub(crate) fn population_bytes(&self, size: usize) -> (usize, usize) {
+        match self {
+            Self::Sparse(s) => (
+                s.slots.len(),
+                s.slots.len() * (size + size_of::<u32>()) + s.indices.len() * size_of::<usize>(),
+            ),
+            Self::Toggle(t) => (t.members, t.bits.len() * size_of::<u64>()),
+        }
+    }
     /// Borrow membership separately from values and row stamps.
     pub(crate) fn membership(&self) -> Membership<'_> {
         match self {
@@ -421,6 +431,46 @@ impl Auxiliary {
             }
         }
         None
+    }
+
+    /// Capture one auxiliary value using its installed typed storage.
+    pub(crate) fn capture(&self, entity: Entity) -> Option<Owned> {
+        let row = self.value_row(entity)?;
+        Some(match self {
+            Self::Sparse(s) => s.values.clone_at(row),
+            Self::Toggle(t) => t.value.clone_at(0),
+        })
+    }
+
+    /// Restore one captured auxiliary value onto a known-absent membership.
+    pub(crate) fn restore(&mut self, entity: Entity, value: Owned, now: Tick, added: Tick) {
+        let index = entity.index as usize;
+        match self {
+            Self::Sparse(s) => {
+                if s.indices.len() <= index {
+                    s.indices.resize(index + 1, 0);
+                }
+                let len = s.slots.len();
+                s.values.push_owned(value);
+                s.changes.push(len, now, added, now);
+                s.indices[index] = len + 1;
+                s.slots.push(entity.index);
+            }
+            Self::Toggle(t) => {
+                if t.bits.len() <= index / 64 {
+                    t.bits.resize(index / 64 + 1, 0);
+                }
+                // A captured toggle already has an installed representative.
+                drop(value);
+                t.bits[index / 64] |= 1 << (index % 64);
+                t.members += 1;
+                t.changes.latest = now;
+                t.changes.written.set(index, t.bits.len() * 64, now);
+                if let Some(s) = &mut t.changes.added {
+                    s.set(index, t.bits.len() * 64, added);
+                }
+            }
+        }
     }
 
     /// Prepare a toggle's owned removal value before changing any membership.

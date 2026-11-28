@@ -72,9 +72,10 @@ impl World {
                     .exclusive()
                     .take(id)
                     .expect("exhausted entity slots");
+                self.touch(entity);
                 self.move_dense_row(dest, from, &cache.layout);
                 self.retire(entity);
-                self.pool.exclusive().recycle(entity);
+                self.release_entity(entity);
                 dest.activate_uid(new, cache.layout.table, uid);
                 self.single_transfer = Some(cache);
                 return Ok(vec![new]);
@@ -92,6 +93,12 @@ impl World {
             mut tables,
             mut auxiliary,
         } = self.prepare_transfer(dest, entities, &map)?;
+        if self.editing() {
+            graph_move.capture_boundary(self);
+            for &entity in entities {
+                self.touch(entity);
+            }
+        }
         if !self.external.uids.is_empty() {
             for (&token, &uid) in &self.external.uids {
                 dest.external.bind(token, uid);
@@ -122,7 +129,7 @@ impl World {
                     .transfer(entity, target, new, dest.tick);
             }
             let uid = self.retire(entity);
-            self.with_pool(|pool| pool.recycle(entity));
+            self.release_entity(entity);
             dest.activate_uid(new, plan.table, uid);
             ticket.commit();
             moved.push(new);

@@ -91,6 +91,10 @@ pub(crate) trait Values: Any + Send + Sync {
     fn copy(&self) -> Box<dyn Values>;
     /// Clone one value while its source is still intact.
     fn clone_at(&self, row: usize) -> Owned;
+    /// Swap a value with its owned row image without allocating another box.
+    fn swap_owned(&mut self, row: usize, value: &mut Owned);
+    /// Append an owned value originally cloned or taken from this descriptor.
+    fn push_owned(&mut self, value: Owned);
     /// Move one element directly into another vector for this descriptor.
     fn transfer(&mut self, row: usize, other: &mut dyn Values);
     /// Move the complete initialized column, taking its allocation when the target is empty.
@@ -126,6 +130,19 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
     }
     fn clone_at(&self, row: usize) -> Owned {
         Box::new(self[row].clone())
+    }
+    fn swap_owned(&mut self, row: usize, value: &mut Owned) {
+        std::mem::swap(
+            &mut self[row],
+            value.downcast_mut::<T>().expect("matching descriptor"),
+        );
+    }
+    fn push_owned(&mut self, value: Owned) {
+        self.push(
+            *value
+                .downcast::<T>()
+                .expect("matching component descriptor"),
+        );
     }
     fn transfer(&mut self, row: usize, other: &mut dyn Values) {
         let target = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();

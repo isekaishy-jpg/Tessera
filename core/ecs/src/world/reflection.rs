@@ -339,6 +339,7 @@ impl World {
         let descriptor = self
             .field_descriptor(handle)
             .ok_or_else(|| error("foreign or stale field handle"))?;
+        let checkpoint = self.edit_checkpoint();
         let written = match &descriptor.access {
             Access::Typed(_, write) => write(self, e, &handle.steps, value),
             Access::Bytes(_) => {
@@ -356,6 +357,7 @@ impl World {
         if written {
             Ok(())
         } else {
+            self.reject_grant(e, checkpoint);
             Err(error("unavailable or incompatible field"))
         }
     }

@@ -26,6 +26,17 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Capture mutable grants before the directory lends any table to workers.
+    pub(in crate::world) fn capture_edits(&self, w: &mut World, access: &QueryAccess) {
+        if access.has_writes() {
+            for (table, range) in &self.ranges {
+                for row in range.clone() {
+                    access.touch_row(w, *table, row);
+                }
+            }
+        }
+    }
+
     /// Preallocate one run per table for the common unfiltered case.
     pub(super) fn new(tables: usize) -> Self {
         Self {

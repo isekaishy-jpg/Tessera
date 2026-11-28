@@ -117,6 +117,23 @@ impl QueryAccess {
         self.stamps.is_empty()
     }
 
+    /// Save an admitted row only when a mutable projection owns an actual cell.
+    fn touch_row(&self, w: &mut World, table: usize, row: usize) {
+        let t = &w.tables.list[table];
+        let e = t.entities[row];
+        let present = |id: &usize| {
+            t.position(*id).is_some() || w.auxiliary.get(id).is_some_and(|s| s.row(e).is_some())
+        };
+        if self
+            .required
+            .iter()
+            .all(|id| w.auxiliary.get(id).is_none_or(|s| s.row(e).is_some()))
+            && self.writes.iter().any(present)
+        {
+            w.touch(e);
+        }
+    }
+
     /// Whether any projected value is exclusive.
     pub(in crate::world) fn has_writes(&self) -> bool {
         !self.writes.is_empty()

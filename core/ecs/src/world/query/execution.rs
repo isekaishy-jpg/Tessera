@@ -316,6 +316,13 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let Some(rows) = self.select(w, i, &mut candidates) else {
                 continue;
             };
+            if w.editing() && self.access.has_writes() {
+                rows.ranges(w.tables.list[i].entities.len(), |range| {
+                    for row in range {
+                        self.access.touch_row(w, i, row);
+                    }
+                });
+            }
             let candidates = match &rows {
                 Rows::Some(rows) if parallel => Some(rows.as_slice()),
                 _ => None,
@@ -400,6 +407,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 || !F::rows(&self.filter, w, t, self.last)(at.row as usize)
             {
                 continue;
+            }
+            if w.editing() && self.access.has_writes() {
+                self.access.touch_row(w, t, at.row as usize);
             }
             let (mut bindings, _) = Bindings::new(w, t, &self.access, None);
             bindings.point = Some((at.row as usize, e));

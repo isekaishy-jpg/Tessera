@@ -7,6 +7,7 @@ use std::marker::PhantomData;
 
 mod cascade;
 mod index;
+mod journal;
 pub use cascade::{CascadeLevel, CascadeLevels};
 mod lifecycle;
 mod movement;
@@ -165,6 +166,8 @@ struct Ops {
     install: fn(&mut World) -> usize,
     /// Which incoming directory to inspect.
     exclusive: bool,
+    /// Both directed memberships must agree after publication.
+    symmetric: bool,
     /// Deletion behavior.
     cleanup: Cleanup,
     /// Copy outgoing endpoints for one source before changing its row.
@@ -184,6 +187,7 @@ impl Ops {
             install: World::relation_kind::<R>,
             exclusive: R::EXCLUSIVE,
             cleanup: R::CLEANUP,
+            symmetric: R::SYMMETRIC,
             outgoing: |w, e, list| list.extend(w.targets::<R>(e)),
             unlink: World::unlink_one::<R>,
             strip: World::strip_edge::<R>,
@@ -252,8 +256,9 @@ impl World {
                 next = self.target::<R>(e);
             }
         }
-        if TypeId::of::<R>() == TypeId::of::<ChildOf>() {
-            self.names.reparent(source, Some(target))?;
+        self.touch_relation::<R>(source, Some(target))?;
+        if R::SYMMETRIC {
+            self.touch(target);
         }
         if !self.external.edges.is_empty() {
             self.external
@@ -288,9 +293,7 @@ impl World {
                     })
                 })
             {
-                if TypeId::of::<R>() == TypeId::of::<ChildOf>() {
-                    self.names.reparent(source, None)?;
-                }
+                self.touch_relation::<R>(source, None)?;
                 self.external.forget::<R>(source, Some(uid));
                 return Ok(true);
             }
@@ -300,9 +303,7 @@ impl World {
             .graph
             .find::<R>()
             .expect("live edge has a relation kind");
-        if TypeId::of::<R>() == TypeId::of::<ChildOf>() {
-            self.names.reparent(source, None)?;
-        }
+        self.touch_relation::<R>(source, None)?;
         let mut notices = Notices::default();
         self.unlink_one::<R>(k, source, target, &mut notices);
         if R::SYMMETRIC && source != target {
@@ -318,6 +319,14 @@ impl World {
         for &(source, target) in edges {
             let source = entities[source as usize];
             let target = entities[target as usize];
+            // Reciprocal selections may have already recorded this edge in the worker.
+            // Its live representation now owns subsequent edits, deletion and undo.
+            if R::SYMMETRIC && !self.external.edges.is_empty() {
+                self.touch(source);
+                self.touch(target);
+                self.external.forget::<R>(source, self.uid(target));
+                self.external.forget::<R>(target, self.uid(source));
+            }
             let mut notices = Notices::default();
             self.link_one::<R>(kind, source, target, &mut notices);
             if R::SYMMETRIC && source != target {
@@ -333,6 +342,7 @@ impl World {
         target: Entity,
         changes: &mut Notices,
     ) {
+        self.touch(source);
         if R::EXCLUSIVE {
             if let Some(old) = self.target::<R>(source) {
                 if !self.graph.kinds[k].ops.prefab {
@@ -411,6 +421,7 @@ impl World {
         target: Entity,
         changes: &mut Notices,
     ) {
+        self.touch(source);
         self.strip_edge::<R>(source, target, changes);
         if !self.graph.kinds[k].ops.prefab {
             self.graph.kinds[k]

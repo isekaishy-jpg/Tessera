@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 mod bundle;
 mod grouping;
+mod history;
+pub use history::{History, HistoryError, RestoreReport};
 mod lookup;
 mod observe;
 mod persist;
@@ -30,12 +32,15 @@ pub use schedule::{
 };
 mod slots;
 mod snapshot;
+mod stats;
 mod storage;
+pub use stats::{ComponentStats, TableStats, WorldStats};
 mod stream;
 pub use stream::Merge;
 mod writer;
 pub use writer::{ComponentKey, DynamicSpawner};
 mod transfer;
+mod undo;
 use crate::auxiliary::Auxiliary;
 use crate::table::{Location, Tables};
 pub use bundle::{Bundle, DynamicBundle};
@@ -68,6 +73,8 @@ pub struct WorldCounters {
 
 /// An isolated entity namespace with a type registry, resources and change clock.
 pub struct World {
+    /// Allocated only for worlds using editor transactions.
+    journal: Option<Box<undo::Journal>>,
     /// World provenance checked before each handle lookup.
     id: WorldId,
     /// Reserved and recycled indices, separate from live storage.
@@ -138,6 +145,7 @@ impl World {
         let id = WorldId::new();
         Self {
             id,
+            journal: None,
             pool: Allocator::default(),
             slots: slots::Slots::default(),
             uids: Vec::new(),
@@ -259,6 +267,7 @@ impl World {
     /// Retire one row after graph policies have been applied.
     fn retire_row(&mut self, entity: Entity, toggles: Option<Detached>) -> Option<Detached> {
         let live = self.live(entity)?;
+        self.touch(entity);
         let mut detached = toggles.unwrap_or_else(|| self.toggle_removals(entity));
         self.detach_auxiliary(entity, &mut detached);
         let (swapped, dense) = self.tables.detach(live.location);
@@ -266,7 +275,7 @@ impl World {
         detached.extend(dense.into_iter().map(|(id, value)| (id, Some(value))));
         self.retire(entity);
         self.tables.counters.despawns += 1;
-        self.with_pool(|pool| pool.recycle(entity));
+        self.release_entity(entity);
         Some(detached)
     }
 
@@ -369,6 +378,7 @@ impl World {
     /// Publish an allocated handle with an already validated stable identity.
     #[inline]
     fn activate_uid(&mut self, entity: Entity, table: u32, uid: Uid) {
+        self.touch(entity);
         let index = entity.index as usize;
         let location = self.tables.list[table as usize].append(entity, table);
         self.identities.insert(uid, entity.index);

@@ -34,6 +34,8 @@ pub(crate) struct Column {
 
 /// One table owns an entity vector and a value in every column for each live row.
 pub(crate) struct Table {
+    /// Changes whenever row ownership or physical order changes.
+    pub(crate) row_revision: u64,
     /// All row stamps equal this tick until a write, enrollment or migration breaks uniformity.
     pub(crate) uniform_spawn: Option<Tick>,
     /// User aggregates shared by all current rows.
@@ -53,6 +55,7 @@ pub(crate) struct Table {
 impl Clone for Table {
     fn clone(&self) -> Self {
         Self {
+            row_revision: self.row_revision,
             uniform_spawn: self.uniform_spawn,
             data: self
                 .data
@@ -69,6 +72,13 @@ impl Clone for Table {
 }
 
 impl Table {
+    /// Invalidate captured row order, including a complete section drain.
+    pub(crate) fn rows_changed(&mut self) {
+        self.row_revision = self
+            .row_revision
+            .checked_add(1)
+            .expect("row revision exhausted");
+    }
     /// Return a column's position in this table.
     #[inline]
     pub(crate) fn position(&self, id: usize) -> Option<usize> {
@@ -77,6 +87,7 @@ impl Table {
 
     /// Append a new owner after its data have been prepared.
     pub(crate) fn append(&mut self, entity: Entity, table: u32) -> Location {
+        self.rows_changed();
         let row = u32::try_from(self.entities.len()).expect("exhausted table rows");
         self.entities.push(entity);
         Location { table, row }
@@ -84,6 +95,7 @@ impl Table {
 
     /// Remove the owner and identify the entity moved into the hole.
     pub(crate) fn remove_owner(&mut self, row: usize) -> Option<Entity> {
+        self.rows_changed();
         self.entities.swap_remove(row);
         self.entities.get(row).copied()
     }
@@ -192,6 +204,7 @@ impl Tables {
             self.by_shared.entry(key).or_default().push(table);
         }
         self.list.push(Table {
+            row_revision: 0,
             uniform_spawn: (now == Tick::default()).then_some(now),
             data: HashMap::new(),
             shape,

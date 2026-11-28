@@ -9,5 +9,6 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
   and world transfers. It runs typed systems, deferred commands and frame events, and owns
   relationship indices, named hierarchies, prefab inheritance, field reflection and world files.
   It streams scene sections, resolves typed asset paths and supplies simulation tier policies.
+  It records simulation frames, supports entity-level editor undo and reports storage usage.
   Its companion `ecs-derive` supplies the `Component` and `Reflect` derives.
   See the [ECS guide](ecs/README.md) for API and benchmark entry points.

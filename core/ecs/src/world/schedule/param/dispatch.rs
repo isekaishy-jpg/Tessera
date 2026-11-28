@@ -72,6 +72,19 @@ fn select(
     })
 }
 
+impl Plan {
+    /// All editing snapshots precede workers sharing or mutating the selected values.
+    fn capture_edits(&self, systems: &[&mut Registered], world: &mut World) {
+        if world.editing() {
+            for (s, plans) in systems.iter().zip(&self.selections) {
+                for (access, plan) in s.access.queries.iter().zip(plans) {
+                    plan.capture_edits(world, access);
+                }
+            }
+        }
+    }
+}
+
 /// Dispatch a batch over values physically borrowed once from the resource map.
 pub(in crate::world::schedule) fn run_batch(
     systems: &mut [&mut Registered],
@@ -89,6 +102,7 @@ pub(in crate::world::schedule) fn run_batch(
     }
     let mut demand = Demand::default();
     let plan = select(systems, world, estimates, &mut demand)?;
+    plan.capture_edits(systems, world);
     let mut grants: Vec<Vec<(TypeId, ResourceLoan<'_>)>> =
         (0..systems.len()).map(|_| Vec::new()).collect();
     let shared = systems.iter().any(|s| s.access.world);
@@ -175,6 +189,9 @@ pub(in crate::world::schedule) fn run_pinned(
         let estimates: Vec<_> = batch.iter().map(|&i| work[i]).collect();
         let plan = select(&mut systems, world, &estimates, &mut demand)?;
         prepared.push((systems, plan));
+    }
+    for (systems, plan) in &prepared {
+        plan.capture_edits(systems, world);
     }
     let directory = Directory::write(
         &mut world.tables,
