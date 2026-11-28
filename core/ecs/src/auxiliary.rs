@@ -311,16 +311,20 @@ impl Auxiliary {
             }),
         }
     }
+    /// Construct packed sparse storage for either a native type or an owned runtime record.
+    pub(crate) fn sparse<T: Clone + Send + Sync + 'static>() -> Self {
+        Self::Sparse(Sparse {
+            indices: Vec::new(),
+            slots: Vec::new(),
+            values: Box::new(Vec::<T>::new()),
+            changes: Changes::default(),
+        })
+    }
     /// Construct a component-specific store.
     pub(crate) fn new<T: Component>() -> Self {
         match T::STORAGE {
             Storage::Dense => unreachable!(),
-            Storage::Sparse => Self::Sparse(Sparse {
-                indices: Vec::new(),
-                slots: Vec::new(),
-                values: Box::new(Vec::<T>::new()),
-                changes: Changes::default(),
-            }),
+            Storage::Sparse => Self::sparse::<T>(),
             Storage::Toggle => Self::Toggle(Toggles {
                 members: 0,
                 bits: Vec::new(),
@@ -358,7 +362,7 @@ impl Auxiliary {
     }
 
     /// Fetch a previously resolved typed value.
-    pub(crate) fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
+    pub(crate) fn get<T: 'static>(&self, entity: Entity) -> Option<&T> {
         let row = self.row(entity)?;
         let (values, pos) = match self {
             Self::Sparse(s) => (&s.values, row),
@@ -370,11 +374,7 @@ impl Auxiliary {
     }
 
     /// Fetch a typed tracked mutable borrow.
-    pub(crate) fn get_mut<T: Component>(
-        &mut self,
-        entity: Entity,
-        now: Tick,
-    ) -> Option<Mut<'_, T>> {
+    pub(crate) fn get_mut<T: 'static>(&mut self, entity: Entity, now: Tick) -> Option<Mut<'_, T>> {
         let row = self.row(entity)?;
         let (values, pos, changes, len) = match self {
             Self::Sparse(s) => (&mut s.values, row, &mut s.changes, s.slots.len()),
@@ -387,12 +387,7 @@ impl Auxiliary {
     }
 
     /// Add or replace, returning the old value after indices are consistent.
-    pub(crate) fn insert<T: Component>(
-        &mut self,
-        entity: Entity,
-        value: T,
-        now: Tick,
-    ) -> Option<T> {
+    pub(crate) fn insert<T: 'static>(&mut self, entity: Entity, value: T, now: Tick) -> Option<T> {
         let index = entity.index as usize;
         if let Some(mut existing) = self.get_mut::<T>(entity, now) {
             return Some(std::mem::replace(&mut *existing, value));

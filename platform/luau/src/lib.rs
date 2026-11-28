@@ -1,0 +1,137 @@
+//! Sandboxed Luau modules operating on explicitly selected Tessera entities and columns.
+use std::{rc::Rc, time::Duration};
+
+pub use mlua::{Error, Result};
+use mlua::{
+    Function, Lua, Table,
+    chunk::{ChunkMode, Compiler},
+};
+use tessera_ecs::{Entity, World};
+
+mod access;
+mod bulk;
+mod deadline;
+mod kernel;
+pub use bulk::{Column, Field, PackedField};
+pub use kernel::Kernel;
+mod records;
+mod scene;
+mod values;
+pub use scene::Scene;
+
+/// Execution strategy for a source module.
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub enum Execution {
+    /// Run all functions through the Luau interpreter.
+    Interpreter,
+    /// Permit native-annotated functions to use supported machine code.
+    NativeIfAvailable,
+}
+
+impl Execution {
+    /// Whether this build and host can execute native Luau machine code.
+    pub fn native_available() -> bool {
+        #[cfg(feature = "native")]
+        {
+            // SAFETY: Luau queries the host CPU and ABI without taking a VM or pointer.
+            unsafe { mlua::ffi::luau_codegen_supported() != 0 }
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            false
+        }
+    }
+}
+
+/// Limits applied to the VM heap and to each complete host invocation.
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptLimits {
+    /// Maximum memory used by the VM allocator.
+    pub memory_bytes: usize,
+    /// Wall-clock limit for a module evaluation or complete host invocation.
+    pub timeout: Duration,
+}
+
+impl Default for ScriptLimits {
+    fn default() -> Self {
+        Self {
+            memory_bytes: 64 << 20,
+            timeout: Duration::from_millis(250),
+        }
+    }
+}
+
+/// One isolated module, with reusable state between its invocations.
+pub struct Script {
+    /// Private VM and its read-only standard library.
+    lua: Lua,
+    /// Named entry points returned by module evaluation.
+    module: Table,
+    /// Per-VM identity used to reject foreign scenes.
+    identity: Rc<()>,
+    /// First number still available to a newly created scene.
+    next: u64,
+    /// Timer shared by the module and kernel invocation paths.
+    watchdog: deadline::Watchdog,
+    /// Budget restored on entry to the host API.
+    limits: ScriptLimits,
+}
+
+impl Script {
+    /// Compile text and evaluate a module that returns a table of named functions.
+    pub fn new(source: &str, execution: Execution, limits: ScriptLimits) -> Result<Self> {
+        if limits.timeout.is_zero()
+            || limits.memory_bytes == 0
+            || source.len() > limits.memory_bytes
+        {
+            return Err(Error::runtime("invalid script limits or oversized source"));
+        }
+        let lua = Lua::new();
+        lua.set_memory_limit(limits.memory_bytes)?;
+        lua.sandbox(true)?;
+        lua.set_compiler(Compiler::new().set_optimization_level(2));
+        #[cfg(feature = "native")]
+        lua.enable_jit(execution == Execution::NativeIfAvailable);
+        #[cfg(not(feature = "native"))]
+        let _ = execution;
+        let watchdog = deadline::Watchdog::new(&lua)?;
+        let module = watchdog.run(limits.timeout, || {
+            lua.load(source)
+                .set_name("scene module")
+                .set_mode(ChunkMode::Text)
+                .eval()
+        })?;
+        Ok(Self {
+            lua,
+            module,
+            identity: Rc::new(()),
+            next: 1,
+            watchdog,
+            limits,
+        })
+    }
+
+    /// Grant a fixed, ordered selection of live owners in one world.
+    pub fn scene(&mut self, world: &World, entities: &[Entity]) -> Result<Scene> {
+        Scene::new(self, world, entities)
+    }
+
+    /// Call a module's factory with the scoped API and pass the entire row list to its callback.
+    pub fn call(&self, name: &str, world: &mut World, scene: &mut Scene) -> Result<()> {
+        self.watchdog.run(self.limits.timeout, || {
+            scene.invoke(self, name, world, false)
+        })
+    }
+
+    /// Prepare a callback once, then enter the VM separately for every granted row in order.
+    pub fn each(&self, name: &str, world: &mut World, scene: &mut Scene) -> Result<()> {
+        self.watchdog.run(self.limits.timeout, || {
+            scene.invoke(self, name, world, true)
+        })
+    }
+
+    /// Look up a module entry without invoking a metamethod.
+    fn entry(&self, name: &str) -> Result<Function> {
+        self.module.raw_get(name)
+    }
+}

@@ -10,7 +10,7 @@ pub(super) struct Members {
     /// Bindings used in patterns and staged decoding.
     pub(super) vars: Vec<Ident>,
     /// Concrete Rust types.
-    types: Vec<Type>,
+    pub(super) types: Vec<Type>,
     /// Names used in schema matching.
     names: Vec<String>,
 }

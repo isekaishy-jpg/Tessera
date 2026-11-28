@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 tessera-ecs = { path = "core/ecs" }
 tessera-ecs-derive = { path = "core/ecs-derive" }
+tessera-luau = { path = "platform/luau" }
 tessera-vk = { path = "platform/vk" }
 
 [workspace.lints.rust]

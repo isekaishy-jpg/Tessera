@@ -145,6 +145,8 @@ fn write_axes(out: &mut [u8], axes: &[f32]) {
 /// Precomputed description with bounded recursion and member offsets checked once.
 #[derive(Clone, Debug)]
 pub(crate) struct ByteLayout {
+    /// Sparse membership is independent of the owner’s dense table.
+    pub(crate) sparse: bool,
     /// Input declaration retained for stable files and compatibility checks.
     pub(crate) spec: RuntimeSchema,
     /// Logical graph used by the common path parser.
@@ -181,7 +183,7 @@ impl RuntimeType {
 }
 impl ByteLayout {
     /// Compile layout and reject overlapping, misaligned or out-of-bounds fields.
-    pub(crate) fn new(spec: RuntimeSchema) -> Result<Self> {
+    pub(crate) fn new(spec: RuntimeSchema, sparse: bool) -> Result<Self> {
         let mut schema = Schema { nodes: Vec::new() };
         let mut nodes = Vec::new();
         let (_, root) = compile(&spec.root, &mut schema, &mut nodes, 0)?;
@@ -192,6 +194,7 @@ impl ByteLayout {
         }
         schema.validate()?;
         Ok(Self {
+            sparse,
             spec,
             schema,
             nodes,

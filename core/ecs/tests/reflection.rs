@@ -1,4 +1,6 @@
 //! Public field operations and transactional file compatibility.
+#[path = "boundaries/runtime_storage.rs"]
+mod runtime_storage;
 use std::collections::{BTreeMap, HashMap};
 use tessera_ecs::{ChildOf, Component, Entity, On, Reflect, Value, World};
 

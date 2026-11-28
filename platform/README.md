@@ -5,4 +5,5 @@ FFI and safe single-API wrappers over the OS, the GPU driver and native librarie
 - **Depends on:** `core/`.
 - **`unsafe`:** allowed (FFI); every `unsafe` block has a `// SAFETY:` comment.
 - **Not here:** engine services built on these APIs (`servers/`).
-- **Crates:** `vk` (`tessera-vk`, the Vulkan bindings).
+- [`vk`](vk/README.md) supplies the Vulkan bindings.
+- [`luau`](luau/README.md) runs sandboxed Luau modules against ECS scenes.

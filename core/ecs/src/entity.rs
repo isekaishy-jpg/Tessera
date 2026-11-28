@@ -10,7 +10,7 @@ mod tests;
 
 /// World tag shared by runtime entity and component handles.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct WorldId(NonZeroU32);
+pub struct WorldId(NonZeroU32);
 
 impl WorldId {
     /// Issue one tag for the life of the process. Refuse to wrap onto an existing world.

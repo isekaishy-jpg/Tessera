@@ -1,0 +1,134 @@
+//! Measure complete host-to-VM updates and validate every owner's resulting transform.
+use bytemuck::{Pod, Zeroable};
+use std::time::Instant;
+use tessera_ecs::{Component, Entity, Quat, QueryState, Reflect, Vec3, World};
+use tessera_luau::{Execution, Field, Script, ScriptLimits};
+
+/// Thirty-two byte pose used in both selected-row and whole-column workloads.
+#[repr(C)]
+#[derive(Clone, Copy, Component, Reflect, Pod, Zeroable)]
+#[reflect(name = "Transform")]
+struct Transform {
+    /// Position updated by every kernel.
+    translation: Vec3,
+    /// Rotation must be preserved by all paths.
+    rotation: Quat,
+    /// Scale must be preserved by all paths.
+    scale: f32,
+}
+/// Twelve byte velocity column.
+#[repr(C)]
+#[derive(Clone, Copy, Component, Reflect, Pod, Zeroable)]
+#[reflect(name = "Velocity")]
+struct Velocity {
+    /// Three independent linear velocities.
+    linear: Vec3,
+}
+
+/// Initial values with signs and row-dependent values on every axis.
+fn pair(i: usize) -> (Transform, Velocity) {
+    let n = i as f32;
+    (
+        Transform {
+            translation: Vec3([n * 0.002, 400. - n * 0.001, -17.]),
+            rotation: Quat([0., 0., 0., 1.]),
+            scale: 1.5,
+        },
+        Velocity {
+            linear: Vec3([(i % 47) as f32 - 12., 5., -3.]),
+        },
+    )
+}
+
+/// Verify every selected owner, every skipped owner and the unedited bytes of each component.
+fn verify(world: &World, rows: &[Entity], mode: &str, passes: usize) {
+    for (i, &e) in rows.iter().enumerate() {
+        let (start, v) = pair(i);
+        let mut expected = start.translation.0;
+        if i.is_multiple_of(10) || mode == "columns" {
+            for _ in 0..passes {
+                for (x, speed) in expected.iter_mut().zip(v.linear.0) {
+                    *x = if matches!(mode, "list" | "each") {
+                        *x + speed * 0.016f32
+                    } else {
+                        (f64::from(*x) + f64::from(speed) * 0.016) as f32
+                    };
+                }
+            }
+        }
+        let out = world.get::<Transform>(e).unwrap();
+        assert_eq!(out.translation.0, expected, "{mode} row {i}");
+        assert_eq!(out.rotation, start.rotation);
+        assert_eq!(out.scale, start.scale);
+        assert_eq!(world.get::<Velocity>(e).unwrap().linear, v.linear);
+    }
+}
+
+/// Median of complete invocations after warming caches and VM buffers.
+fn workload(execution: Execution, mode: &str, limit: f64) -> bool {
+    let mut world = World::new();
+    let p = world.reflect::<Transform>().unwrap();
+    let v = world.reflect::<Velocity>().unwrap();
+    let pos =
+        Field::<Transform>::new(&world, &world.path_handle(p, "translation").unwrap()).unwrap();
+    let vel = Field::<Velocity>::new(&world, &world.path_handle(v, "linear").unwrap()).unwrap();
+    let rows = world.spawn_batch((0..100_000).map(pair)).unwrap();
+    let selected: Vec<_> = rows.iter().step_by(10).copied().collect();
+    let mut script = Script::new(
+        include_str!("movement.luau"),
+        execution,
+        ScriptLimits::default(),
+    )
+    .unwrap();
+    let mut scene = script.scene(&world, &selected).unwrap();
+    let mut kernel = script.kernel("columns", &world).unwrap();
+    let mut query = QueryState::<(&mut Transform, &Velocity)>::new(&mut world).unwrap();
+    let fields = [pos.output().unwrap(), vel.input()];
+    let mut times = Vec::new();
+    const PASSES: usize = 23;
+    for i in 0..PASSES {
+        let start = Instant::now();
+        match mode {
+            "each" => script.each("each", &mut world, &mut scene).unwrap(),
+            "list" => script.call("list", &mut world, &mut scene).unwrap(),
+            "packed" => kernel.packed(&mut world, &scene, &fields).unwrap(),
+            "columns" => query
+                .each_slices(&mut world, |(p, v)| {
+                    kernel
+                        .columns(&mut [pos.column_mut(p), vel.column(v)])
+                        .unwrap();
+                })
+                .unwrap(),
+            _ => unreachable!(),
+        }
+        if i >= 4 {
+            times.push(start.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    verify(&world, &rows, mode, PASSES);
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    println!("{execution:?} {mode}: {median:.4} ms (native target {limit} ms)");
+    execution == Execution::Interpreter || median <= limit
+}
+
+fn main() {
+    let mut pass = true;
+    for execution in [Execution::NativeIfAvailable, Execution::Interpreter] {
+        if execution == Execution::NativeIfAvailable && !Execution::native_available() {
+            continue;
+        }
+        for (name, limit) in [
+            ("each", 3.),
+            ("list", 3.),
+            ("packed", 0.5),
+            ("columns", 1.35),
+        ] {
+            pass &= workload(execution, name, limit);
+        }
+    }
+    assert!(
+        pass,
+        "one or more native workloads exceeded their acceptance limit"
+    );
+}

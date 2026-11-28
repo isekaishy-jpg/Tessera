@@ -136,10 +136,10 @@ impl DynamicBundle {
         world.prepare_bytes(id, bytes)?;
         self.entries.push(Entry {
             id,
-            dense: true,
+            dense: !world.auxiliary.contains_key(&(id.index as usize)),
             value: Box::new(Box::<[u8]>::from(bytes)),
-            write: |world, _, table, id, value| {
-                world.push_bytes(table, id, *value.downcast::<Box<[u8]>>().unwrap());
+            write: |world, e, table, id, value| {
+                world.push_bytes(e, table, id, *value.downcast::<Box<[u8]>>().unwrap());
             },
         });
         Ok(())
@@ -204,13 +204,19 @@ impl World {
                 .visit(bytes, None)
                 .map_err(StorageError::Reflection)?;
         }
-        self.tables
-            .register(id.index as usize, factory::<Box<[u8]>>);
+        if !self.auxiliary.contains_key(&(id.index as usize)) {
+            self.tables
+                .register(id.index as usize, factory::<Box<[u8]>>);
+        }
         Ok(())
     }
 
     /// Append an opaque value after validation.
-    pub(super) fn push_bytes(&mut self, table: u32, id: usize, bytes: Box<[u8]>) {
+    pub(super) fn push_bytes(&mut self, e: Entity, table: u32, id: usize, bytes: Box<[u8]>) {
+        if let Some(store) = self.auxiliary.get_mut(&id) {
+            store.insert(e, bytes, self.tick);
+            return;
+        }
         let values = self
             .tables
             .values
@@ -442,10 +448,47 @@ impl World {
         entity
     }
 
+    /// Attach or replace a runtime record after validating the caller's component and bytes.
+    pub fn insert_bytes(
+        &mut self,
+        e: Entity,
+        id: ComponentId,
+        bytes: &[u8],
+    ) -> Result<(), StorageError> {
+        let from = self.live(e).ok_or(StorageError::MissingEntity(e))?.location;
+        self.prepare_bytes(id, bytes)?;
+        let key = id.index as usize;
+        let value = Box::<[u8]>::from(bytes);
+        self.touch(e);
+        let event = if let Some(aux) = self.auxiliary.get_mut(&key) {
+            if aux.insert(e, value, self.tick).is_some() {
+                super::On::Set
+            } else {
+                super::On::Add
+            }
+        } else if let Some(mut cell) = self.dense_mut::<Box<[u8]>>(from, key) {
+            *cell = value;
+            super::On::Set
+        } else {
+            let to = self.tables.edge(from.table, key, self.tick);
+            let (at, swapped, _) = self.tables.migrate(e, from, to, self.tick);
+            self.repair(swapped, from);
+            self.repair(Some(e), at);
+            self.push_bytes(e, to, key, value);
+            super::On::Add
+        };
+        self.observers.enqueue(key, event, e);
+        self.flush_observers();
+        Ok(())
+    }
+
     /// Inspect an opaque runtime component's bytes.
     pub fn get_bytes(&self, entity: Entity, id: ComponentId) -> Option<&[u8]> {
         self.registry.get(id).filter(|i| i.rust_type().is_none())?;
         let at = self.live(entity)?.location;
+        if let Some(store) = self.auxiliary.get(&(id.index as usize)) {
+            return Some(store.get::<Box<[u8]>>(entity)?.as_ref());
+        }
         Some(
             self.tables
                 .values

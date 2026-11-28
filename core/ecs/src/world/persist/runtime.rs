@@ -7,6 +7,17 @@ use rustc_hash::FxHashSet;
 use std::any::Any;
 use std::sync::Arc;
 
+/// Existing dense files omit the optional policy flag.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RecordSpec<S> {
+    /// Portable declared layout.
+    #[serde(flatten)]
+    spec: S,
+    /// Independent sparse membership when present.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sparse: bool,
+}
+
 /// One declaration plus initialized bytes held outside the destination until publication.
 struct RuntimeColumn {
     /// Cross-world registration name.
@@ -19,19 +30,21 @@ struct RuntimeColumn {
 impl Pending for RuntimeColumn {
     fn shapes(&self, w: &mut World, shapes: &mut [u32]) {
         let id = w.install_dynamic(&self.name, self.layout.clone()).index as usize;
-        for &(i, _) in &self.rows {
-            shapes[i] = w.tables.edge(shapes[i], id, w.tick);
+        if !self.layout.sparse {
+            for &(i, _) in &self.rows {
+                shapes[i] = w.tables.edge(shapes[i], id, w.tick);
+            }
         }
     }
     fn publish(
         self: Box<Self>,
         w: &mut World,
-        _: &[Entity],
+        owners: &[Entity],
         shapes: &[u32],
     ) -> Option<Box<dyn Any + Send + Sync>> {
         let id = w.reflected_component(&self.name).unwrap().index as usize;
         for (i, bytes) in self.rows {
-            w.push_bytes(shapes[i], id, bytes);
+            w.push_bytes(owners[i], shapes[i], id, bytes);
         }
         None
     }
@@ -55,7 +68,13 @@ impl World {
         count(out, layouts.len())?;
         for (name, id, layout) in layouts {
             blob(out, name.as_bytes())?;
-            super::frame::schema(out, &layout.spec)?;
+            super::frame::schema(
+                out,
+                &RecordSpec {
+                    spec: &layout.spec,
+                    sparse: layout.sparse,
+                },
+            )?;
             let header = out.len();
             count(out, 0)?;
             let mut num = 0u32;
@@ -85,8 +104,8 @@ impl World {
             if !names.insert(name) {
                 return Err(error("duplicate runtime declaration"));
             }
-            let spec = file.schema()?;
-            let layout = Arc::new(ByteLayout::new(spec)?);
+            let record: RecordSpec<crate::reflect::RuntimeSchema> = file.schema()?;
+            let layout = Arc::new(ByteLayout::new(record.spec, record.sparse)?);
             self.check_dynamic(name, &layout)?;
             let mut rows = Vec::new();
             let records = file.count()?;

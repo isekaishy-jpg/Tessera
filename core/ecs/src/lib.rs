@@ -77,7 +77,7 @@ mod world;
 pub use assets::{Assets, Handle, WeakHandle};
 pub use column::Mut;
 pub use component::{Buffer, Component, EntityRemapper, Storage, StorageError};
-pub use entity::{Entity, Reservation, Uid};
+pub use entity::{Entity, Reservation, Uid, WorldId};
 pub use lod::LodPolicy;
 pub use reflect::{FieldHandle, Quat, Reflect, ReflectError, Schema, Value, Vec3};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};

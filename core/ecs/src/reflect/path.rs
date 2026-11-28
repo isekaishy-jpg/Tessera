@@ -79,16 +79,24 @@ impl MapKey {
 pub struct FieldHandle {
     /// Typed reader bound to this immutable descriptor registration.
     pub(crate) reader: Option<super::FieldRead>,
+    /// Tracked writer paired with the typed reader.
+    pub(crate) writer: Option<super::FieldWrite>,
     /// Precomputed byte offset for runtime leaves.
     pub(crate) byte: Option<super::ByteField>,
     /// Qualified component identity.
     pub(crate) component: ComponentId,
     /// Pins the exact registration used to compile the path.
     pub(crate) schema: Arc<Schema>,
+    /// Final logical type selected by the path.
+    pub(crate) node: usize,
     /// Checked field and collection steps.
     pub(crate) steps: Vec<PathStep>,
 }
 impl FieldHandle {
+    /// Logical type of the selected field, even when its owner is absent.
+    pub fn kind(&self) -> &Kind {
+        &self.schema.nodes[self.node]
+    }
     /// Component to which this handle belongs.
     pub fn component(&self) -> ComponentId {
         self.component
@@ -108,7 +116,7 @@ fn name<'a>(path: &mut &'a str) -> Result<&'a str> {
 
 impl Schema {
     /// Validate and resolve a path against the logical schema, including collection steps.
-    pub(crate) fn path(&self, mut path: &str) -> Result<Vec<PathStep>> {
+    pub(crate) fn path(&self, mut path: &str) -> Result<(Vec<PathStep>, usize)> {
         let mut node = 0;
         let mut steps = Vec::new();
         while !path.is_empty() {
@@ -187,6 +195,6 @@ impl Schema {
                     .ok_or_else(|| error("invalid field separator"))?;
             }
         }
-        Ok(steps)
+        Ok((steps, node))
     }
 }

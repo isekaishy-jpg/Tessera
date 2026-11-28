@@ -176,6 +176,11 @@ impl World {
         }
     }
 
+    /// Process-local identity used to bind external services to this world.
+    pub fn id(&self) -> crate::WorldId {
+        self.id
+    }
+
     /// Number of live entities, excluding pending reservations.
     pub fn len(&self) -> usize {
         self.identities.len

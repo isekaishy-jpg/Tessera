@@ -1,4 +1,4 @@
-//! Expand reflection operations against typed fields. No native pointer offsets are used.
+//! Generate typed logical projections and compiler-checked offsets for fixed record leaves.
 use super::{ecs, fields::Members, wire_name};
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -8,6 +8,8 @@ use syn::{Data, DeriveInput, parse_quote};
 struct Methods {
     /// Schema description.
     schema: TokenStream,
+    /// Physical leaf lookup for fixed-size struct members.
+    native: TokenStream,
     /// Logical encoder.
     encode: TokenStream,
     /// Typed constructor.
@@ -44,6 +46,7 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     };
     let Methods {
         schema,
+        native,
         encode,
         decode,
         missing,
@@ -55,6 +58,7 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote!(
         impl #ig #root::Reflect for #name #tg #wc {
             #stable
+            #native
             fn describe(__builder: &mut #root::reflect::SchemaBuilder) -> #root::reflect::Kind {
                 #schema
             }
@@ -88,7 +92,25 @@ fn structure(root: &TokenStream, fields: &Members) -> Methods {
             _=>::core::option::Option::None,
         })
     };
+    let indices = 0..members.len();
+    let types = &fields.types;
     Methods {
+        native: quote!(
+            fn native_field(
+                path: &[#root::reflect::PathStep],
+            ) -> ::core::option::Option<#root::reflect::NativeField> {
+                let (head, rest) = path.split_first()?;
+                match head {
+                    #(#root::reflect::PathStep::Field(#indices) => {
+                        let mut field = <#types as #root::Reflect>::native_field(rest)?;
+                        let base = ::core::mem::offset_of!(Self, #members);
+                        field.offset = base.checked_add(field.offset)?;
+                        ::core::option::Option::Some(field)
+                    },)*
+                    _ => ::core::option::Option::None,
+                }
+            }
+        ),
         schema: quote!(#root::reflect::Kind::Struct(#schema)),
         encode: quote!(#(__out.item(&self.#members)?;)* ::core::result::Result::Ok(())),
         decode: fields.decode(&ty, root, false),
@@ -150,6 +172,7 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum) -> syn::Result<Methods>
     }
     let access = quote!(match(self,__step){#(#access,)* _=>::core::option::Option::None});
     Ok(Methods {
+        native: quote!(),
         schema: quote!(#root::reflect::Kind::Enum(::std::vec![#(#schemas),*])),
         encode: quote!(match self{#(#enc),*}),
         decode: quote!({let (__variant,__ordinal)=__input.variant(__node)?;

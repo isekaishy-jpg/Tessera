@@ -148,8 +148,15 @@ for a scalar or the active enum variant. Handles survive row moves and storage c
 `persist_resource::<T>()` and custom relationships with `persist_relation::<R>()` in both
 worlds. ChildOf, InstanceOf, names, disabled rows and prefab definitions round-trip
 automatically. Declare fixed-layout byte components with `reflect_dynamic(name, RuntimeSchema)`
-using the layout types in `tessera_ecs::reflect`. World files carry those declarations.
+using the layout types in `tessera_ecs::reflect`. Choose sparse membership with
+`reflect_dynamic_in(name, schema, Storage::Sparse)`. Use `insert_bytes(entity, id, bytes)`
+to attach or replace a validated record. World files carry the schema and its storage policy.
 Fields have explicit offsets, little-endian scalars and checked boolean values. Saves zero padding.
+
+`World::native_field::<T>(&handle)` returns the actual offset and width of a fixed native leaf.
+`FieldHandle::kind()` reports its logical type. The optional `plain-data` feature gives `Vec3`
+and `Quat` plain-byte representations for typed buffer consumers such as the
+[Luau scripting bridge](../../platform/luau/README.md).
 
 `save()` returns bytes in UID order. `load(&bytes)` merges them into the destination and returns
 the new handles in file order. The loader stages typed values and checks the complete graph

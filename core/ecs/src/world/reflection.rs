@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 /// Borrow a typed component as its logical field interface.
 type Read = crate::reflect::FieldRead;
 /// Edit a validated path through the component's tracked mutable borrow.
-type Write = fn(&mut World, Entity, &[PathStep], Value<'_>) -> bool;
+type Write = crate::reflect::FieldWrite;
 
 /// Type-specific operations installed once on registration.
 #[derive(Clone)]
@@ -75,10 +75,18 @@ fn read<'w, T: Component + Reflect>(
 fn set<T: Component + Reflect>(
     world: &mut World,
     e: Entity,
+    id: usize,
     path: &[PathStep],
     value: Value<'_>,
 ) -> bool {
-    let Some(mut component) = world.get_mut::<T>(e) else {
+    let component = if T::STORAGE == crate::Storage::Dense && !T::MANAGED {
+        world
+            .live(e)
+            .and_then(|row| world.dense_mut::<T>(row.location, id))
+    } else {
+        world.get_mut::<T>(e)
+    };
+    let Some(mut component) = component else {
         return false;
     };
     component.try_update(|v| {
@@ -141,7 +149,19 @@ impl World {
     }
     /// Declare checked fields on a fixed byte layout and include it in world files.
     pub fn reflect_dynamic(&mut self, name: &str, schema: RuntimeSchema) -> Result<ComponentId> {
-        let layout = Arc::new(ByteLayout::new(schema)?);
+        self.reflect_dynamic_in(name, schema, crate::Storage::Dense)
+    }
+    /// Register a fixed-size runtime record with dense or sparse membership.
+    pub fn reflect_dynamic_in(
+        &mut self,
+        name: &str,
+        schema: RuntimeSchema,
+        storage: crate::Storage,
+    ) -> Result<ComponentId> {
+        if storage == crate::Storage::Toggle {
+            return Err(error("runtime records require dense or sparse storage"));
+        }
+        let layout = Arc::new(ByteLayout::new(schema, storage == crate::Storage::Sparse)?);
         self.check_dynamic(name, &layout)?;
         Ok(self.install_dynamic(name, layout))
     }
@@ -151,12 +171,18 @@ impl World {
             return Err(error("empty runtime name"));
         }
         if let Some(id) = self.reflected_component(name) {
-            if self.byte_layout(id).is_some_and(|b| b.spec == layout.spec) {
+            if self
+                .byte_layout(id)
+                .is_some_and(|b| b.spec == layout.spec && b.sparse == layout.sparse)
+            {
                 return Ok(());
             }
             return Err(error("conflicting runtime schema"));
         }
         if let Some(id) = self.registry.dynamic(name) {
+            if layout.sparse {
+                return Err(error("existing opaque descriptor has dense storage"));
+            }
             let current = self.registry.get(id).unwrap().layout();
             if (current.size(), current.align()) != (layout.spec.size, layout.spec.align) {
                 return Err(error("conflicting runtime layout"));
@@ -177,8 +203,14 @@ impl World {
         let native =
             std::alloc::Layout::from_size_align(layout.spec.size, layout.spec.align).unwrap();
         let id = self.register_dynamic(name, native).unwrap();
-        self.tables
-            .register(id.index as usize, crate::table::factory::<Box<[u8]>>);
+        if layout.sparse {
+            self.auxiliary
+                .entry(id.index as usize)
+                .or_insert_with(crate::auxiliary::Auxiliary::sparse::<Box<[u8]>>);
+        } else {
+            self.tables
+                .register(id.index as usize, crate::table::factory::<Box<[u8]>>);
+        }
         self.reflection
             .names
             .insert(name.to_owned(), id.index as usize);
@@ -242,6 +274,11 @@ impl World {
                 .dynamic(info.name())
                 .and_then(|id| dest.byte_layout(id))
         {
+            if layout.sparse {
+                return Err(error(
+                    "opaque dense source conflicts with sparse declaration",
+                ));
+            }
             for &e in rows {
                 if let Some(bytes) = self.get_bytes(e, source) {
                     layout.visit(bytes, None)?;
@@ -296,18 +333,36 @@ impl World {
             .components
             .get(&(id.index as usize))
             .ok_or_else(|| error("component has no field schema"))?;
-        let steps = descriptor.schema.path(path)?;
+        let (steps, node) = descriptor.schema.path(path)?;
         Ok(FieldHandle {
             reader: match descriptor.access {
                 Access::Typed(read, _) => Some(read),
+                _ => None,
+            },
+            writer: match descriptor.access {
+                Access::Typed(_, write) => Some(write),
                 _ => None,
             },
             byte: self.byte_layout(id).and_then(|layout| layout.field(&steps)),
             component: id,
             schema: descriptor.schema.clone(),
             steps,
+            node,
         })
     }
+    /// Resolve a fixed native leaf for this registered Rust component and build.
+    pub fn native_field<T: Component + Reflect>(
+        &self,
+        handle: &FieldHandle,
+    ) -> Option<crate::reflect::NativeField> {
+        if self.registry.find::<T>()? != handle.component {
+            return None;
+        }
+        self.field_descriptor(handle)?;
+        let leaf = T::native_field(&handle.steps)?;
+        (leaf.offset.checked_add(leaf.size)? <= size_of::<T>()).then_some(leaf)
+    }
+
     /// Validate a compiled field path in its original world.
     fn field_descriptor(&self, handle: &FieldHandle) -> Option<&Descriptor> {
         if handle.component.world != self.id {
@@ -336,23 +391,37 @@ impl World {
         {
             return Err(error("invalid entity field"));
         }
-        let descriptor = self
-            .field_descriptor(handle)
-            .ok_or_else(|| error("foreign or stale field handle"))?;
+        if handle.component.world != self.id {
+            return Err(error("foreign field handle"));
+        }
         let checkpoint = self.edit_checkpoint();
-        let written = match &descriptor.access {
-            Access::Typed(_, write) => write(self, e, &handle.steps, value),
-            Access::Bytes(_) => {
-                let field = handle
-                    .byte
-                    .ok_or_else(|| error("runtime field is not a scalar"))?;
-                let at = self
-                    .live(e)
-                    .ok_or_else(|| error("entity has no live row"))?
-                    .location;
-                self.dense_mut::<Box<[u8]>>(at, handle.component.index as usize)
-                    .is_some_and(|mut bytes| bytes.try_update(|b| field.write(b, value)))
-            }
+        let written = if let Some(write) = handle.writer {
+            write(
+                self,
+                e,
+                handle.component.index as usize,
+                &handle.steps,
+                value,
+            )
+        } else {
+            let field = handle
+                .byte
+                .ok_or_else(|| error("runtime field is not a scalar"))?;
+            let at = self
+                .live(e)
+                .ok_or_else(|| error("entity has no live row"))?
+                .location;
+            let key = handle.component.index as usize;
+            let bytes = if self.auxiliary.contains_key(&key) {
+                self.touch(e);
+                self.auxiliary
+                    .get_mut(&key)
+                    .unwrap()
+                    .get_mut::<Box<[u8]>>(e, self.tick)
+            } else {
+                self.dense_mut::<Box<[u8]>>(at, key)
+            };
+            bytes.is_some_and(|mut bytes| bytes.try_update(|b| field.write(b, value)))
         };
         if written {
             Ok(())

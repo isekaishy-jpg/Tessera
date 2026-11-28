@@ -3,9 +3,13 @@ use super::{Decoder, Encoder, Kind, Reflect, Result, SchemaBuilder, Value, error
 use crate::Entity;
 
 /// Three single-precision axes.
+#[repr(transparent)]
+#[cfg_attr(feature = "plain-data", derive(bytemuck::Pod, bytemuck::Zeroable))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec3(pub [f32; 3]);
 /// Quaternion components in x, y, z, w order.
+#[repr(transparent)]
+#[cfg_attr(feature = "plain-data", derive(bytemuck::Pod, bytemuck::Zeroable))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat(pub [f32; 4]);
 impl Default for Quat {
@@ -17,6 +21,12 @@ impl Default for Quat {
 /// Project, assign and default a copyable scalar.
 macro_rules! scalar_access {
     ($kind:ident) => {
+        fn native_field(path: &[super::PathStep]) -> Option<super::NativeField> {
+            path.is_empty().then_some(super::NativeField {
+                offset: 0,
+                size: size_of::<Self>(),
+            })
+        }
         fn describe(_: &mut SchemaBuilder) -> Kind {
             Kind::$kind
         }
@@ -131,6 +141,12 @@ impl Reflect for Entity {
 macro_rules! vector {
     ($ty:ident, $n:literal) => {
         impl Reflect for $ty {
+            fn native_field(path: &[super::PathStep]) -> Option<super::NativeField> {
+                path.is_empty().then_some(super::NativeField {
+                    offset: 0,
+                    size: size_of::<Self>(),
+                })
+            }
             fn describe(_: &mut SchemaBuilder) -> Kind {
                 Kind::$ty
             }

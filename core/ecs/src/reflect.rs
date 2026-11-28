@@ -35,6 +35,8 @@ pub type RegisterComponent = fn(&mut crate::World) -> Result<crate::ComponentId>
 /// Typed path read specialized to the registered root component.
 pub(crate) type FieldRead =
     for<'w> fn(&'w crate::World, Entity, usize, &[PathStep]) -> Option<Value<'w>>;
+/// Tracked projection bound to the registered native root.
+pub(crate) type FieldWrite = fn(&mut crate::World, Entity, usize, &[PathStep], Value<'_>) -> bool;
 
 /// Construct an error without allocating on the successful path.
 pub(crate) fn error(message: impl Into<String>) -> ReflectError {
@@ -68,6 +70,15 @@ pub enum Value<'a> {
     Quat([f32; 4]),
 }
 
+/// Byte range of a fixed leaf in the current build's native representation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeField {
+    /// Byte displacement from the start of the root component.
+    pub offset: usize,
+    /// Size of the leaf payload in bytes.
+    pub size: usize,
+}
+
 /// Safe typed access to fields and logical encodings. Derive this trait for compound types.
 ///
 /// A reflected definition requires distinct wire names.
@@ -92,6 +103,13 @@ pub trait Reflect: Send + Sync + 'static {
     fn describe(builder: &mut SchemaBuilder) -> Kind
     where
         Self: Sized;
+    /// Locate a fixed leaf inside this Rust value. Dynamic projections have no static address.
+    fn native_field(_: &[PathStep]) -> Option<NativeField>
+    where
+        Self: Sized,
+    {
+        None
+    }
     /// Encode the logical value, never its Rust object representation.
     fn encode(&self, out: &mut Encoder<'_>) -> Result<()>;
     /// Construct an initialized value according to the source-to-target schema plan.

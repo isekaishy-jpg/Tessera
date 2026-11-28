@@ -51,6 +51,17 @@ impl<T: Reflect> Reflect for Vec<T> {
     sequence_access!();
 }
 impl<T: Reflect, const N: usize> Reflect for [T; N] {
+    fn native_field(path: &[PathStep]) -> Option<super::NativeField> {
+        let (PathStep::Index(i), tail) = path.split_first()? else {
+            return None;
+        };
+        if *i >= N {
+            return None;
+        }
+        let mut leaf = T::native_field(tail)?;
+        leaf.offset = leaf.offset.checked_add(i.checked_mul(size_of::<T>())?)?;
+        Some(leaf)
+    }
     fn describe(b: &mut SchemaBuilder) -> Kind {
         Kind::Array(b.node::<T>(), N)
     }

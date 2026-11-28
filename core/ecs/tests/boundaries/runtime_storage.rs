@@ -1,0 +1,103 @@
+//! Script-declared storage must use the same world, file and editor lifecycle as native values.
+use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
+use tessera_ecs::{Component, DynamicBundle, Reflect, Storage, Value, World};
+
+fn health() -> RuntimeSchema {
+    RuntimeSchema {
+        size: 4,
+        align: 4,
+        root: RuntimeType::Struct(vec![RuntimeField {
+            name: "hp".into(),
+            offset: 0,
+            kind: RuntimeType::U32,
+        }]),
+    }
+}
+
+#[test]
+fn sparse_runtime_membership_follows_its_exact_owner_across_every_publication() {
+    let mut w = World::new();
+    let id = w
+        .reflect_dynamic_in("Health", health(), Storage::Sparse)
+        .unwrap();
+    assert!(w.reflect_dynamic("Health", health()).is_err());
+    let empty = w.spawn_empty();
+    let mut writer = w.dynamic_spawner();
+    writer.write_bytes(id, &13u32.to_le_bytes()).unwrap();
+    let other = writer.spawn();
+    let mut bundle = DynamicBundle::new(&w);
+    bundle.push_bytes(&mut w, id, &17u32.to_le_bytes()).unwrap();
+    let third = w.spawn_dynamic(bundle).unwrap();
+    let uid = w.uid(empty).unwrap();
+    let tables = w.stats().tables.len();
+    w.begin_undo().unwrap();
+    w.insert_bytes(empty, id, &21u32.to_le_bytes()).unwrap();
+    let hp = w.path_handle(id, "hp").unwrap();
+    w.write(empty, &hp, Value::U32(24)).unwrap();
+    assert_eq!(w.end_undo().unwrap(), 1);
+    assert_eq!(w.stats().tables.len(), tables);
+    assert!(w.undo().unwrap());
+    assert!(w.get_bytes(empty, id).is_none());
+    assert!(w.redo().unwrap());
+    for (e, n) in [(empty, 24), (other, 13), (third, 17)] {
+        assert_eq!(w.read(e, &hp), Some(Value::U32(n)));
+    }
+    let saved = w.save().unwrap();
+    let mut wrong = World::new();
+    wrong.reflect_dynamic("Health", health()).unwrap();
+    assert!(wrong.load(&saved).is_err());
+    assert!(wrong.is_empty());
+    assert!(w.move_to(&mut wrong, &[empty]).is_err());
+    assert!(w.contains(empty));
+    let mut loaded = World::new();
+    loaded.load(&saved).unwrap();
+    let e = loaded.resolve(uid).unwrap();
+    let id = loaded.reflected_component("Health").unwrap();
+    loaded.trim_tables(0);
+    assert_eq!(
+        loaded.get_bytes(e, id),
+        Some(24u32.to_le_bytes().as_slice())
+    );
+    let mut side = World::new();
+    let moved = loaded.move_to(&mut side, &[e]).unwrap()[0];
+    let sid = side.reflected_component("Health").unwrap();
+    assert_eq!(
+        side.get_bytes(moved, sid),
+        Some(24u32.to_le_bytes().as_slice())
+    );
+    assert!(side.reflect_dynamic("Health", health()).is_err());
+    let mut play = World::new();
+    play.merge(side).unwrap();
+    let id = play.reflected_component("Health").unwrap();
+    assert_eq!(
+        play.get_bytes(play.resolve(uid).unwrap(), id),
+        Some(24u32.to_le_bytes().as_slice())
+    );
+}
+
+#[repr(C)]
+#[derive(Clone, Component, Reflect)]
+#[component(reflect)]
+struct Native {
+    flag: u32,
+    #[reflect(name = "axes")]
+    values: [[f32; 2]; 3],
+    label: String,
+}
+#[test]
+fn native_offset_uses_the_compiler_layout_and_rejects_heap_and_foreign_paths() {
+    let mut w = World::new();
+    let id = w.reflect::<Native>().unwrap();
+    let path = w.path_handle(id, "axes[1][1]").unwrap();
+    let field = w.native_field::<Native>(&path).unwrap();
+    assert_eq!(
+        field.offset,
+        std::mem::offset_of!(Native, values) + 3 * size_of::<f32>()
+    );
+    assert_eq!(field.size, 4);
+    assert!(
+        w.native_field::<Native>(&w.path_handle(id, "label").unwrap())
+            .is_none()
+    );
+    assert!(World::new().native_field::<Native>(&path).is_none());
+}

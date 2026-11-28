@@ -45,17 +45,22 @@ impl<T: Component> Pending for Option<T> {
 
 /// Staging slot for a validated opaque component.
 #[derive(Default)]
-struct Bytes(Option<Box<[u8]>>);
+struct Bytes {
+    /// Staged bytes for the next row.
+    value: Option<Box<[u8]>>,
+    /// Whether the record participates in the dense signature.
+    dense: bool,
+}
 
 impl Pending for Bytes {
-    fn append(&mut self, world: &mut World, _: Entity, table: u32, id: usize) {
-        world.push_bytes(table, id, self.0.take().unwrap());
+    fn append(&mut self, world: &mut World, e: Entity, table: u32, id: usize) {
+        world.push_bytes(e, table, id, self.value.take().unwrap());
     }
     fn dense(&self) -> bool {
-        true
+        self.dense
     }
     fn reset(&mut self) {
-        self.0.take();
+        self.value.take();
     }
 }
 
@@ -163,11 +168,13 @@ impl DynamicSpawner<'_> {
         let cell = (slot.as_mut() as &mut dyn Any)
             .downcast_mut::<Bytes>()
             .unwrap();
-        if cell.0.is_some() {
+        if cell.value.is_some() {
             return Err(StorageError::DuplicateComponent(id));
         }
-        cell.0 = Some(bytes.into());
-        self.mark(index, true);
+        let dense = !self.world.auxiliary.contains_key(&index);
+        cell.dense = dense;
+        cell.value = Some(bytes.into());
+        self.mark(index, dense);
         Ok(())
     }
 
