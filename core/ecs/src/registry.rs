@@ -5,19 +5,20 @@ use std::alloc::Layout;
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{BuildHasher, BuildHasherDefault};
 use std::sync::Arc;
 
 /// Compact runtime index qualified by its world of registration.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ComponentId {
     /// Owner of the registry.
-    world: WorldId,
+    pub(crate) world: WorldId,
     /// Index into the descriptor vector.
-    index: u32,
+    pub(crate) index: u32,
 }
 
 /// Display name and memory requirements for a component type.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ComponentInfo {
     /// Diagnostic name for Rust types or registered runtime name.
     name: Arc<str>,
@@ -71,18 +72,72 @@ pub struct Registry {
     /// Existing component descriptors in registration order.
     entries: Vec<ComponentInfo>,
     /// Lookup of typed components by Rust identity.
-    typed: HashMap<TypeId, ComponentId>,
+    typed: rustc_hash::FxHashMap<TypeId, ComponentId>,
+    /// Direct lookup for registered types in distinct hash buckets.
+    direct: [Option<(TypeId, ComponentId)>; 32],
     /// Lookup of runtime-defined components by explicit name.
     dynamic: HashMap<Arc<str>, ComponentId>,
 }
 
 impl Registry {
+    /// Get the source descriptor by an internally validated local index.
+    pub(crate) fn entry(&self, index: usize) -> &ComponentInfo {
+        &self.entries[index]
+    }
+
+    /// Reject an incompatible runtime definition before beginning a cross-world move.
+    pub(crate) fn compatible(&self, info: &ComponentInfo) -> Result<(), RegistryError> {
+        if info.rust_type.is_none()
+            && let Some(&id) = self.dynamic.get(&info.name)
+            && self.entries[id.index as usize].layout != info.layout
+        {
+            return Err(RegistryError::LayoutConflict(info.name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Resolve or register a prevalidated descriptor from another world.
+    pub(crate) fn import(&mut self, info: &ComponentInfo) -> usize {
+        if let Some(ty) = info.rust_type {
+            if let Some(&id) = self.typed.get(&ty) {
+                return id.index as usize;
+            }
+            let id = self.push(info.clone());
+            self.index_type(ty, id);
+            id.index as usize
+        } else {
+            self.register_dynamic(&info.name, info.layout)
+                .unwrap()
+                .index as usize
+        }
+    }
+    /// Preserve descriptor positions and issue all public IDs in the destination namespace.
+    pub(crate) fn snapshot(&self, world: WorldId) -> Self {
+        let rekey = |id: &ComponentId| ComponentId {
+            world,
+            index: id.index,
+        };
+        Self {
+            world,
+            entries: self.entries.clone(),
+            typed: self.typed.iter().map(|(&t, id)| (t, rekey(id))).collect(),
+            direct: self
+                .direct
+                .map(|entry| entry.map(|(t, id)| (t, rekey(&id)))),
+            dynamic: self
+                .dynamic
+                .iter()
+                .map(|(n, id)| (Arc::clone(n), rekey(id)))
+                .collect(),
+        }
+    }
     /// Create an empty registry bound to one world.
     pub(crate) fn new(world: WorldId) -> Self {
         Self {
             world,
             entries: Vec::new(),
-            typed: HashMap::new(),
+            typed: Default::default(),
+            direct: [None; 32],
             dynamic: HashMap::new(),
         }
     }
@@ -98,7 +153,7 @@ impl Registry {
             layout: Layout::new::<T>(),
             rust_type: Some(key),
         });
-        self.typed.insert(key, id);
+        self.index_type(key, id);
         id
     }
 
@@ -129,8 +184,27 @@ impl Registry {
     }
 
     /// Look up the ID of a previously registered Rust type.
+    #[inline]
     pub fn find<T: 'static>(&self) -> Option<ComponentId> {
-        self.typed.get(&TypeId::of::<T>()).copied()
+        let ty = TypeId::of::<T>();
+        if let Some((registered, id)) = self.direct[Self::bucket(ty)]
+            && registered == ty
+        {
+            return Some(id);
+        }
+        self.typed.get(&ty).copied()
+    }
+
+    /// Hashing a monomorphized TypeId folds to a constant bucket at the call site.
+    #[inline]
+    fn bucket(ty: TypeId) -> usize {
+        BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(ty) as usize % 32
+    }
+
+    /// Install the authoritative mapping and fill the direct slot when available.
+    fn index_type(&mut self, ty: TypeId, id: ComponentId) {
+        self.typed.insert(ty, id);
+        self.direct[Self::bucket(ty)].get_or_insert((ty, id));
     }
 
     /// Read a descriptor by ID. Foreign registry IDs do not resolve.

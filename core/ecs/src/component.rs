@@ -1,0 +1,83 @@
+//! Component storage policies and errors from structural changes.
+
+use crate::{ComponentId, Entity, RegistryError, Uid};
+use std::fmt;
+
+/// Contiguous per-entity list with inline capacity N and automatic heap spill.
+pub type Buffer<T, const N: usize> = smallvec::SmallVec<[T; N]>;
+
+impl<T: Clone + Send + Sync + 'static, const N: usize> Component for Buffer<T, N> {}
+
+/// Per-type storage policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Storage {
+    /// Contiguous values grouped into matching archetypes.
+    #[default]
+    Dense,
+    /// A separate dense set for frequently added and removed data.
+    Sparse,
+    /// Packed membership bits for zero-sized tags without destructors.
+    Toggle,
+}
+
+/// Rebind nested local handles when their targets move or the world is cloned.
+pub type EntityRemapper<T> = fn(&mut T, &dyn Fn(Entity) -> Entity);
+
+/// A Rust value that can be stored, moved and cloned by a world.
+pub trait Component: Clone + Send + Sync + 'static {
+    /// Dense by default. Sparse and toggle membership changes preserve archetype membership.
+    const STORAGE: Storage = Storage::Dense;
+
+    /// Supply a visitor for nested entity handles. The mapper preserves external handles.
+    const REMAP: Option<EntityRemapper<Self>> = None;
+}
+
+/// Errors detected before applying a structural change.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StorageError {
+    /// The bundle builder belongs to another world.
+    ForeignBundle,
+    /// The entity is absent, stale, pending or belongs to another world.
+    MissingEntity(Entity),
+    /// The input list asked to move an entity more than once.
+    DuplicateEntity(Entity),
+    /// The destination already owns this UID.
+    DuplicateUid(Uid),
+    /// Runtime name already registered with an incompatible layout.
+    Registry(RegistryError),
+    /// Only a zero-sized value without drop glue can use packed toggle membership.
+    InvalidToggle(&'static str),
+    /// A bundle contains the same component twice.
+    DuplicateComponent(ComponentId),
+    /// The component ID is foreign or incompatible with the requested runtime operation.
+    InvalidComponent(ComponentId),
+    /// Runtime data must exactly fill the registered byte layout.
+    InvalidSize {
+        /// Expected size in bytes.
+        expected: usize,
+        /// Supplied size in bytes.
+        actual: usize,
+    },
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ForeignBundle => f.write_str("bundle belongs to a different world"),
+            Self::MissingEntity(e) => write!(f, "entity {e:?} is not live in this world"),
+            Self::DuplicateEntity(e) => write!(f, "duplicate input entity {e:?}"),
+            Self::DuplicateUid(uid) => write!(f, "destination already owns {uid:?}"),
+            Self::Registry(err) => err.fmt(f),
+            Self::InvalidToggle(name) => {
+                write!(f, "toggle {name} must be zero-sized without drop glue")
+            }
+            Self::DuplicateComponent(id) => write!(f, "duplicate component {id:?}"),
+            Self::InvalidComponent(id) => write!(f, "invalid runtime component {id:?}"),
+            Self::InvalidSize { expected, actual } => {
+                write!(f, "component expects {expected} bytes, received {actual}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for StorageError {}

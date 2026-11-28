@@ -1,0 +1,323 @@
+//! Archetype tables, structural edges and stable column lookups.
+
+use crate::column::{Changes, Owned};
+use crate::family::{Families, Family};
+use crate::shared::Data;
+use crate::{Entity, Tick};
+use std::any::TypeId;
+use std::collections::{HashMap, HashSet};
+
+/// An entity's row within a world-local table.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Location {
+    /// Index in the archetype list.
+    pub(crate) table: u32,
+    /// Row within the table.
+    pub(crate) row: u32,
+}
+
+/// Sorted component indices and shared value keys identifying an archetype.
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+pub(crate) struct Shape {
+    /// Dense columns in canonical order.
+    pub(crate) dense: Vec<usize>,
+    /// Shared (component, value) indices in component order.
+    pub(crate) shared: Vec<(usize, usize)>,
+}
+
+/// Tracking for one dense component column.
+#[derive(Clone)]
+pub(crate) struct Column {
+    /// Change and addition tracking.
+    pub(crate) changes: Changes,
+}
+
+/// One table owns an entity vector and a value in every column for each live row.
+pub(crate) struct Table {
+    /// All row stamps equal this tick until a write, enrollment or migration breaks uniformity.
+    pub(crate) uniform_spawn: Option<Tick>,
+    /// User aggregates shared by all current rows.
+    pub(crate) data: HashMap<TypeId, Box<dyn Data>>,
+    /// Canonical dense and shared signature.
+    pub(crate) shape: Shape,
+    /// Entity in each row.
+    pub(crate) entities: Vec<Entity>,
+    /// Column ownership, in the order of shape.dense.
+    pub(crate) columns: Vec<Column>,
+    /// Map a component index to a stable column position.
+    positions: Vec<Option<usize>>,
+    /// Single component transitions, indexed by component. Membership determines direction.
+    edges: HashMap<usize, u32>,
+}
+
+impl Clone for Table {
+    fn clone(&self) -> Self {
+        Self {
+            uniform_spawn: self.uniform_spawn,
+            data: self
+                .data
+                .iter()
+                .map(|(&id, d)| (id, d.as_ref().duplicate()))
+                .collect(),
+            shape: self.shape.clone(),
+            entities: self.entities.clone(),
+            columns: self.columns.clone(),
+            positions: self.positions.clone(),
+            edges: self.edges.clone(),
+        }
+    }
+}
+
+impl Table {
+    /// Return a column's position in this table.
+    #[inline]
+    pub(crate) fn position(&self, id: usize) -> Option<usize> {
+        self.positions.get(id).copied().flatten()
+    }
+
+    /// Append a new owner after its data have been prepared.
+    pub(crate) fn append(&mut self, entity: Entity, table: u32) -> Location {
+        let row = u32::try_from(self.entities.len()).expect("exhausted table rows");
+        self.entities.push(entity);
+        Location { table, row }
+    }
+
+    /// Remove the owner and identify the entity moved into the hole.
+    pub(crate) fn remove_owner(&mut self, row: usize) -> Option<Entity> {
+        self.entities.swap_remove(row);
+        self.entities.get(row).copied()
+    }
+}
+
+/// Factory for an empty column of a registered Rust or runtime data type.
+pub(crate) type Factory = fn() -> Box<dyn Family>;
+
+/// Construct an empty component vector.
+pub(crate) fn factory<T: Clone + Send + Sync + 'static>() -> Box<dyn Family> {
+    Box::new(Vec::<Vec<T>>::new())
+}
+
+/// Owns every archetype and its secondary indices. Table zero is always the empty shape.
+#[derive(Clone)]
+pub(crate) struct Tables {
+    /// Component-major vector headers make per-entity lookup independent of table allocation.
+    pub(crate) values: Families,
+    /// Stable table slots.
+    pub(crate) list: Vec<Table>,
+    /// Existing tables keyed by shape.
+    by_shape: rustc_hash::FxHashMap<Shape, u32>,
+    /// Table indices for each interned shared value, rebuilt when tables move.
+    by_shared: rustc_hash::FxHashMap<(usize, usize), Vec<u32>>,
+    /// Column constructors keyed by registry index.
+    factories: HashMap<usize, Factory>,
+    /// Types with opt-in add tracking.
+    observing: HashSet<usize>,
+}
+
+impl Default for Tables {
+    fn default() -> Self {
+        let mut tables = Self {
+            values: Families::default(),
+            list: Vec::new(),
+            by_shape: Default::default(),
+            by_shared: Default::default(),
+            factories: HashMap::new(),
+            observing: HashSet::new(),
+        };
+        tables.resolve(Shape::default(), Tick::default());
+        tables
+    }
+}
+
+impl Tables {
+    /// All tables containing an interned shared value.
+    pub(crate) fn sharing(&self, id: usize, key: usize) -> &[u32] {
+        self.by_shared.get(&(id, key)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Column constructor for a registered dense component.
+    pub(crate) fn constructor(&self, id: usize) -> Option<Factory> {
+        self.factories.get(&id).copied()
+    }
+    /// Register the ability to allocate columns for a component.
+    pub(crate) fn register(&mut self, id: usize, make: Factory) {
+        self.factories.entry(id).or_insert(make);
+        self.values.register(id, make);
+    }
+
+    /// Find or build a table after all its component descriptors have been validated.
+    pub(crate) fn resolve(&mut self, shape: Shape, now: Tick) -> u32 {
+        if let Some(&table) = self.by_shape.get(&shape) {
+            return table;
+        }
+        let table = u32::try_from(self.list.len()).expect("exhausted archetypes");
+        assert_ne!(table, u32::MAX, "exhausted archetypes");
+        let mut positions = vec![None; shape.dense.last().map_or(0, |id| id + 1)];
+        let columns = shape
+            .dense
+            .iter()
+            .enumerate()
+            .map(|(pos, id)| {
+                positions[*id] = Some(pos);
+                let mut changes = Changes::default();
+                if self.observing.contains(id) {
+                    changes.observe_adds(now);
+                }
+                self.values.get_mut(*id).ensure(table as usize);
+                Column { changes }
+            })
+            .collect();
+        self.by_shape.insert(shape.clone(), table);
+        for &key in &shape.shared {
+            self.by_shared.entry(key).or_default().push(table);
+        }
+        self.list.push(Table {
+            uniform_spawn: (now == Tick::default()).then_some(now),
+            data: HashMap::new(),
+            shape,
+            columns,
+            positions,
+            entities: Vec::new(),
+            edges: HashMap::new(),
+        });
+        table
+    }
+
+    /// Follow or cache the edge for changing membership of one dense component.
+    pub(crate) fn edge(&mut self, from: u32, id: usize, now: Tick) -> u32 {
+        let source = &self.list[from as usize];
+        if let Some(&dest) = source.edges.get(&id) {
+            return dest;
+        }
+        let mut shape = source.shape.clone();
+        match shape.dense.binary_search(&id) {
+            Ok(pos) => {
+                shape.dense.remove(pos);
+            }
+            Err(pos) => shape.dense.insert(pos, id),
+        }
+        let dest = self.resolve(shape, now);
+        self.list[from as usize].edges.insert(id, dest);
+        self.list[dest as usize].edges.insert(id, from);
+        dest
+    }
+
+    /// Begin opt-in add tracking once for the type, including future tables.
+    pub(crate) fn observe_adds(&mut self, id: usize, now: Tick) {
+        if self.observing.insert(id) {
+            for table in &mut self.list {
+                if let Some(pos) = table.position(id) {
+                    table.uniform_spawn = None;
+                    table.columns[pos].changes.observe_adds(now);
+                }
+            }
+        }
+    }
+
+    /// Move the common columns. A single-column removal returns the detached value.
+    /// The caller supplies a newly added column before exposing the row to public code.
+    pub(crate) fn migrate(
+        &mut self,
+        entity: Entity,
+        from: Location,
+        to: u32,
+        now: Tick,
+    ) -> (Location, Option<Entity>, Option<Owned>) {
+        let [src, dst] = self
+            .list
+            .get_disjoint_mut([from.table as usize, to as usize])
+            .unwrap();
+        let row = from.row as usize;
+        dst.uniform_spawn = None;
+        let len = dst.entities.len();
+        let mut removed = None;
+        for (&id, col) in src.shape.dense.iter().zip(&mut src.columns) {
+            let stamps = col.changes.take(row);
+            if let Some(pos) = dst.position(id) {
+                let dest = &mut dst.columns[pos];
+                self.values
+                    .get_mut(id)
+                    .move_row(from.table as usize, to as usize, row);
+                dest.changes.push(len, stamps.0, stamps.1, now);
+            } else {
+                debug_assert!(removed.is_none());
+                removed = Some(
+                    self.values
+                        .get_mut(id)
+                        .column_mut(from.table as usize)
+                        .take(row),
+                );
+            }
+        }
+        let swapped = src.remove_owner(row);
+        (dst.append(entity, to), swapped, removed)
+    }
+
+    /// Detach all values for destruction without calling user hooks or destructors.
+    pub(crate) fn detach(&mut self, at: Location) -> (Option<Entity>, Vec<(usize, Owned)>) {
+        let table = &mut self.list[at.table as usize];
+        let row = at.row as usize;
+        let values = table
+            .shape
+            .dense
+            .iter()
+            .zip(&mut table.columns)
+            .map(|(&id, col)| {
+                col.changes.take(row);
+                (
+                    id,
+                    self.values
+                        .get_mut(id)
+                        .column_mut(at.table as usize)
+                        .take(row),
+                )
+            })
+            .collect();
+        (table.remove_owner(row), values)
+    }
+
+    /// Release unused row capacity while keeping stable table and column indices.
+    pub(crate) fn trim(&mut self, spare: usize) {
+        for (index, table) in self.list.iter_mut().enumerate() {
+            table
+                .entities
+                .shrink_to(table.entities.len().saturating_add(spare));
+            for (&id, col) in table.shape.dense.iter().zip(&mut table.columns) {
+                self.values.get_mut(id).column_mut(index).trim(spare);
+                col.changes.trim(spare);
+            }
+        }
+    }
+
+    /// Retire empty shapes, invalidate structural edges and rebuild the shape directory.
+    pub(crate) fn compact(&mut self) -> Vec<Table> {
+        let keep: Vec<_> = self
+            .list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| i == 0 || !t.entities.is_empty())
+            .collect();
+        self.values.compact(&keep);
+        let mut retired = Vec::new();
+        for (table, keep) in std::mem::take(&mut self.list).into_iter().zip(keep) {
+            if keep {
+                self.list.push(table);
+            } else {
+                retired.push(table);
+            }
+        }
+        self.by_shape.clear();
+        self.by_shared.clear();
+        for (index, t) in self.list.iter_mut().enumerate() {
+            t.edges.clear();
+            self.by_shape.insert(t.shape.clone(), index as u32);
+            for &key in &t.shape.shared {
+                self.by_shared.entry(key).or_default().push(index as u32);
+            }
+        }
+        self.list.shrink_to_fit();
+        self.by_shape.shrink_to_fit();
+        self.by_shared.shrink_to_fit();
+        retired
+    }
+}

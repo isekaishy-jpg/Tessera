@@ -1,0 +1,385 @@
+//! Typed bundle planning and runtime-defined structural spawns.
+
+use super::World;
+use crate::column::Owned;
+use crate::entity::WorldId;
+use crate::table::{Shape, factory};
+use crate::{Component, ComponentId, Entity, Storage, StorageError};
+use std::any::TypeId;
+
+/// A prepared tuple layout in one world.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    /// Destination table for the dense component subset.
+    table: u32,
+    /// Component indices in tuple order.
+    ids: [u32; 8],
+}
+
+/// Rust component tuples of one through eight elements.
+pub trait Bundle: sealed::Write {}
+
+/// Only crate-owned tuple implementations may write a prepared row.
+mod sealed {
+    use super::*;
+    /// Private operations underlying Bundle.
+    pub trait Write: Sized + 'static {
+        /// Resolve the tuple's component types in this world.
+        fn plan(world: &mut World) -> Result<Plan, StorageError>;
+        /// Append the values for this row in tuple order.
+        fn write(self, world: &mut World, entity: Entity, plan: Plan);
+    }
+}
+
+/// Generate the tuple implementations with positional writes.
+macro_rules! bundle {
+    ($($ty:ident $pos:tt),+) => {
+        impl<$($ty: Component),+> Bundle for ($($ty,)+) {}
+        impl<$($ty: Component),+> sealed::Write for ($($ty,)+) {
+            #[cold]
+            #[inline(never)]
+            fn plan(world: &mut World) -> Result<Plan, StorageError> {
+                let mut ids = [0; 8];
+                let mut shape = Shape::default();
+                $(
+                    let id = world.prepare::<$ty>()?;
+                    if ids[..$pos].contains(&(id as u32)) {
+                        return Err(StorageError::DuplicateComponent(world.register::<$ty>()));
+                    }
+                    ids[$pos] = id as u32;
+                    if $ty::STORAGE == Storage::Dense { shape.dense.push(id); }
+                )+
+                shape.dense.sort_unstable();
+                Ok(Plan { table: world.tables.resolve(shape, world.tick), ids })
+            }
+            #[inline]
+            fn write(self, world: &mut World, entity: Entity, plan: Plan) {
+                if $($ty::STORAGE==Storage::Dense)&&+
+                    && world.tables.list[plan.table as usize].uniform_spawn==Some(world.tick) {
+                    $(world.tables.values
+                        .typed_mut::<$ty>(plan.ids[$pos] as usize, plan.table as usize)
+                        .push(self.$pos);)+
+                    return;
+                }
+                $(world.push_value(entity, plan.table, plan.ids[$pos] as usize, self.$pos);)+
+            }
+        }
+    };
+}
+
+bundle!(A 0);
+bundle!(A 0,B 1);
+bundle!(A 0,B 1,C 2);
+bundle!(A 0,B 1,C 2,D 3);
+bundle!(A 0,B 1,C 2,D 3,E 4);
+bundle!(A 0,B 1,C 2,D 3,E 4,F 5);
+bundle!(A 0,B 1,C 2,D 3,E 4,F 5,G 6);
+bundle!(A 0,B 1,C 2,D 3,E 4,F 5,G 6,H 7);
+
+/// A runtime bundle entry validated at build time.
+struct Entry {
+    /// Descriptor of the value.
+    id: ComponentId,
+    /// Whether it contributes a dense column.
+    dense: bool,
+    /// Owned input.
+    value: Owned,
+    /// Type-specific row insertion.
+    write: fn(&mut World, Entity, u32, usize, Owned),
+}
+
+/// An owned variable-shaped bundle for spawning runtime and typed components together.
+pub struct DynamicBundle {
+    /// World in which descriptors were resolved.
+    world: WorldId,
+    /// Checked, distinct values.
+    entries: Vec<Entry>,
+}
+
+impl DynamicBundle {
+    /// Create an empty builder bound to this world's descriptors.
+    pub fn new(world: &World) -> Self {
+        Self {
+            world: world.id,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Add a typed component. The existing contents survive validation failures.
+    pub fn push<T: Component>(&mut self, world: &mut World, value: T) -> Result<(), StorageError> {
+        if self.world != world.id {
+            return Err(StorageError::ForeignBundle);
+        }
+        world.prepare::<T>()?;
+        let id = world.registry.find::<T>().unwrap();
+        self.check(world, id)?;
+        self.entries.push(Entry {
+            id,
+            dense: T::STORAGE == Storage::Dense,
+            value: Box::new(value),
+            write: |w, e, t, id, v| w.push_value(e, t, id, *v.downcast::<T>().unwrap()),
+        });
+        Ok(())
+    }
+
+    /// Add an opaque runtime component after validating world, type and payload size.
+    pub fn push_bytes(
+        &mut self,
+        world: &mut World,
+        id: ComponentId,
+        bytes: &[u8],
+    ) -> Result<(), StorageError> {
+        self.check(world, id)?;
+        world.prepare_bytes(id, bytes)?;
+        self.entries.push(Entry {
+            id,
+            dense: true,
+            value: Box::new(Box::<[u8]>::from(bytes)),
+            write: |world, _, table, id, value| {
+                world.push_bytes(table, id, *value.downcast::<Box<[u8]>>().unwrap());
+            },
+        });
+        Ok(())
+    }
+
+    /// Verify both provenance and uniqueness.
+    fn check(&self, world: &World, id: ComponentId) -> Result<(), StorageError> {
+        if self.world != world.id || world.registry.get(id).is_none() {
+            return Err(StorageError::InvalidComponent(id));
+        }
+        if self.entries.iter().any(|e| e.id == id) {
+            return Err(StorageError::DuplicateComponent(id));
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for DynamicBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DynamicBundle")
+            .field("world", &self.world)
+            .field("components", &self.entries.len())
+            .finish()
+    }
+}
+
+impl World {
+    /// Validate a runtime payload before staging a row.
+    pub(super) fn prepare_bytes(
+        &mut self,
+        id: ComponentId,
+        bytes: &[u8],
+    ) -> Result<(), StorageError> {
+        let info = self
+            .registry
+            .get(id)
+            .filter(|i| i.rust_type().is_none())
+            .ok_or(StorageError::InvalidComponent(id))?;
+        let expected = info.layout().size();
+        if bytes.len() != expected {
+            return Err(StorageError::InvalidSize {
+                expected,
+                actual: bytes.len(),
+            });
+        }
+        self.tables
+            .register(id.index as usize, factory::<Box<[u8]>>);
+        Ok(())
+    }
+
+    /// Append an opaque value after validation.
+    pub(super) fn push_bytes(&mut self, table: u32, id: usize, bytes: Box<[u8]>) {
+        self.tables
+            .values
+            .typed_mut::<Box<[u8]>>(id, table as usize)
+            .push(bytes);
+        let table = &mut self.tables.list[table as usize];
+        if table.uniform_spawn != Some(self.tick) {
+            table.uniform_spawn = None;
+            let pos = table.position(id).unwrap();
+            table.columns[pos].changes.push(
+                table.entities.len() - 1,
+                self.tick,
+                self.tick,
+                self.tick,
+            );
+        }
+    }
+
+    /// Resolve the tuple once per world and share its plan between single and batch spawn.
+    #[inline]
+    fn bundle_plan<B: Bundle>(&mut self) -> Result<Plan, StorageError> {
+        let key = TypeId::of::<B>();
+        if let Some((last, plan)) = self.last_plan
+            && last == key
+        {
+            return Ok(plan);
+        }
+        let plan = if let Some(&plan) = self.plans.get(&key) {
+            plan
+        } else {
+            let plan = B::plan(self)?;
+            self.plans.insert(key, plan);
+            plan
+        };
+        self.last_plan = Some((key, plan));
+        Ok(plan)
+    }
+
+    /// Append one typed value into a validated bundle's row.
+    #[inline]
+    pub(super) fn push_value<T: Component>(
+        &mut self,
+        entity: Entity,
+        table: u32,
+        id: usize,
+        value: T,
+    ) {
+        if T::STORAGE != Storage::Dense {
+            self.auxiliary
+                .get_mut(&id)
+                .unwrap()
+                .insert(entity, value, self.tick);
+            return;
+        }
+        self.tables
+            .values
+            .typed_mut::<T>(id, table as usize)
+            .push(value);
+        let table = &mut self.tables.list[table as usize];
+        if table.uniform_spawn == Some(self.tick) {
+            return;
+        }
+        table.uniform_spawn = None;
+        let pos = table.position(id).unwrap();
+        let col = &mut table.columns[pos];
+        col.changes
+            .push(table.entities.len() - 1, self.tick, self.tick, self.tick);
+    }
+
+    /// Spawn a typed component tuple, resolving its shape once per world.
+    #[inline]
+    pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Result<Entity, StorageError> {
+        let plan = self.bundle_plan::<B>()?;
+        let table = &self.tables.list[plan.table as usize];
+        if table.entities.len() == table.entities.capacity() {
+            self.grow_tuple_table(plan.table);
+        }
+        let entity = self.spawn_at(plan.table);
+        bundle.write(self, entity, plan);
+        Ok(entity)
+    }
+
+    /// Grow a busy tuple's columns together, reducing copies while the table is filling.
+    #[cold]
+    fn grow_tuple_table(&mut self, index: u32) {
+        let table = &mut self.tables.list[index as usize];
+        let row_bytes = table
+            .shape
+            .dense
+            .iter()
+            .fold(size_of::<Entity>(), |bytes, &id| {
+                bytes.saturating_add(self.registry.entry(id).layout().size())
+            });
+        // Bound speculative growth for wide tuples. Vec controls ordinary growth beyond this.
+        let budget = (2 * 1024 * 1024 / row_bytes).clamp(1, 16384);
+        let additional = table.entities.len().saturating_mul(7).max(4).min(budget);
+        table.entities.reserve(additional);
+        self.slots.reserve(additional);
+        self.uids.reserve(additional);
+        for &id in &table.shape.dense {
+            self.tables
+                .values
+                .get_mut(id)
+                .column_mut(index as usize)
+                .reserve_rows(additional);
+        }
+    }
+
+    /// Spawn multiple tuples in input order, reserving capacity from the iterator's lower bound.
+    pub fn spawn_batch<B: Bundle>(
+        &mut self,
+        bundles: impl IntoIterator<Item = B>,
+    ) -> Result<Vec<Entity>, StorageError> {
+        let plan = self.bundle_plan::<B>()?;
+        let iter = bundles.into_iter();
+        let count = iter.size_hint().0;
+        self.slots.reserve(count);
+        self.uids.reserve(count);
+        let table = &mut self.tables.list[plan.table as usize];
+        table.entities.reserve(count);
+        for &id in &table.shape.dense {
+            self.tables
+                .values
+                .get_mut(id)
+                .column_mut(plan.table as usize)
+                .reserve_rows(count);
+        }
+        let mut entities = Vec::with_capacity(count);
+        for bundle in iter {
+            let entity = self.spawn_at(plan.table);
+            bundle.write(self, entity, plan);
+            entities.push(entity);
+        }
+        Ok(entities)
+    }
+
+    /// Spawn a runtime bundle prepared in this world. A foreign bundle is returned intact.
+    pub fn spawn_dynamic(&mut self, bundle: DynamicBundle) -> Result<Entity, DynamicBundle> {
+        if self.id != bundle.world {
+            return Err(bundle);
+        }
+        Ok(self.spawn_with_shape(bundle, Shape::default()))
+    }
+
+    /// Spawn a variable-shaped bundle directly into a table keyed by a shared component.
+    pub fn spawn_dynamic_in<T: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
+        &mut self,
+        bundle: DynamicBundle,
+        shared: crate::Shared<T>,
+    ) -> Result<Entity, DynamicBundle> {
+        if self.id != bundle.world {
+            return Err(bundle);
+        }
+        let key = self.intern_shared(shared);
+        Ok(self.spawn_with_shape(
+            bundle,
+            Shape {
+                dense: Vec::new(),
+                shared: vec![key],
+            },
+        ))
+    }
+
+    /// Resolve and populate a validated dynamic bundle's final shape.
+    fn spawn_with_shape(&mut self, bundle: DynamicBundle, mut shape: Shape) -> Entity {
+        shape.dense.extend(
+            bundle
+                .entries
+                .iter()
+                .filter(|e| e.dense)
+                .map(|e| e.id.index as usize),
+        );
+        shape.dense.sort_unstable();
+        let dest = self.tables.resolve(shape, self.tick);
+        let entity = self.spawn_at(dest);
+        for e in bundle.entries {
+            (e.write)(self, entity, dest, e.id.index as usize, e.value);
+        }
+        entity
+    }
+
+    /// Inspect an opaque runtime component's bytes.
+    pub fn get_bytes(&self, entity: Entity, id: ComponentId) -> Option<&[u8]> {
+        self.registry.get(id).filter(|i| i.rust_type().is_none())?;
+        let at = self.live(entity)?.location;
+        Some(
+            self.tables
+                .values
+                .typed::<Box<[u8]>>(id.index as usize)?
+                .get(at.table as usize)?
+                .get(at.row as usize)?
+                .as_ref(),
+        )
+    }
+}

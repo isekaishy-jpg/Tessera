@@ -1,17 +1,29 @@
 //! Live world state and lifecycle operations.
 
-use crate::entity::{Pool, WorldId};
+use crate::entity::{Allocator, Pool, WorldId};
 use crate::{ComponentId, Entity, Registry, RegistryError, Reservation, Tick, Uid};
 use std::alloc::Layout;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+
+mod bundle;
+mod grouping;
+mod slots;
+mod snapshot;
+mod storage;
+mod writer;
+pub use writer::{ComponentKey, DynamicSpawner};
+mod transfer;
+use crate::auxiliary::Auxiliary;
+use crate::table::{Location, Tables};
+pub use bundle::{Bundle, DynamicBundle};
+use storage::RemovalHook;
 
 /// The identity currently occupying a slot.
 #[derive(Clone, Copy)]
 struct Live {
-    /// Logical identifier.
-    uid: Uid,
+    /// Current archetype and row, repaired whenever another entity is swap-removed.
+    location: Location,
     /// Only the current incarnation resolves.
     generation: u32,
 }
@@ -21,17 +33,41 @@ pub struct World {
     /// World provenance checked before each handle lookup.
     id: WorldId,
     /// Reserved and recycled indices, separate from live storage.
-    pool: Arc<Mutex<Pool>>,
+    pool: Allocator,
     /// Live identities indexed by entity slot.
-    slots: Vec<Option<Live>>,
+    slots: slots::Slots,
+    /// Cold UID data kept outside the hot table/row/generation slot.
+    uids: Vec<Option<Uid>>,
     /// Live entity by stable UID.
-    identities: HashMap<Uid, Entity>,
+    identities: crate::identity::Identities,
     /// Descriptor catalogue.
     registry: Registry,
     /// Typed singletons.
     resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// Explicit policies for cloning resource values.
+    resource_cloners: HashMap<TypeId, snapshot::ResourceCloner>,
+    /// Typed component entity-field remappers keyed by descriptor index.
+    remappers: HashMap<usize, snapshot::Remapper>,
     /// Current change clock.
     tick: Tick,
+    /// Archetype rows and dense component values.
+    tables: Tables,
+    /// Interned shared component values, independent for each type.
+    shared: HashMap<usize, Box<dyn crate::shared::Interned>>,
+    /// Churn-heavy sets and packed tags by descriptor index.
+    auxiliary: rustc_hash::FxHashMap<usize, Auxiliary>,
+    /// Value-aware removal callbacks.
+    hooks: HashMap<usize, RemovalHook>,
+    /// Removed entity handles for explicitly observed types.
+    removed: HashMap<usize, Vec<Entity>>,
+    /// Validated typed tuple layouts.
+    plans: rustc_hash::FxHashMap<TypeId, bundle::Plan>,
+    /// Most recent tuple layout for consecutive scalar spawns of the same type.
+    last_plan: Option<(TypeId, bundle::Plan)>,
+    /// Most recent single-entity transfer layout.
+    single_transfer: Option<transfer::CachedTransfer>,
+    /// Invalidates incoming transfer plans when table indices change.
+    table_revision: u64,
 }
 
 impl Default for World {
@@ -46,38 +82,56 @@ impl World {
         let id = WorldId::new();
         Self {
             id,
-            pool: Arc::default(),
-            slots: Vec::new(),
-            identities: HashMap::new(),
+            pool: Allocator::default(),
+            slots: slots::Slots::default(),
+            uids: Vec::new(),
+            identities: Default::default(),
             registry: Registry::new(id),
             resources: HashMap::new(),
+            resource_cloners: HashMap::new(),
+            remappers: HashMap::new(),
             tick: Tick::default(),
+            tables: Tables::default(),
+            shared: HashMap::new(),
+            auxiliary: Default::default(),
+            hooks: HashMap::new(),
+            removed: HashMap::new(),
+            plans: Default::default(),
+            last_plan: None,
+            single_transfer: None,
+            table_revision: 0,
         }
     }
 
     /// Number of live entities, excluding pending reservations.
     pub fn len(&self) -> usize {
-        self.identities.len()
+        self.identities.len
     }
 
     /// Whether the world has zero live entities.
     pub fn is_empty(&self) -> bool {
-        self.identities.is_empty()
+        self.len() == 0
     }
 
     /// Immediately spawn a live entity with no components.
     pub fn spawn_empty(&mut self) -> Entity {
+        self.spawn_at(0)
+    }
+
+    /// Allocate a new live slot directly in a prepared table.
+    #[inline]
+    fn spawn_at(&mut self, table: u32) -> Entity {
         let id = self.id;
         let entity = self
             .with_pool(|pool| pool.take(id))
             .expect("exhausted entity slots");
-        self.activate(entity);
+        self.activate(entity, table);
         entity
     }
 
     /// Reserve a future handle from shared world access.
     pub fn reserve(&self) -> Reservation {
-        Reservation::new(&self.pool, self.id)
+        self.pool.reserve(self.id)
     }
 
     /// Activate a previously reserved entity. Returns a foreign ticket to its caller intact.
@@ -86,38 +140,54 @@ impl World {
         if entity.world != self.id {
             return Err(ticket);
         }
-        self.activate(entity);
+        self.activate(entity, 0);
         ticket.commit();
         Ok(entity)
     }
 
     /// Whether this entity is currently live in this world.
     pub fn contains(&self, entity: Entity) -> bool {
-        self.uid(entity).is_some()
+        self.live(entity).is_some()
     }
 
     /// Find a live entity's stable identity.
     pub fn uid(&self, entity: Entity) -> Option<Uid> {
-        if entity.world != self.id {
-            return None;
-        }
-        let live = self.slots.get(entity.index as usize)?.as_ref()?;
-        (live.generation == entity.generation).then_some(live.uid)
+        self.live(entity)?;
+        self.uids[entity.index as usize]
     }
 
     /// Find the entity currently known by this stable identity.
     pub fn resolve(&self, uid: Uid) -> Option<Entity> {
-        self.identities.get(&uid).copied()
+        let index = self.identities.slot(uid)?;
+        let live = self.slots.get(index)?;
+        (self.uids[index as usize] == Some(uid)).then_some(Entity {
+            world: self.id,
+            index,
+            generation: live.generation,
+        })
     }
 
     /// Destroy a live entity. A stale, foreign or reserved handle has no effect.
     pub fn despawn(&mut self, entity: Entity) -> bool {
-        let Some(uid) = self.uid(entity) else {
+        let Some(live) = self.live(entity) else {
             return false;
         };
-        self.identities.remove(&uid);
-        self.slots[entity.index as usize] = None;
+        let mut detached = self.detach_auxiliary(entity);
+        let (swapped, dense) = self.tables.detach(live.location);
+        self.repair(swapped, live.location);
+        detached.extend(dense.into_iter().map(|(id, value)| (id, Some(value))));
+        self.retire(entity);
         self.with_pool(|pool| pool.recycle(entity));
+        for (id, _) in &detached {
+            if let Some(log) = self.removed.get_mut(id) {
+                log.push(entity);
+            }
+        }
+        for (id, value) in &detached {
+            if let (Some(hook), Some(value)) = (self.hooks.get(id), value) {
+                hook(entity, value.as_ref());
+            }
+        }
         true
     }
 
@@ -142,6 +212,7 @@ impl World {
 
     /// Replace the resource of this type, returning the previous value if present.
     pub fn insert_resource<T: Send + Sync + 'static>(&mut self, value: T) -> Option<T> {
+        self.resource_cloners.remove(&TypeId::of::<T>());
         self.resources
             .insert(TypeId::of::<T>(), Box::new(value))
             .map(|old| *old.downcast::<T>().unwrap())
@@ -159,6 +230,7 @@ impl World {
 
     /// Take the stored resource of this type.
     pub fn remove_resource<T: Send + Sync + 'static>(&mut self) -> Option<T> {
+        self.resource_cloners.remove(&TypeId::of::<T>());
         self.resources
             .remove(&TypeId::of::<T>())
             .map(|old| *old.downcast::<T>().unwrap())
@@ -172,28 +244,56 @@ impl World {
     /// Advance one tick. The returned tick reports whether retained observations need a sweep.
     pub fn advance_tick(&mut self) -> Tick {
         self.tick = Tick::from_raw(self.tick.raw().wrapping_add(1));
+        if self.tick.sweep_due() {
+            for table in &mut self.tables.list {
+                table.uniform_spawn = None;
+                for column in &mut table.columns {
+                    column.changes.clamp(self.tick);
+                }
+            }
+            for store in self.auxiliary.values_mut() {
+                store.changes_mut().clamp(self.tick);
+            }
+        }
         self.tick
     }
 
     /// Publish an allocated handle in both live indices.
-    fn activate(&mut self, entity: Entity) {
+    #[inline]
+    fn activate(&mut self, entity: Entity, table: u32) {
+        let uid = self.identities.allocate();
+        self.activate_uid(entity, table, uid);
+    }
+
+    /// Publish an allocated handle with an already validated stable identity.
+    #[inline]
+    fn activate_uid(&mut self, entity: Entity, table: u32, uid: Uid) {
         let index = entity.index as usize;
-        if index >= self.slots.len() {
-            self.slots.resize(index + 1, None);
+        let location = self.tables.list[table as usize].append(entity, table);
+        self.identities.insert(uid, entity.index);
+        self.slots.set(entity, location);
+        if index == self.uids.len() {
+            self.uids.push(Some(uid));
+        } else if let Some(entry) = self.uids.get_mut(index) {
+            *entry = Some(uid);
+        } else {
+            self.uids.resize(index, None);
+            self.uids.push(Some(uid));
         }
-        let uid = Uid::new();
-        self.identities.insert(uid, entity);
-        self.slots[index] = Some(Live {
-            uid,
-            generation: entity.generation,
-        });
+    }
+
+    /// Remove a known-live slot and its stable identifier after detaching the row.
+    #[inline]
+    fn retire(&mut self, e: Entity) -> Uid {
+        let i = e.index as usize;
+        self.slots.remove(e.index);
+        let uid = self.uids[i].take().unwrap();
+        self.identities.remove(uid);
+        uid
     }
 
     /// Avoid locking on ordinary exclusive spawns when there are no outstanding tickets.
     fn with_pool<R>(&mut self, f: impl FnOnce(&mut Pool) -> R) -> R {
-        if let Some(pool) = Arc::get_mut(&mut self.pool) {
-            return f(pool.get_mut().unwrap());
-        }
-        f(&mut self.pool.lock().unwrap())
+        f(self.pool.exclusive())
     }
 }

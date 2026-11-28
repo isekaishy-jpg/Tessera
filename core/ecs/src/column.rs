@@ -1,0 +1,262 @@
+//! Type-erased contiguous columns and row mutation tracking.
+
+use crate::Tick;
+use std::any::Any;
+use std::ops::{Deref, DerefMut};
+
+/// Owned component crossing an erased API boundary.
+pub(crate) type Owned = Box<dyn Any + Send + Sync>;
+
+/// A vector whose element type is fixed for the lifetime of a component descriptor.
+pub(crate) trait Values: Any + Send + Sync {
+    /// Whether clearing this column could invoke a user destructor.
+    fn needs_drop(&self) -> bool;
+    /// Drop all rows while retaining the allocation.
+    fn clear_rows(&mut self);
+    /// Construct an empty vector for allocating an independent sparse store.
+    fn empty(&self) -> Box<dyn Values>;
+    /// Clone the complete column, preserving row order.
+    fn copy(&self) -> Box<dyn Values>;
+    /// Clone one value while its source is still intact.
+    fn clone_at(&self, row: usize) -> Owned;
+    /// Move one element directly into another vector for this descriptor.
+    fn transfer(&mut self, row: usize, other: &mut dyn Values);
+    /// Detach one element without running its destructor.
+    fn take(&mut self, row: usize) -> Owned;
+    /// Reserve space for additional rows.
+    fn reserve_rows(&mut self, count: usize);
+    /// Release surplus capacity.
+    fn trim(&mut self, spare: usize);
+}
+
+impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
+    fn needs_drop(&self) -> bool {
+        std::mem::needs_drop::<T>()
+    }
+    fn clear_rows(&mut self) {
+        self.clear();
+    }
+    fn empty(&self) -> Box<dyn Values> {
+        Box::new(Vec::<T>::new())
+    }
+    fn copy(&self) -> Box<dyn Values> {
+        Box::new(self.clone())
+    }
+    fn clone_at(&self, row: usize) -> Owned {
+        Box::new(self[row].clone())
+    }
+    fn transfer(&mut self, row: usize, other: &mut dyn Values) {
+        let target = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
+        target.push(self.swap_remove(row));
+    }
+    fn take(&mut self, row: usize) -> Owned {
+        Box::new(self.swap_remove(row))
+    }
+    fn reserve_rows(&mut self, count: usize) {
+        self.reserve(count);
+    }
+    fn trim(&mut self, spare: usize) {
+        self.shrink_to(self.len().saturating_add(spare));
+    }
+}
+
+/// Uniform tick runs require no per-row allocation until their first differing stamp.
+#[derive(Default, Clone)]
+pub(crate) struct Stamps {
+    /// Tick shared by all rows when the vector is empty.
+    base: Tick,
+    /// Explicit stamps when rows differ.
+    rows: Vec<Tick>,
+}
+
+impl Stamps {
+    /// Visit matching rows of a uniform run or its explicit per-row tick vector.
+    #[inline]
+    pub(crate) fn each_newer(
+        &self,
+        last: Tick,
+        now: Tick,
+        len: usize,
+        mut visit: impl FnMut(usize),
+    ) {
+        if self.rows.is_empty() {
+            if self.base.is_newer_than(last, now) {
+                (0..len).for_each(visit);
+            }
+        } else {
+            let age = now.raw().wrapping_sub(last.raw()).min(Tick::MAX_AGE);
+            for (row, tick) in self.rows.iter().enumerate() {
+                if now.raw().wrapping_sub(tick.raw()) < age {
+                    visit(row);
+                }
+            }
+        }
+    }
+    /// Look up an existing row.
+    #[inline]
+    pub(crate) fn at(&self, row: usize) -> Tick {
+        if self.rows.is_empty() {
+            self.base
+        } else {
+            self.rows[row]
+        }
+    }
+
+    /// Record a row append with the prior column length.
+    #[inline]
+    pub(crate) fn push(&mut self, len: usize, tick: Tick) {
+        if len == 0 {
+            self.base = tick;
+        }
+        if self.rows.is_empty() && tick == self.base {
+            return;
+        }
+        if self.rows.is_empty() {
+            self.rows.resize(len, self.base);
+        }
+        self.rows.push(tick);
+    }
+
+    /// Update one row, expanding the uniform run if needed.
+    pub(crate) fn set(&mut self, row: usize, len: usize, tick: Tick) {
+        if self.rows.is_empty() {
+            if self.base == tick {
+                return;
+            }
+            self.rows.resize(len, self.base);
+        }
+        if self.rows.len() < len {
+            self.rows.resize(len, self.base);
+        }
+        self.rows[row] = tick;
+    }
+
+    /// Remove the corresponding row by the same permutation as its data.
+    pub(crate) fn take(&mut self, row: usize) -> Tick {
+        if self.rows.is_empty() {
+            self.base
+        } else {
+            self.rows.swap_remove(row)
+        }
+    }
+
+    /// Clamp observations during a world sweep.
+    fn clamp(&mut self, now: Tick) {
+        self.base.clamp(now);
+        for tick in &mut self.rows {
+            tick.clamp(now);
+        }
+    }
+}
+
+/// Change timestamps next to one column's values.
+#[derive(Default, Clone)]
+pub(crate) struct Changes {
+    /// Tick of the latest write per row.
+    pub(crate) written: Stamps,
+    /// Maximum change tick; a conservative upper bound after swap removal.
+    pub(crate) latest: Tick,
+    /// Add ticks are allocated only for observed component types.
+    pub(crate) added: Option<Stamps>,
+}
+
+impl Changes {
+    /// Append timestamps when adding or migrating a value.
+    #[inline]
+    pub(crate) fn push(&mut self, len: usize, written: Tick, added: Tick, now: Tick) {
+        self.written.push(len, written);
+        if len == 0 || written.is_newer_than(self.latest, now) {
+            self.latest = written;
+        }
+        if let Some(stamps) = &mut self.added {
+            stamps.push(len, added);
+        }
+    }
+
+    /// Detach tracking together with a row.
+    pub(crate) fn take(&mut self, row: usize) -> (Tick, Tick) {
+        let written = self.written.take(row);
+        let added = self
+            .added
+            .as_mut()
+            .map_or(written, |stamps| stamps.take(row));
+        (written, added)
+    }
+
+    /// Begin observing additions at a baseline shared by all existing rows.
+    pub(crate) fn observe_adds(&mut self, now: Tick) {
+        self.added.get_or_insert_with(|| Stamps {
+            base: now,
+            rows: Vec::new(),
+        });
+    }
+
+    /// Clamp all stores against the wrapping clock.
+    pub(crate) fn clamp(&mut self, now: Tick) {
+        self.latest.clamp(now);
+        self.written.clamp(now);
+        if let Some(stamps) = &mut self.added {
+            stamps.clamp(now);
+        }
+    }
+
+    /// Return surplus storage while preserving current stamps.
+    pub(crate) fn trim(&mut self, spare: usize) {
+        let shrink = |s: &mut Stamps| s.rows.shrink_to(s.rows.len().saturating_add(spare));
+        shrink(&mut self.written);
+        if let Some(s) = &mut self.added {
+            shrink(s);
+        }
+    }
+}
+
+/// Mutable component access that stamps its row on the first mutable dereference.
+pub struct Mut<'a, T: ?Sized> {
+    /// Borrowed value.
+    value: &'a mut T,
+    /// Tracker consumed on the first write.
+    changes: Option<&'a mut Changes>,
+    /// Existing row.
+    row: usize,
+    /// Number of rows eligible for timestamps.
+    len: usize,
+    /// Tick used for the write.
+    now: Tick,
+}
+
+impl<'a, T: ?Sized> Mut<'a, T> {
+    /// Attach a tracking guard to one value.
+    pub(crate) fn new(
+        value: &'a mut T,
+        changes: &'a mut Changes,
+        row: usize,
+        len: usize,
+        now: Tick,
+    ) -> Self {
+        Self {
+            value,
+            changes: Some(changes),
+            row,
+            len,
+            now,
+        }
+    }
+}
+
+impl<T: ?Sized> Deref for Mut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.value
+    }
+}
+
+impl<T: ?Sized> DerefMut for Mut<'_, T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        if let Some(changes) = self.changes.take() {
+            changes.written.set(self.row, self.len, self.now);
+            changes.latest = self.now;
+        }
+        self.value
+    }
+}

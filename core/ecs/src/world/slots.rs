@@ -1,0 +1,110 @@
+//! Compact entity directory. Uncommon table IDs and long-lived recycled slots keep full width.
+
+use super::Live;
+use crate::Entity;
+use crate::table::Location;
+use rustc_hash::FxHashMap;
+
+#[cfg(test)]
+#[path = "../../tests/boundaries/slots.rs"]
+mod tests;
+
+/// Low bits reserved for the common table index.
+const TABLE_BITS: u32 = 20;
+/// Mask for extracting the table from a packed tag.
+const TABLE_MASK: u32 = (1 << TABLE_BITS) - 1;
+/// This slot uses its full-width secondary entry.
+const EXTENDED: u32 = u32::MAX - 1;
+/// No live entity owns this slot.
+const VACANT: u32 = u32::MAX;
+
+/// Packed directory entry addressed directly by entity index.
+#[derive(Clone, Copy)]
+struct Slot {
+    /// Combined generation and table, or one of the two sentinels.
+    tag: u32,
+    /// Full-width index into the table.
+    row: u32,
+}
+
+/// Most lookups read one eight-byte slot. Extended entries preserve both u32 domains.
+#[derive(Clone, Default)]
+pub(super) struct Slots {
+    /// Contiguous lookup path shared by all component types.
+    entries: Vec<Slot>,
+    /// Outliers that require full-width generation or table identifiers.
+    extended: FxHashMap<u32, Live>,
+}
+
+impl Slots {
+    /// Reserve slot directory capacity when a group of rows is expected.
+    pub(super) fn reserve(&mut self, additional: usize) {
+        self.entries.reserve(additional);
+    }
+
+    /// Look up the slot, retaining the generation for validation or reverse UID resolution.
+    #[inline]
+    pub(super) fn get(&self, index: u32) -> Option<Live> {
+        let slot = self.entries.get(index as usize)?;
+        if slot.tag >= EXTENDED {
+            return (slot.tag == EXTENDED).then(|| self.extended[&index]);
+        }
+        Some(Live {
+            generation: slot.tag >> TABLE_BITS,
+            location: Location {
+                table: slot.tag & TABLE_MASK,
+                row: slot.row,
+            },
+        })
+    }
+
+    /// Publish, relocate or reuse an entity slot. Skipped reservations remain vacant.
+    #[inline]
+    pub(super) fn set(&mut self, entity: Entity, location: Location) {
+        let compact = entity.generation < (u32::MAX >> TABLE_BITS) && location.table <= TABLE_MASK;
+        let tag = if compact {
+            (entity.generation << TABLE_BITS) | location.table
+        } else {
+            self.extended.insert(
+                entity.index,
+                Live {
+                    generation: entity.generation,
+                    location,
+                },
+            );
+            EXTENDED
+        };
+        let slot = Slot {
+            tag,
+            row: location.row,
+        };
+        let index = entity.index as usize;
+        if index == self.entries.len() {
+            self.entries.push(slot);
+        } else if let Some(old) = self.entries.get_mut(index) {
+            if old.tag == EXTENDED && compact {
+                self.extended.remove(&entity.index);
+            }
+            *old = slot;
+        } else {
+            self.entries.resize(
+                index,
+                Slot {
+                    tag: VACANT,
+                    row: 0,
+                },
+            );
+            self.entries.push(slot);
+        }
+    }
+
+    /// Remove the location before a slot is recycled.
+    #[inline]
+    pub(super) fn remove(&mut self, index: u32) {
+        let entry = &mut self.entries[index as usize];
+        if entry.tag == EXTENDED {
+            self.extended.remove(&index);
+        }
+        entry.tag = VACANT;
+    }
+}

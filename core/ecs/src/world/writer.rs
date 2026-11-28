@@ -1,0 +1,226 @@
+//! Reusable runtime bundle assembly for loading many entities with variable component sets.
+
+use super::World;
+use crate::table::Shape;
+use crate::{Component, ComponentId, Entity, Shared, Storage, StorageError};
+use std::any::Any;
+use std::hash::Hash;
+use std::marker::PhantomData;
+
+/// Resolved typed descriptor for a runtime bundle writer.
+pub struct ComponentKey<T> {
+    /// World-qualified identity.
+    id: ComponentId,
+    /// Invariance prevents covariance from changing the key's concrete Rust type.
+    marker: PhantomData<fn(T) -> T>,
+}
+impl<T> Copy for ComponentKey<T> {}
+impl<T> Clone for ComponentKey<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// A reusable slot owning one pending value between write and spawn.
+trait Pending: Any {
+    /// Publish the initialized slot to a validated entity row.
+    fn append(&mut self, world: &mut World, entity: Entity, table: u32, id: usize);
+    /// Whether this type contributes to the dense shape.
+    fn dense(&self) -> bool;
+    /// Drop the value staged in this slot.
+    fn reset(&mut self);
+}
+
+impl<T: Component> Pending for Option<T> {
+    fn append(&mut self, world: &mut World, e: Entity, t: u32, id: usize) {
+        world.push_value(e, t, id, self.take().unwrap());
+    }
+    fn dense(&self) -> bool {
+        T::STORAGE == Storage::Dense
+    }
+    fn reset(&mut self) {
+        self.take();
+    }
+}
+
+/// Staging slot for a validated opaque component.
+#[derive(Default)]
+struct Bytes(Option<Box<[u8]>>);
+
+impl Pending for Bytes {
+    fn append(&mut self, world: &mut World, _: Entity, table: u32, id: usize) {
+        world.push_bytes(table, id, self.0.take().unwrap());
+    }
+    fn dense(&self) -> bool {
+        true
+    }
+    fn reset(&mut self) {
+        self.0.take();
+    }
+}
+
+/// Assemble and publish runtime-selected shapes without allocating one box per component per row.
+/// Resolving keys once amortizes metadata lookup across a scene or script batch.
+pub struct DynamicSpawner<'a> {
+    /// Exclusive world borrow pins tables and shared group keys across the batch.
+    world: &'a mut World,
+    /// One reusable typed cell per registered descriptor.
+    slots: Vec<Option<Box<dyn Pending>>>,
+    /// Pending descriptors in insertion order.
+    active: Vec<usize>,
+    /// Dense signature for common schemas with at most 64 component indices.
+    mask: u64,
+    /// Whether every dense descriptor in the current bundle fits in mask.
+    small: bool,
+    /// Shared grouping for subsequently spawned rows.
+    group: Vec<(usize, usize)>,
+    /// Tables for observed small signatures in this grouping.
+    shapes: rustc_hash::FxHashMap<u64, u32>,
+}
+
+impl World {
+    /// Prepare a reusable variable-shape spawn stream.
+    pub fn dynamic_spawner(&mut self) -> DynamicSpawner<'_> {
+        DynamicSpawner {
+            world: self,
+            slots: Vec::new(),
+            active: Vec::new(),
+            mask: 0,
+            small: true,
+            group: Vec::new(),
+            shapes: Default::default(),
+        }
+    }
+}
+
+impl DynamicSpawner<'_> {
+    /// Resolve a type once. Keys can be reused by another spawner for the same world.
+    pub fn key<T: Component>(&mut self) -> Result<ComponentKey<T>, StorageError> {
+        let id = self.world.prepare::<T>()?;
+        self.slot::<T>(id);
+        Ok(ComponentKey {
+            id: self.world.registry.find::<T>().unwrap(),
+            marker: PhantomData,
+        })
+    }
+
+    /// Create per-type staging storage on first use.
+    #[inline]
+    fn slot<T: Component>(&mut self, id: usize) -> &mut Option<T> {
+        if self.slots.len() <= id {
+            self.slots.resize_with(id + 1, || None);
+        }
+        let slot = self.slots[id].get_or_insert_with(|| Box::new(None::<T>));
+        (slot.as_mut() as &mut dyn Any).downcast_mut().unwrap()
+    }
+
+    /// Stage one value. Duplicates leave the previous pending value intact.
+    #[inline]
+    pub fn write<T: Component>(
+        &mut self,
+        key: ComponentKey<T>,
+        value: T,
+    ) -> Result<(), StorageError> {
+        if key.id.world != self.world.id {
+            return Err(StorageError::InvalidComponent(key.id));
+        }
+        let id = key.id.index as usize;
+        let slot = self.slot::<T>(id);
+        if slot.is_some() {
+            return Err(StorageError::DuplicateComponent(key.id));
+        }
+        *slot = Some(value);
+        self.mark(id, T::STORAGE == Storage::Dense);
+        Ok(())
+    }
+
+    /// Stage one opaque runtime component by its world-local descriptor.
+    pub fn write_bytes(&mut self, id: ComponentId, bytes: &[u8]) -> Result<(), StorageError> {
+        self.world.prepare_bytes(id, bytes)?;
+        let index = id.index as usize;
+        if self.slots.len() <= index {
+            self.slots.resize_with(index + 1, || None);
+        }
+        let slot = self.slots[index].get_or_insert_with(|| Box::<Bytes>::default());
+        let cell = (slot.as_mut() as &mut dyn Any)
+            .downcast_mut::<Bytes>()
+            .unwrap();
+        if cell.0.is_some() {
+            return Err(StorageError::DuplicateComponent(id));
+        }
+        cell.0 = Some(bytes.into());
+        self.mark(index, true);
+        Ok(())
+    }
+
+    /// Track shape membership after a value has been successfully staged.
+    #[inline]
+    fn mark(&mut self, id: usize, dense: bool) {
+        self.active.push(id);
+        if dense {
+            if id < 64 {
+                self.mask |= 1 << id;
+            } else {
+                self.small = false;
+            }
+        }
+    }
+
+    /// Set or replace a shared key for subsequent spawns.
+    pub fn group<T: Clone + Send + Sync + Hash + Eq + 'static>(&mut self, value: Shared<T>) {
+        let (id, key) = self.world.intern_shared(value);
+        match self.group.binary_search_by_key(&id, |&(c, _)| c) {
+            Ok(p) if self.group[p].1 == key => return,
+            Ok(p) => self.group[p].1 = key,
+            Err(p) => self.group.insert(p, (id, key)),
+        }
+        self.shapes.clear();
+    }
+
+    /// Discard staged component values, preserving the grouping and allocated storage.
+    pub fn clear(&mut self) {
+        while let Some(id) = self.active.pop() {
+            if id < 64 {
+                self.mask &= !(1 << id);
+            }
+            self.slots[id].as_mut().unwrap().reset();
+        }
+        self.mask = 0;
+        self.small = true;
+    }
+
+    /// Publish one row and return its live entity. The next row starts empty.
+    pub fn spawn(&mut self) -> Entity {
+        let cached = self
+            .small
+            .then(|| self.shapes.get(&self.mask).copied())
+            .flatten();
+        let table = cached.unwrap_or_else(|| {
+            let mut shape = Shape {
+                dense: self
+                    .active
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.slots[id].as_ref().unwrap().dense())
+                    .collect(),
+                shared: self.group.clone(),
+            };
+            shape.dense.sort_unstable();
+            let t = self.world.tables.resolve(shape, self.world.tick);
+            if self.small {
+                self.shapes.insert(self.mask, t);
+            }
+            t
+        });
+        let entity = self.world.spawn_at(table);
+        for id in self.active.drain(..) {
+            self.slots[id]
+                .as_mut()
+                .unwrap()
+                .append(self.world, entity, table, id);
+        }
+        self.mask = 0;
+        self.small = true;
+        entity
+    }
+}

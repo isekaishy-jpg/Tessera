@@ -1,0 +1,383 @@
+//! Public-path storage invariants under structural changes, cloning and regrouping.
+
+use std::alloc::Layout;
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use tessera_ecs::*;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Position(i32);
+impl Component for Position {}
+#[derive(Clone)]
+struct Label(String);
+impl Component for Label {}
+#[derive(Clone, Debug, PartialEq)]
+struct Effect(i32);
+impl Component for Effect {
+    const STORAGE: Storage = Storage::Sparse;
+}
+#[derive(Clone)]
+struct Hidden;
+impl Component for Hidden {
+    const STORAGE: Storage = Storage::Toggle;
+}
+
+#[test]
+fn normal_lifecycle_preserves_rows_values_and_stamps() {
+    let mut world = World::new();
+    let rows = world
+        .spawn_batch((0..128).map(|i| (Position(i), Label(i.to_string()))))
+        .unwrap();
+    world.track_added::<Effect>().unwrap();
+    world.track_removed::<Effect>();
+    let tick = world.advance_tick();
+    for (i, &e) in rows.iter().enumerate() {
+        world.insert(e, Effect(i as i32)).unwrap();
+        world.insert(e, Hidden).unwrap();
+        assert_eq!(world.added_tick::<Effect>(e), Some(tick));
+    }
+    world.advance_tick();
+    let e = rows[51];
+    assert_eq!(world.get_mut::<Position>(e).unwrap().0, 51);
+    assert_eq!(world.changed_tick::<Position>(e), Some(Tick::default()));
+    world.get_mut::<Position>(e).unwrap().0 = -51;
+    assert_eq!(world.changed_tick::<Position>(e), Some(world.tick()));
+    assert_eq!(world.remove::<Label>(e).unwrap().0, "51");
+    assert_eq!(world.remove::<Effect>(e), Some(Effect(51)));
+    assert!(world.remove::<Hidden>(e).is_some());
+    world.trim_tables(0);
+    assert_eq!(world.removed::<Effect>(), &[e]);
+    for (i, entity) in rows.iter().copied().enumerate() {
+        if entity == e {
+            continue;
+        }
+        assert_eq!(world.get::<Position>(entity), Some(&Position(i as i32)));
+        assert_eq!(world.get::<Effect>(entity), Some(&Effect(i as i32)));
+        assert_eq!(world.get::<Label>(entity).unwrap().0, i.to_string());
+        assert!(world.get::<Hidden>(entity).is_some());
+    }
+    world.despawn(e);
+    let ticket = world.reserve();
+    let fresh = world.materialize(ticket).unwrap();
+    assert!(world.get::<Position>(fresh).is_none());
+    assert!(world.get::<Hidden>(fresh).is_none());
+    world.clear_removed();
+    assert!(world.removed::<Effect>().is_empty());
+}
+
+#[test]
+fn shared_keys_compose_and_aggregates_belong_to_tables() {
+    let mut world = World::new();
+    let rows = world.spawn_batch((0..40).map(|i| (Position(i),))).unwrap();
+    for (i, &e) in rows.iter().enumerate() {
+        world
+            .set_shared(e, Shared(Partition((i % 2) as u64)))
+            .unwrap();
+        world.set_shared(e, Shared((i % 4) as u8)).unwrap();
+    }
+    world.set_table_data(rows[0], TableData(17u32)).unwrap();
+    assert_eq!(world.table_data::<u32>(rows[4]).unwrap().0, 17);
+    assert!(world.table_data::<u32>(rows[2]).is_none());
+    world.set_shared(rows[0], Shared(3u8)).unwrap();
+    assert!(world.table_data::<u32>(rows[0]).is_none());
+    assert_eq!(
+        world.shared::<Partition>(rows[0]),
+        Some(&Shared(Partition(0)))
+    );
+    let mut visited = Vec::new();
+    world.each_with_shared::<u8>(|_, e| visited.extend_from_slice(e));
+    assert_eq!(visited.len(), 40);
+    assert_eq!(world.despawn_shared(&Shared(Partition(0))), 20);
+    world.trim_tables(0);
+    for &e in rows.iter().skip(1).step_by(2) {
+        assert!(world.get::<Position>(e).is_some());
+    }
+}
+
+#[test]
+fn runtime_bundles_validate_before_spawning() {
+    let mut w = World::new();
+    let mut foreign = World::new();
+    let id = w.register_dynamic("rgb", Layout::new::<[u8; 3]>()).unwrap();
+    let mut b = DynamicBundle::new(&w);
+    assert_eq!(
+        b.push(&mut foreign, Position(1)),
+        Err(StorageError::ForeignBundle)
+    );
+    assert!(foreign.registry().find::<Position>().is_none());
+    b.push(&mut w, Position(15)).unwrap();
+    assert!(b.push(&mut w, Position(0)).is_err());
+    assert!(b.push_bytes(&mut w, id, &[1; 2]).is_err());
+    b.push_bytes(&mut w, id, &[1, 2, 3]).unwrap();
+    let b = foreign.spawn_dynamic(b).err().unwrap();
+    assert!(foreign.is_empty());
+    let e = w.spawn_dynamic(b).ok().unwrap();
+    assert_eq!(w.get_bytes(e, id), Some([1, 2, 3].as_slice()));
+    assert_eq!(w.get::<Position>(e), Some(&Position(15)));
+    assert!(w.spawn((Position(1), Position(2))).is_err());
+    assert_eq!(w.len(), 1);
+}
+
+#[derive(Clone)]
+struct Link(Entity);
+impl Component for Link {
+    const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|link, map| link.0 = map(link.0));
+}
+
+#[test]
+fn snapshot_isolates_rows_and_remaps_live_component_links() {
+    let mut w = World::new();
+    let root = w.spawn((Label("edit".into()),)).unwrap();
+    let child = w.spawn((Link(root), Effect(7), Hidden)).unwrap();
+    let pending = w.reserve();
+    w.set_shared(root, Shared(Partition(2))).unwrap();
+    w.insert_resource(17u32);
+    assert!(w.clone_world().is_err());
+    w.insert_clone_resource(17u32);
+    let mut play = w.clone_world().unwrap();
+    let clone_root = play.resolve(w.uid(root).unwrap()).unwrap();
+    let clone_child = play.resolve(w.uid(child).unwrap()).unwrap();
+    assert_eq!(play.get::<Link>(clone_child).unwrap().0, clone_root);
+    assert_eq!(
+        play.shared::<Partition>(clone_root),
+        Some(&Shared(Partition(2)))
+    );
+    assert!(play.get::<Hidden>(clone_child).is_some());
+    assert!(!play.contains(pending.entity()));
+    play.get_mut::<Label>(clone_root).unwrap().0.clear();
+    play.remove::<Effect>(clone_child);
+    assert_eq!(w.get::<Label>(root).unwrap().0, "edit");
+    assert_eq!(w.get::<Effect>(child), Some(&Effect(7)));
+}
+
+#[test]
+fn destruction_callbacks_see_owned_values_after_indices_are_consistent() {
+    let mut w = World::new();
+    let callbacks = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&callbacks);
+    w.on_remove::<Label>(move |_, v| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        if v.0 == "panic" {
+            panic!("intentional callback panic");
+        }
+    });
+    let panic_row = w.spawn((Label("panic".into()), Position(10))).unwrap();
+    let keep = w.spawn((Label("keep".into()), Position(99))).unwrap();
+    assert!(catch_unwind(AssertUnwindSafe(|| w.despawn(panic_row))).is_err());
+    assert!(!w.contains(panic_row));
+    assert_eq!(w.get::<Position>(keep), Some(&Position(99)));
+    assert_eq!(w.remove::<Label>(keep).unwrap().0, "keep");
+    assert_eq!(callbacks.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn mixed_edits_agree_with_a_per_entity_reference_map() {
+    let mut w = World::new();
+    let mut expected = HashMap::new();
+    let mut slots: Vec<_> = (0..37).map(|_| w.spawn_empty()).collect();
+    let mut rng = 19u32;
+    for i in 0..600 {
+        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        let pos = (rng >> 8) as usize % slots.len();
+        let e = slots[pos];
+        match rng % 6 {
+            0 | 1 => {
+                w.insert(e, Position(i)).unwrap();
+                expected.insert(e, i);
+            }
+            2 => {
+                assert_eq!(w.remove::<Position>(e).map(|v| v.0), expected.remove(&e));
+            }
+            3 => {
+                w.set_shared(e, Shared(Partition((rng % 7).into())))
+                    .unwrap();
+            }
+            4 => {
+                w.despawn(e);
+                expected.remove(&e);
+                slots[pos] = w.spawn_empty();
+            }
+            _ => w.trim_tables(1),
+        }
+        for &live in &slots {
+            assert_eq!(
+                w.get::<Position>(live).map(|v| v.0),
+                expected.get(&live).copied()
+            );
+        }
+    }
+}
+
+#[test]
+fn inline_lists_spill_at_capacity() {
+    let mut list = Buffer::<String, 2>::new();
+    list.extend(["one".to_string(), "two".to_string()]);
+    assert!(!list.spilled());
+    list.push("three".into());
+    assert!(list.spilled());
+    let mut w = World::new();
+    let e = w.spawn((list,)).unwrap();
+    assert_eq!(w.get::<Buffer<String, 2>>(e).unwrap()[2], "three");
+    let mut empty = Buffer::<String, 0>::new();
+    empty.push("heap".into());
+    assert!(empty.spilled());
+}
+
+#[test]
+fn reusable_writer_validates_wide_runtime_shapes_and_keeps_keys_after_trim() {
+    let mut w = World::new();
+    let mut other = World::new();
+    let foreign = other.dynamic_spawner().key::<Position>().unwrap();
+    let layout = std::alloc::Layout::new::<u8>();
+    let ids: Vec<_> = (0..70)
+        .map(|i| w.register_dynamic(&format!("opaque{i}"), layout).unwrap())
+        .collect();
+    let (key, e) = {
+        let mut writer = w.dynamic_spawner();
+        let key = writer.key::<Position>().unwrap();
+        assert!(writer.write(foreign, Position(1)).is_err());
+        writer.write(key, Position(1)).unwrap();
+        writer.clear();
+        writer.write(key, Position(2)).unwrap();
+        assert!(writer.write(key, Position(3)).is_err());
+        for (i, &id) in ids.iter().enumerate() {
+            writer.write_bytes(id, &[i as u8]).unwrap();
+        }
+        assert!(writer.write_bytes(ids[1], &[99]).is_err());
+        assert!(writer.write_bytes(ids[2], &[]).is_err());
+        (key, writer.spawn())
+    };
+    assert_eq!(w.get::<Position>(e), Some(&Position(2)));
+    for (i, &id) in ids.iter().enumerate() {
+        assert_eq!(w.get_bytes(e, id).unwrap(), &[i as u8]);
+    }
+    w.despawn(e);
+    w.trim_tables(0);
+    let mut writer = w.dynamic_spawner();
+    writer.write(key, Position(5)).unwrap();
+    let fresh = writer.spawn();
+    assert_eq!(w.get::<Position>(fresh), Some(&Position(5)));
+}
+
+#[test]
+fn panicking_toggle_clone_preserves_all_membership_during_despawn() {
+    struct Fragile;
+    impl Clone for Fragile {
+        fn clone(&self) -> Self {
+            panic!("intentional clone failure")
+        }
+    }
+    impl Component for Fragile {
+        const STORAGE: Storage = Storage::Toggle;
+    }
+    let mut w = World::new();
+    w.track_removed::<Fragile>();
+    let unobserved = w.spawn((Effect(3), Fragile)).unwrap();
+    assert!(w.despawn(unobserved));
+    assert_eq!(w.removed::<Fragile>(), &[unobserved]);
+    w.on_remove::<Fragile>(|_, _| {});
+    let e = w.spawn((Effect(42), Fragile, Position(1))).unwrap();
+    assert!(catch_unwind(AssertUnwindSafe(|| w.despawn(e))).is_err());
+    assert_eq!(w.get::<Effect>(e), Some(&Effect(42)));
+    assert_eq!(w.get::<Position>(e), Some(&Position(1)));
+    assert!(w.get::<Fragile>(e).is_some());
+}
+
+#[test]
+fn moves_remap_internal_links_and_preserve_identity_without_removal() {
+    let mut source = World::new();
+    let mut dest = World::new();
+    dest.register::<Hidden>();
+    let a = source.spawn((Position(3), Hidden)).unwrap();
+    let b = source.spawn((Link(a), Effect(5))).unwrap();
+    let uid = source.uid(a).unwrap();
+    source.set_shared(a, Shared(Partition(3))).unwrap();
+    source.on_remove::<Position>(|_, _| panic!("move triggered a removal hook"));
+    let copy = source.clone_world().unwrap();
+    let mut conflict = copy;
+    assert!(matches!(
+        source.move_to(&mut conflict, &[a]),
+        Err(StorageError::DuplicateUid(_))
+    ));
+    assert!(matches!(
+        source.move_to(&mut dest, &[a, a]),
+        Err(StorageError::DuplicateEntity(_))
+    ));
+    let moved = source.move_to(&mut dest, &[b, a]).unwrap();
+    assert!(source.is_empty());
+    assert_eq!(dest.resolve(uid), Some(moved[1]));
+    assert_eq!(dest.get::<Link>(moved[0]).unwrap().0, moved[1]);
+    assert_eq!(dest.get::<Effect>(moved[0]), Some(&Effect(5)));
+    assert!(dest.get::<Hidden>(moved[1]).is_some());
+    assert_eq!(
+        dest.shared::<Partition>(moved[1]),
+        Some(&Shared(Partition(3)))
+    );
+    assert!(dest.move_to(&mut source, &moved).is_ok());
+}
+
+#[test]
+fn scalar_transfer_rebinds_cached_shapes_after_trim_and_preserves_irregular_uid_pages() {
+    let mut a = World::new();
+    let mut b = World::new();
+    let gap = b.spawn((Label("retired".into()),)).unwrap();
+    let rows = a.spawn_batch((0..530).map(|i| (Position(i),))).unwrap();
+    let ids: Vec<_> = rows.iter().map(|&e| a.uid(e).unwrap()).collect();
+    let mut moved = Vec::new();
+    for i in (0..rows.len()).rev().step_by(2) {
+        let e = a.move_to(&mut b, &rows[i..=i]).unwrap()[0];
+        assert_eq!(b.resolve(ids[i]), Some(e));
+        assert!(a.resolve(ids[i]).is_none());
+        moved.push((i, e));
+        if moved.len() == 2 {
+            b.despawn(gap);
+            b.trim_tables(0);
+        }
+        if moved.len() == 3 {
+            a.trim_tables(0);
+        }
+    }
+    let snapshot = b.clone_world().unwrap();
+    for (i, e) in moved {
+        assert_eq!(b.get::<Position>(e), Some(&Position(i as i32)));
+        let copy = snapshot.resolve(ids[i]).unwrap();
+        assert_eq!(snapshot.get::<Position>(copy), Some(&Position(i as i32)));
+    }
+    assert_eq!(a.len() + b.len(), rows.len());
+}
+
+#[repr(align(128))]
+#[derive(Clone)]
+struct Aligned([u8; 128]);
+impl Component for Aligned {}
+
+#[test]
+fn aligned_values_and_zst_destructors_survive_growth_and_trim() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Clone)]
+    struct DropTag;
+    impl Drop for DropTag {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    impl Component for DropTag {}
+    let mut w = World::new();
+    let rows = w
+        .spawn_batch((0..48).map(|i| (DropTag, Aligned([i; 128]))))
+        .unwrap();
+    for (i, &row) in rows.iter().enumerate() {
+        w.insert(row, Position(i as i32)).unwrap();
+        let p = w.get::<Aligned>(row).unwrap();
+        assert_eq!(std::ptr::from_ref(p).addr() % 128, 0);
+        assert_eq!(p.0[0], i as u8);
+    }
+    w.trim_tables(0);
+    assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+    drop(w);
+    assert_eq!(DROPS.load(Ordering::Relaxed), 48);
+}

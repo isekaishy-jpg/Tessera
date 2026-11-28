@@ -14,12 +14,22 @@
 //! assert_eq!(world.resolve(uid), Some(future));
 //! ```
 
+mod auxiliary;
+mod column;
+mod component;
 mod entity;
+mod family;
+mod identity;
 mod registry;
+mod shared;
+mod table;
 mod tick;
 mod world;
 
+pub use column::Mut;
+pub use component::{Buffer, Component, EntityRemapper, Storage, StorageError};
 pub use entity::{Entity, Reservation, Uid};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};
+pub use shared::{Partition, Shared, TableData};
 pub use tick::Tick;
-pub use world::World;
+pub use world::{Bundle, ComponentKey, DynamicBundle, DynamicSpawner, World};

@@ -1,0 +1,303 @@
+//! Component operations sharing the world's slot and table lifecycle.
+
+use super::{Live, World};
+use crate::auxiliary::Auxiliary;
+use crate::column::{Changes, Mut, Owned};
+use crate::table::{Location, factory};
+use crate::{Component, Entity, Storage, StorageError, Tick};
+use std::any::{Any, type_name};
+use std::sync::Arc;
+
+/// Callback for one component, called after structural consistency is restored.
+pub(super) type RemovalHook = Arc<dyn Fn(Entity, &dyn Any) + Send + Sync>;
+
+impl World {
+    /// Find a live row in this world.
+    #[inline]
+    pub(super) fn live(&self, entity: Entity) -> Option<Live> {
+        if entity.world != self.id {
+            return None;
+        }
+        let slot = self.slots.get(entity.index)?;
+        (slot.generation == entity.generation).then_some(slot)
+    }
+
+    /// Install or repair a known-live entity's location.
+    pub(super) fn repair(&mut self, entity: Option<Entity>, location: Location) {
+        if let Some(e) = entity {
+            self.slots.set(e, location);
+        }
+    }
+
+    /// Notify observers of an already completed removal.
+    pub(super) fn note_removal(&mut self, id: usize, entity: Entity, value: &dyn Any) {
+        if let Some(log) = self.removed.get_mut(&id) {
+            log.push(entity);
+        }
+        if let Some(hook) = self.hooks.get(&id) {
+            hook(entity, value);
+        }
+    }
+
+    /// Detach auxiliary values before destroying a live entity.
+    pub(super) fn detach_auxiliary(&mut self, entity: Entity) -> Vec<(usize, Option<Owned>)> {
+        // Run all user clones before detaching anything. A removal log only needs the ID.
+        let mut values: Vec<_> = self
+            .auxiliary
+            .iter()
+            .filter(|(_, s)| matches!(s, Auxiliary::Toggle(_)) && s.row(entity).is_some())
+            .map(|(&id, s)| {
+                let value = self
+                    .hooks
+                    .contains_key(&id)
+                    .then(|| s.clone_toggle(entity).unwrap());
+                (id, value)
+            })
+            .collect();
+        values.extend(
+            self.auxiliary
+                .iter_mut()
+                .filter_map(|(&id, s)| Some((id, Some(s.detach(entity)?)))),
+        );
+        values
+    }
+
+    /// Set up the stored Rust type in this world.
+    pub(super) fn prepare<T: Component>(&mut self) -> Result<usize, StorageError> {
+        if T::STORAGE == Storage::Toggle && (size_of::<T>() != 0 || std::mem::needs_drop::<T>()) {
+            return Err(StorageError::InvalidToggle(type_name::<T>()));
+        }
+        let id = self.register::<T>().index as usize;
+        match T::STORAGE {
+            Storage::Dense => self.tables.register(id, factory::<T>),
+            _ => {
+                self.auxiliary.entry(id).or_insert_with(Auxiliary::new::<T>);
+            }
+        }
+        if T::REMAP.is_some() {
+            self.remappers
+                .entry(id)
+                .or_insert(super::snapshot::remap::<T>);
+        }
+        Ok(id)
+    }
+
+    /// Insert or replace a component and return the previous value, if any.
+    pub fn insert<T: Component>(
+        &mut self,
+        entity: Entity,
+        value: T,
+    ) -> Result<Option<T>, StorageError> {
+        let from = self
+            .live(entity)
+            .ok_or(StorageError::MissingEntity(entity))?
+            .location;
+        if T::STORAGE != Storage::Dense {
+            if let Some(id) = self.registry.find::<T>()
+                && let Some(store) = self.auxiliary.get_mut(&(id.index as usize))
+            {
+                return Ok(store.insert(entity, value, self.tick));
+            }
+            let id = self.prepare::<T>()?;
+            return Ok(self
+                .auxiliary
+                .get_mut(&id)
+                .unwrap()
+                .insert(entity, value, self.tick));
+        }
+        if let Some(mut old) = self.get_mut::<T>(entity) {
+            return Ok(Some(std::mem::replace(&mut *old, value)));
+        }
+        let id = self.prepare::<T>()?;
+        let dest = self.tables.edge(from.table, id, self.tick);
+        let (at, swapped, removed) = self.tables.migrate(entity, from, dest, self.tick);
+        debug_assert!(removed.is_none());
+        self.repair(swapped, from);
+        self.repair(Some(entity), at);
+        let table = &mut self.tables.list[dest as usize];
+        let column = &mut table.columns[table.shape.dense.binary_search(&id).unwrap()];
+        self.tables
+            .values
+            .typed_mut::<T>(id, dest as usize)
+            .push(value);
+        column
+            .changes
+            .push(at.row as usize, self.tick, self.tick, self.tick);
+        Ok(None)
+    }
+
+    /// Borrow a value on a live entity.
+    #[inline]
+    pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
+        let at = self.live(entity)?.location;
+        let id = self.registry.find::<T>()?.index as usize;
+        if T::STORAGE != Storage::Dense {
+            return self.auxiliary.get(&id)?.get(entity);
+        }
+        self.tables
+            .values
+            .typed::<T>(id)?
+            .get(at.table as usize)?
+            .get(at.row as usize)
+    }
+
+    /// Borrow a value exclusively. Only a mutable dereference marks it changed.
+    #[inline]
+    pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<Mut<'_, T>> {
+        let at = self.live(entity)?.location;
+        let id = self.registry.find::<T>()?.index as usize;
+        if T::STORAGE != Storage::Dense {
+            return self.auxiliary.get_mut(&id)?.get_mut(entity, self.tick);
+        }
+        let table = &mut self.tables.list[at.table as usize];
+        let pos = table.position(id)?;
+        table.uniform_spawn = None;
+        let col = &mut table.columns[pos];
+        let values = self.tables.values.typed_mut::<T>(id, at.table as usize);
+        let len = values.len();
+        Some(Mut::new(
+            &mut values[at.row as usize],
+            &mut col.changes,
+            at.row as usize,
+            len,
+            self.tick,
+        ))
+    }
+
+    /// Remove a component, notify its removal hook and return the original value.
+    pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        let from = self.live(entity)?.location;
+        let id = self.registry.find::<T>()?.index as usize;
+        if T::STORAGE != Storage::Dense {
+            let value = self.auxiliary.get_mut(&id)?.remove::<T>(entity)?;
+            self.note_removal(id, entity, &value);
+            return Some(value);
+        }
+        let value = {
+            self.tables.list[from.table as usize].position(id)?;
+            let to = self.tables.edge(from.table, id, self.tick);
+            let (at, swapped, removed) = self.tables.migrate(entity, from, to, self.tick);
+            self.repair(swapped, from);
+            self.repair(Some(entity), at);
+            removed.unwrap()
+        };
+        self.note_removal(id, entity, value.as_ref());
+        Some(*value.downcast::<T>().unwrap())
+    }
+
+    /// Start recording future additions of this component in this world.
+    pub fn track_added<T: Component>(&mut self) -> Result<(), StorageError> {
+        let id = self.prepare::<T>()?;
+        if let Some(store) = self.auxiliary.get_mut(&id) {
+            store.changes_mut().observe_adds(self.tick);
+        } else {
+            self.tables.observe_adds(id, self.tick);
+        }
+        Ok(())
+    }
+
+    /// Start recording future removals of this type.
+    pub fn track_removed<T: Component>(&mut self) {
+        let id = self.register::<T>().index as usize;
+        self.removed.entry(id).or_default();
+    }
+
+    /// Removed entity incarnations since the last clear.
+    pub fn removed<T: Component>(&self) -> &[Entity] {
+        self.registry
+            .find::<T>()
+            .and_then(|id| self.removed.get(&(id.index as usize)))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Advance the removal observation window for all tracked types.
+    pub fn clear_removed(&mut self) {
+        self.removed.values_mut().for_each(Vec::clear);
+    }
+
+    /// Install the value-aware removal hook for a type, replacing its previous hook.
+    pub fn on_remove<T: Component>(&mut self, f: impl Fn(Entity, &T) + Send + Sync + 'static) {
+        let id = self.register::<T>().index as usize;
+        self.hooks.insert(
+            id,
+            Arc::new(move |e, v| f(e, v.downcast_ref::<T>().unwrap())),
+        );
+    }
+
+    /// Locate the change metadata for one component on a live entity.
+    fn stamps<T: Component>(&self, entity: Entity) -> Option<(&Changes, usize)> {
+        let at = self.live(entity)?.location;
+        let id = self.registry.find::<T>()?.index as usize;
+        if T::STORAGE != Storage::Dense {
+            let s = self.auxiliary.get(&id)?;
+            return Some((s.changes(), s.row(entity)?));
+        }
+        let table = &self.tables.list[at.table as usize];
+        Some((&table.columns[table.position(id)?].changes, at.row as usize))
+    }
+
+    /// Last write or insertion tick for a component.
+    pub fn changed_tick<T: Component>(&self, entity: Entity) -> Option<Tick> {
+        let (changes, row) = self.stamps::<T>(entity)?;
+        Some(changes.written.at(row))
+    }
+
+    /// Visit rows changed since the supplied tick, skipping unchanged dense columns.
+    pub fn each_changed<T: Component>(&self, last: Tick, mut visit: impl FnMut(Entity, &T)) {
+        let Some(id) = self.registry.find::<T>().map(|id| id.index as usize) else {
+            return;
+        };
+        if T::STORAGE != Storage::Dense {
+            let Some(store) = self.auxiliary.get(&id) else {
+                return;
+            };
+            if !store.changes().latest.is_newer_than(last, self.tick) {
+                return;
+            }
+            for table in &self.tables.list {
+                for &e in &table.entities {
+                    if let Some(row) = store.row(e)
+                        && store
+                            .changes()
+                            .written
+                            .at(row)
+                            .is_newer_than(last, self.tick)
+                    {
+                        visit(e, store.get::<T>(e).unwrap());
+                    }
+                }
+            }
+            return;
+        }
+        let Some(columns) = self.tables.values.typed::<T>(id) else {
+            return;
+        };
+        for (table, values) in self.tables.list.iter().zip(columns) {
+            let Some(pos) = table.position(id) else {
+                continue;
+            };
+            let col = &table.columns[pos];
+            if !col.changes.latest.is_newer_than(last, self.tick) {
+                continue;
+            }
+            col.changes
+                .written
+                .each_newer(last, self.tick, table.entities.len(), |row| {
+                    visit(table.entities[row], &values[row])
+                });
+        }
+    }
+
+    /// Last observed insertion tick, or the enrollment baseline for preexisting rows.
+    pub fn added_tick<T: Component>(&self, entity: Entity) -> Option<Tick> {
+        let (changes, row) = self.stamps::<T>(entity)?;
+        Some(changes.added.as_ref()?.at(row))
+    }
+
+    /// Return surplus table allocation while retaining up to `spare` slots per column.
+    pub fn trim_tables(&mut self, spare: usize) {
+        self.compact_tables();
+        self.tables.trim(spare);
+        self.identities.trim();
+    }
+}

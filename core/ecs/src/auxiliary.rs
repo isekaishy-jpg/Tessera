@@ -1,0 +1,326 @@
+//! Independent sparse sets and packed toggle tags.
+
+use crate::column::{Changes, Mut, Owned, Values};
+use crate::{Component, Entity, Storage, Tick};
+use std::any::Any;
+
+/// Sparse component values and their reverse mapping.
+pub(crate) struct Sparse {
+    /// Dense position plus one, indexed by the world slot.
+    indices: Vec<usize>,
+    /// Slot at each dense index, used to repair swap-removal.
+    slots: Vec<u32>,
+    /// One typed value per dense index.
+    values: Box<dyn Values>,
+    /// Tick data in dense order.
+    changes: Changes,
+}
+
+/// Membership bits and a single representative of the zero-sized tag type.
+pub(crate) struct Toggles {
+    /// Number of set bits, maintained with each membership change.
+    members: usize,
+    /// Bit per world slot.
+    bits: Vec<u64>,
+    /// Representative owned value, kept even when all bits are clear.
+    value: Box<dyn Values>,
+    /// Stamps indexed by world slot.
+    changes: Changes,
+}
+
+/// Storage independent of the dense archetype.
+pub(crate) enum Auxiliary {
+    /// Packed value set.
+    Sparse(Sparse),
+    /// Bit-backed tag set.
+    Toggle(Toggles),
+}
+
+impl Auxiliary {
+    /// Whether this store has any live membership.
+    pub(crate) fn occupied(&self) -> bool {
+        match self {
+            Self::Sparse(s) => !s.slots.is_empty(),
+            Self::Toggle(t) => t.members != 0,
+        }
+    }
+
+    /// Take a known Rust type without boxing its payload.
+    pub(crate) fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        let row = self.row(entity)?;
+        match self {
+            Self::Sparse(s) => {
+                s.indices[entity.index as usize] = 0;
+                s.slots.swap_remove(row);
+                if let Some(&swapped) = s.slots.get(row) {
+                    s.indices[swapped as usize] = row + 1;
+                }
+                s.changes.take(row);
+                Some(
+                    (s.values.as_mut() as &mut dyn Any)
+                        .downcast_mut::<Vec<T>>()
+                        .unwrap()
+                        .swap_remove(row),
+                )
+            }
+            Self::Toggle(t) => {
+                let val = (t.value.as_ref() as &dyn Any)
+                    .downcast_ref::<Vec<T>>()
+                    .unwrap()[0]
+                    .clone();
+                t.bits[row / 64] &= !(1 << (row % 64));
+                t.members -= 1;
+                Some(val)
+            }
+        }
+    }
+    /// Concrete value position, independent of a toggle's bit or tracking position.
+    pub(crate) fn value_row(&self, entity: Entity) -> Option<usize> {
+        self.row(entity).map(|row| {
+            if matches!(self, Self::Toggle(_)) {
+                0
+            } else {
+                row
+            }
+        })
+    }
+    /// Prepare a destination of the same kind. Toggle representatives are cloned before any move.
+    pub(crate) fn empty(&self) -> Self {
+        match self {
+            Self::Sparse(s) => Self::Sparse(Sparse {
+                indices: Vec::new(),
+                slots: Vec::new(),
+                values: s.values.empty(),
+                changes: Changes::default(),
+            }),
+            Self::Toggle(t) => Self::Toggle(Toggles {
+                members: 0,
+                bits: Vec::new(),
+                value: t.value.copy(),
+                changes: Changes::default(),
+            }),
+        }
+    }
+
+    /// Ensure that a destination toggle store has a representative for incoming set bits.
+    pub(crate) fn prepare_transfer(&self, target: &mut Self) {
+        if let (Self::Toggle(src), Self::Toggle(dst)) = (self, target)
+            && dst.bits.is_empty()
+        {
+            dst.value = src.value.copy();
+        }
+    }
+
+    /// Transfer membership and values between independently registered auxiliary stores.
+    pub(crate) fn transfer(&mut self, old: Entity, target: &mut Self, new: Entity, now: Tick) {
+        let Some(row) = self.row(old) else { return };
+        let index = new.index as usize;
+        match (self, target) {
+            (Self::Sparse(src), Self::Sparse(dst)) => {
+                if dst.indices.len() <= index {
+                    dst.indices.resize(index + 1, 0);
+                }
+                let len = dst.slots.len();
+                src.values.transfer(row, dst.values.as_mut());
+                src.changes.take(row);
+                src.indices[old.index as usize] = 0;
+                src.slots.swap_remove(row);
+                if let Some(&swapped) = src.slots.get(row) {
+                    src.indices[swapped as usize] = row + 1;
+                }
+                dst.slots.push(new.index);
+                dst.indices[index] = len + 1;
+                dst.changes.push(len, now, now, now);
+            }
+            (Self::Toggle(src), Self::Toggle(dst)) => {
+                if dst.bits.len() <= index / 64 {
+                    dst.bits.resize(index / 64 + 1, 0);
+                }
+                dst.bits[index / 64] |= 1 << (index % 64);
+                src.bits[row / 64] &= !(1 << (row % 64));
+                dst.members += 1;
+                src.members -= 1;
+                dst.changes.latest = now;
+                dst.changes.written.set(index, dst.bits.len() * 64, now);
+                if let Some(s) = &mut dst.changes.added {
+                    s.set(index, dst.bits.len() * 64, now);
+                }
+            }
+            _ => unreachable!("a registered component has one storage policy"),
+        }
+    }
+    /// Access the typed vector for world-clone reference remapping.
+    pub(crate) fn values_mut(&mut self) -> &mut dyn Values {
+        match self {
+            Self::Sparse(s) => s.values.as_mut(),
+            Self::Toggle(t) => t.value.as_mut(),
+        }
+    }
+
+    /// Clone values and tracking without sharing row ownership.
+    pub(crate) fn snapshot(&self) -> Self {
+        match self {
+            Self::Sparse(s) => Self::Sparse(Sparse {
+                indices: s.indices.clone(),
+                slots: s.slots.clone(),
+                values: s.values.copy(),
+                changes: s.changes.clone(),
+            }),
+            Self::Toggle(t) => Self::Toggle(Toggles {
+                members: t.members,
+                bits: t.bits.clone(),
+                value: t.value.copy(),
+                changes: t.changes.clone(),
+            }),
+        }
+    }
+    /// Construct a component-specific store.
+    pub(crate) fn new<T: Component>() -> Self {
+        match T::STORAGE {
+            Storage::Dense => unreachable!(),
+            Storage::Sparse => Self::Sparse(Sparse {
+                indices: Vec::new(),
+                slots: Vec::new(),
+                values: Box::new(Vec::<T>::new()),
+                changes: Changes::default(),
+            }),
+            Storage::Toggle => Self::Toggle(Toggles {
+                members: 0,
+                bits: Vec::new(),
+                value: Box::new(Vec::<T>::new()),
+                changes: Changes::default(),
+            }),
+        }
+    }
+
+    /// Find the tracking row if this live entity has a value.
+    pub(crate) fn row(&self, entity: Entity) -> Option<usize> {
+        let index = entity.index as usize;
+        match self {
+            Self::Sparse(s) => s.indices.get(index)?.checked_sub(1),
+            Self::Toggle(t) => {
+                (t.bits.get(index / 64)? & (1 << (index % 64)) != 0).then_some(index)
+            }
+        }
+    }
+
+    /// Existing row stamps.
+    pub(crate) fn changes(&self) -> &Changes {
+        match self {
+            Self::Sparse(s) => &s.changes,
+            Self::Toggle(t) => &t.changes,
+        }
+    }
+
+    /// Modify this store's tracking state.
+    pub(crate) fn changes_mut(&mut self) -> &mut Changes {
+        match self {
+            Self::Sparse(s) => &mut s.changes,
+            Self::Toggle(t) => &mut t.changes,
+        }
+    }
+
+    /// Fetch a previously resolved typed value.
+    pub(crate) fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
+        let row = self.row(entity)?;
+        let (values, pos) = match self {
+            Self::Sparse(s) => (&s.values, row),
+            Self::Toggle(t) => (&t.value, 0),
+        };
+        (values.as_ref() as &dyn Any)
+            .downcast_ref::<Vec<T>>()?
+            .get(pos)
+    }
+
+    /// Fetch a typed tracked mutable borrow.
+    pub(crate) fn get_mut<T: Component>(
+        &mut self,
+        entity: Entity,
+        now: Tick,
+    ) -> Option<Mut<'_, T>> {
+        let row = self.row(entity)?;
+        let (values, pos, changes, len) = match self {
+            Self::Sparse(s) => (&mut s.values, row, &mut s.changes, s.slots.len()),
+            Self::Toggle(t) => (&mut t.value, 0, &mut t.changes, t.bits.len() * 64),
+        };
+        let value = (values.as_mut() as &mut dyn Any)
+            .downcast_mut::<Vec<T>>()?
+            .get_mut(pos)?;
+        Some(Mut::new(value, changes, row, len, now))
+    }
+
+    /// Add or replace, returning the old value after indices are consistent.
+    pub(crate) fn insert<T: Component>(
+        &mut self,
+        entity: Entity,
+        value: T,
+        now: Tick,
+    ) -> Option<T> {
+        let index = entity.index as usize;
+        if let Some(mut existing) = self.get_mut::<T>(entity, now) {
+            return Some(std::mem::replace(&mut *existing, value));
+        }
+        match self {
+            Self::Sparse(s) => {
+                if s.indices.len() <= index {
+                    s.indices.resize(index + 1, 0);
+                }
+                let len = s.slots.len();
+                (s.values.as_mut() as &mut dyn Any)
+                    .downcast_mut::<Vec<T>>()
+                    .unwrap()
+                    .push(value);
+                s.changes.push(len, now, now, now);
+                s.indices[index] = len + 1;
+                s.slots.push(entity.index);
+            }
+            Self::Toggle(t) => {
+                if t.bits.len() <= index / 64 {
+                    t.bits.resize(index / 64 + 1, 0);
+                }
+                let values = (t.value.as_mut() as &mut dyn Any)
+                    .downcast_mut::<Vec<T>>()
+                    .unwrap();
+                if values.is_empty() {
+                    values.push(value);
+                }
+                t.bits[index / 64] |= 1 << (index % 64);
+                t.members += 1;
+                t.changes.latest = now;
+                t.changes.written.set(index, t.bits.len() * 64, now);
+                if let Some(s) = &mut t.changes.added {
+                    s.set(index, t.bits.len() * 64, now);
+                }
+            }
+        }
+        None
+    }
+
+    /// Prepare a toggle's owned removal value before changing any membership.
+    pub(crate) fn clone_toggle(&self, entity: Entity) -> Option<Owned> {
+        let Self::Toggle(t) = self else { return None };
+        self.row(entity)?;
+        Some(t.value.clone_at(0))
+    }
+
+    /// Remove a sparse value or clear a toggle whose representative was already cloned.
+    pub(crate) fn detach(&mut self, entity: Entity) -> Option<Owned> {
+        let row = self.row(entity)?;
+        match self {
+            Self::Sparse(s) => {
+                s.indices[entity.index as usize] = 0;
+                s.slots.swap_remove(row);
+                if let Some(&moved) = s.slots.get(row) {
+                    s.indices[moved as usize] = row + 1;
+                }
+                s.changes.take(row);
+                Some(s.values.take(row))
+            }
+            Self::Toggle(t) => {
+                t.bits[row / 64] &= !(1 << (row % 64));
+                t.members -= 1;
+                None
+            }
+        }
+    }
+}
