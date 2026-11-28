@@ -1,7 +1,6 @@
 //! Game frame with target acquisition, damage, ownership and change-driven extraction.
 
 use super::common::{ms, report};
-use std::collections::HashMap;
 use std::time::Instant;
 use tessera_ecs::*;
 
@@ -21,7 +20,6 @@ components!(
     Npc(f32),
     Side(usize),
     Health(f32),
-    Owner(Entity),
     Target(Entity),
     Gun(f32),
     MeshId(u32),
@@ -114,7 +112,7 @@ fn integrate(mut bodies: Query<'_, (&mut Position, &Motion)>) {
 
 /// Fire a deferred projectile at the owner’s target on each cooldown.
 fn shoot(
-    mut guns: Query<'_, (&mut Gun, &Owner, &Global)>,
+    mut guns: Query<'_, (&mut Gun, &tessera_ecs::Target<ChildOf>, &Global)>,
     mut aims: Query<'_, &Target>,
     commands: &mut Commands<'_>,
 ) {
@@ -122,7 +120,7 @@ fn shoot(
         gun.0 -= DT;
         if gun.0 <= 0.0 {
             gun.0 = 0.5;
-            if let Some(target) = aims.get(owner.0) {
+            if let Some(target) = aims.get_uid(owner.uid()) {
                 commands.spawn((
                     Position(at.0),
                     Global(at.0),
@@ -240,18 +238,18 @@ fn repopulate(
 
 /// Resolve each owner and transform its weapon to world space.
 fn follow(
-    mut children: Query<'_, (&Owner, &Position, &mut Global), With<Gun>>,
+    mut children: Query<'_, (&tessera_ecs::Target<ChildOf>, &Position, &mut Global), With<Gun>>,
     mut parents: Query<'_, &Global, Without<Gun>>,
 ) {
     children.each(|(owner, local, mut global)| {
-        if let Some(base) = parents.get(owner.0) {
+        if let Some(base) = parents.get_uid(owner.uid()) {
             global.0 = std::array::from_fn(|axis| base.0[axis] + local.0[axis]);
         }
     });
 }
 
 /// Only root entities with a changed local position require propagation.
-type ChangedRoots = (Changed<Position>, Without<Owner>);
+type ChangedRoots = (Changed<Position>, Without<tessera_ecs::Target<ChildOf>>);
 
 /// Propagate changed local positions to root world transforms.
 fn transform(mut changed: Query<'_, (&Position, &mut Global), ChangedRoots>) {
@@ -298,7 +296,6 @@ fn scene(count: usize) -> (World, Schedule) {
         )
     }))
     .unwrap();
-    let mut children = HashMap::with_capacity(count);
     for i in 0..count {
         let side = i % 2;
         let rank = i / 2;
@@ -310,24 +307,13 @@ fn scene(count: usize) -> (World, Schedule) {
         let e = w.spawn(soldier(p, side)).unwrap();
         let child = w
             .spawn((
-                Owner(e),
                 Position([0.5, 1., 0.]),
                 Global([0.; 3]),
                 Gun((rank % 30) as f32 * DT),
             ))
             .unwrap();
-        children.insert(e, child);
+        w.relate::<ChildOf>(child, e).unwrap();
     }
-    w.insert_resource(children);
-    w.observe::<Npc>(On::Remove, |w, e| {
-        if let Some(child) = w
-            .resource_mut::<HashMap<Entity, Entity>>()
-            .unwrap()
-            .remove(&e)
-        {
-            w.despawn(child);
-        }
-    });
     w.insert_resource(count);
     w.insert_resource(Extract::default());
     // Static asset and body identifiers also distinguish these archetypes from the moving actors.

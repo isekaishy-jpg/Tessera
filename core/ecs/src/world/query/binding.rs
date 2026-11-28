@@ -15,6 +15,8 @@ use std::hash::Hash;
 enum Lease<'w> {
     /// Immutable dense column.
     Read(&'w Entry),
+    /// Immutable family available at remote targets while absent from the current table.
+    Remote(&'w Entry),
     /// Unique dense column and its tracking metadata.
     Write(&'w mut Entry, &'w mut Changes),
     /// Shared sparse set or toggle store.
@@ -39,10 +41,14 @@ pub struct Bindings<'w, 'r> {
     data: &'w HashMap<TypeId, Box<dyn Data>>,
     /// Live rows in table order.
     entities: &'w [Entity],
+    /// Row requested by an individual entity lookup, when the caller skips table iteration.
+    pub(super) point: Option<(usize, Entity)>,
     /// Candidate rows for parallel auxiliary writes.
     candidates: Option<&'r [usize]>,
     /// Current change tick.
     now: Tick,
+    /// Pinned identities for cross-table projections.
+    pub(super) ids: crate::world::slots::IdView<'w>,
 }
 
 impl<'w, 'r> Bindings<'w, 'r> {
@@ -61,10 +67,15 @@ impl<'w, 'r> Bindings<'w, 'r> {
             for &id in &access.reads {
                 if table.position(id).is_some() {
                     leases.push((id, Some(Lease::Read(values.entry(id)))));
+                } else if access.across.contains(&id)
+                    && let Some(entry) = values.existing(id)
+                {
+                    leases.push((id, Some(Lease::Remote(entry))));
                 }
             }
         } else if let [id] = access.writes[..]
             && access.reads.len() <= 1
+            && access.across.is_empty()
         {
             let read = access
                 .reads
@@ -97,6 +108,9 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 .peekable();
             for (id, family) in values.iter_mut() {
                 if columns.peek().is_none_or(|(key, _)| *key != id) {
+                    if access.across.contains(&id) {
+                        leases.push((id, Some(Lease::Remote(family))));
+                    }
                     continue;
                 }
                 let (_, col) = columns.next().unwrap();
@@ -125,8 +139,15 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 shared: &world.shared,
                 data: &table.data,
                 entities: rows,
+                point: None,
                 candidates,
                 now: world.tick,
+                ids: crate::world::slots::IdView {
+                    slots: &world.slots,
+                    id: world.id,
+                    identities: &world.identities,
+                    uids: &world.uids,
+                },
             },
             rows,
         )
@@ -143,11 +164,34 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 .and_then(|(_, v)| v.as_ref())
             {
                 Some(Lease::Read(v)) => ReadSource::Dense(&v.typed::<T>().unwrap()[self.index]),
+                Some(Lease::Remote(_)) => ReadSource::Missing,
                 Some(Lease::ReadAux(store)) => ReadSource::Aux(store),
                 None => ReadSource::Missing,
                 _ => unreachable!("query validation forbids a read overlapping a write"),
             },
         )
+    }
+
+    /// Borrow one target value from an immutable family or sparse membership lease.
+    pub(super) fn global<T: Component>(
+        &self,
+        id: usize,
+        e: Entity,
+        loc: crate::table::Location,
+    ) -> Option<&'w T> {
+        match self.leases.iter().find(|(key, _)| *key == id)?.1.as_ref()? {
+            Lease::Read(f) | Lease::Remote(f) => f
+                .typed::<T>()?
+                .get(loc.table as usize)?
+                .get(loc.row as usize),
+            Lease::ReadAux(s) => s.get(e),
+            _ => unreachable!("traversal expected a shared lease"),
+        }
+    }
+
+    /// All physical owners in a standalone table binding.
+    pub(super) fn owners(&self) -> &'w [Entity] {
+        self.entities
     }
 
     /// Take unique ownership of a validated mutable component lease.
@@ -184,6 +228,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
         let lease = self.leases.iter().find(|(key, _)| *key == id);
         match lease {
             Some((_, Some(Lease::ReadAux(store)))) => Presence(Some(store.membership()), false),
+            Some((_, Some(Lease::Remote(_)))) => Presence(None, false),
             // A write term is required. Rows missing its value never reach the callback.
             // The lease may already have been taken by an earlier term in this tuple.
             Some(_) => Presence(None, true),

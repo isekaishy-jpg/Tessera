@@ -108,7 +108,7 @@ impl World {
 impl DynamicSpawner<'_> {
     /// Resolve a type once. Keys can be reused by another spawner for the same world.
     pub fn key<T: Component>(&mut self) -> Result<ComponentKey<T>, StorageError> {
-        let id = self.world.prepare::<T>()?;
+        let id = self.world.prepare_writable::<T>()?;
         self.slot::<T>(id);
         Ok(ComponentKey {
             id: self.world.registry.find::<T>().unwrap(),

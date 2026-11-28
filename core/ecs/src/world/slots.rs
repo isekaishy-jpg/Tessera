@@ -5,6 +5,35 @@ use crate::Entity;
 use crate::table::Location;
 use rustc_hash::FxHashMap;
 
+/// Shared identity directories which stay pinned while values in distinct families are lent.
+#[derive(Clone, Copy)]
+pub(in crate::world) struct IdView<'w> {
+    /// Live physical locations.
+    pub(in crate::world) slots: &'w Slots,
+    /// Origin of all local runtime handles.
+    pub(in crate::world) id: crate::entity::WorldId,
+    /// Candidate slot for a stable identity.
+    pub(in crate::world) identities: &'w crate::identity::Identities,
+    /// Exact stable identity currently occupying each slot.
+    pub(in crate::world) uids: &'w [Option<crate::Uid>],
+}
+impl IdView<'_> {
+    /// Resolve stable identity against the current occupant and its physical row.
+    #[inline]
+    pub(in crate::world) fn resolve(self, uid: crate::Uid) -> Option<(Entity, Location)> {
+        let index = self.identities.resolve(uid, self.uids)?;
+        let live = self.slots.get(index)?;
+        Some((
+            Entity {
+                world: self.id,
+                index,
+                generation: live.generation,
+            },
+            live.location,
+        ))
+    }
+}
+
 #[cfg(test)]
 #[path = "../../tests/boundaries/slots.rs"]
 mod tests;

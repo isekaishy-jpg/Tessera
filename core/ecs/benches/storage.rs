@@ -20,32 +20,9 @@ impl Component for Tagged {
     const STORAGE: Storage = Storage::Toggle;
 }
 
-/// Ask the host for this process's current working set, outside timed operations.
-#[cfg(windows)]
-fn memory_mib() -> Option<f64> {
-    let query = format!("(Get-Process -Id {}).WorkingSet64", std::process::id());
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &query])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(
-        std::str::from_utf8(&output.stdout)
-            .ok()?
-            .trim()
-            .parse::<u64>()
-            .ok()? as f64
-            / 1_048_576.0,
-    )
-}
-
-/// Working-set comparisons require the Windows reference measurement.
-#[cfg(not(windows))]
-fn memory_mib() -> Option<f64> {
-    None
-}
+#[path = "common/memory.rs"]
+mod memory;
+use memory::memory_mib;
 
 /// Run mixed million-row storage workloads on a freshly constructed world.
 fn mixed(specs: &[Spec], partitioned: bool) -> bool {

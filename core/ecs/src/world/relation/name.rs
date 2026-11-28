@@ -1,0 +1,124 @@
+//! Names are unique among siblings and follow the one ChildOf hierarchy.
+use super::{ChildOf, Entity, StorageError, World};
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
+
+/// Segment index grouped by parent, with a reverse directory for moves and removal.
+#[derive(Default)]
+pub(in crate::world) struct Names {
+    /// Full scope and segment associated with each named entity.
+    by_entity: FxHashMap<Entity, (Option<Entity>, Arc<str>)>,
+    /// One hash lookup per absolute path segment.
+    scopes: FxHashMap<Option<Entity>, FxHashMap<Arc<str>, Entity>>,
+}
+
+impl Names {
+    /// Rebuild independent indices in a world with remapped handles.
+    pub(super) fn snapshot(&self, map: impl Fn(Entity) -> Entity) -> Self {
+        let mut out = Self::default();
+        for (&e, (parent, name)) in &self.by_entity {
+            out.assign(map(e), parent.map(&map), name.clone());
+        }
+        out
+    }
+    /// Whether row-wide clearing can omit name maintenance.
+    pub(in crate::world) fn is_empty(&self) -> bool {
+        self.by_entity.is_empty()
+    }
+    /// Resolve a segment in its immediate scope.
+    pub(super) fn in_scope(&self, parent: Option<Entity>, segment: &str) -> Option<Entity> {
+        self.scopes.get(&parent)?.get(segment).copied()
+    }
+    /// Reject a sibling collision before unlinking anything.
+    pub(super) fn check(
+        &self,
+        e: Entity,
+        parent: Option<Entity>,
+        segment: &str,
+    ) -> Result<(), StorageError> {
+        if self
+            .in_scope(parent, segment)
+            .is_some_and(|owner| owner != e)
+        {
+            return Err(StorageError::DuplicateName(segment.to_owned()));
+        }
+        Ok(())
+    }
+    /// Remove both directions and drop an empty scope.
+    pub(in crate::world) fn remove(&mut self, e: Entity) -> Option<Arc<str>> {
+        let (scope, name) = self.by_entity.remove(&e)?;
+        let bucket = self.scopes.get_mut(&scope).expect("indexed scope");
+        bucket.remove(&name);
+        if bucket.is_empty() {
+            self.scopes.remove(&scope);
+        }
+        Some(name)
+    }
+    /// Publish an already validated name into a single parent scope.
+    pub(super) fn assign(&mut self, e: Entity, scope: Option<Entity>, name: Arc<str>) {
+        self.remove(e);
+        self.scopes
+            .entry(scope)
+            .or_default()
+            .insert(name.clone(), e);
+        self.by_entity.insert(e, (scope, name));
+    }
+    /// Change the scope of an existing name after a prevalidated reparent.
+    pub(super) fn reparent(
+        &mut self,
+        e: Entity,
+        parent: Option<Entity>,
+    ) -> Result<(), StorageError> {
+        if let Some((old, name)) = self.by_entity.get(&e)
+            && *old != parent
+        {
+            self.check(e, parent, name)?;
+            self.assign(e, parent, name.clone());
+        }
+        Ok(())
+    }
+}
+
+impl World {
+    /// Name a live entity in its parent's scope. Slashes and empty segments are rejected.
+    pub fn set_name(&mut self, e: Entity, name: &str) -> Result<(), StorageError> {
+        if !self.contains(e) {
+            return Err(StorageError::MissingEntity(e));
+        }
+        if name.is_empty() || name.contains('/') {
+            return Err(StorageError::InvalidName);
+        }
+        let parent = self.target::<ChildOf>(e);
+        self.names.check(e, parent, name)?;
+        self.names.assign(e, parent, Arc::from(name));
+        Ok(())
+    }
+    /// Remove the name while preserving the entity and its descendants.
+    pub fn clear_name(&mut self, e: Entity) -> bool {
+        self.names.remove(e).is_some()
+    }
+    /// A live entity's own segment.
+    pub fn name(&self, e: Entity) -> Option<&str> {
+        Some(&self.names.by_entity.get(&e)?.1)
+    }
+    /// Resolve an absolute sequence of named segments, for example `level/room/door`.
+    pub fn lookup_path(&self, path: &str) -> Option<Entity> {
+        let mut parent = None;
+        for name in path.split('/') {
+            parent = Some(self.names.in_scope(parent, name)?);
+        }
+        parent
+    }
+    /// Return the absolute named path, or None if the entity or an ancestor is unnamed.
+    pub fn path(&self, e: Entity) -> Option<String> {
+        let mut names = Vec::new();
+        let mut next = Some(e);
+        while let Some(child) = next {
+            let (parent, name) = self.names.by_entity.get(&child)?;
+            names.push(name.as_ref());
+            next = *parent;
+        }
+        names.reverse();
+        Some(names.join("/"))
+    }
+}

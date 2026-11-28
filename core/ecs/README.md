@@ -97,6 +97,39 @@ state against an independent sequential run.
 | Game frame, 2k NPCs, 57,683 final entities | 0.237 ms | 0.29 ms |
 | Game frame, 20k NPCs, 82,205 final entities | 1.899 ms | 2.03 ms |
 
+## Relationships and prefabs
+
+Define a marker that implements `Relation`. By default each source can have several targets.
+Set `EXCLUSIVE` for a single target, `SYMMETRIC` to maintain reciprocal links, or `CLEANUP` to
+`Cleanup::DespawnSource` for ownership. The default cleanup removes links to destroyed targets.
+`World::relate` and `unrelate` update both directions. Inspect outgoing links with `target`
+or `targets`, and incoming sources with `related_to`. Queries can read `Target<R>` for an
+exclusive edge and `Targets<R>` for a many-target list. A scheduled query's `get_uid` resolves
+a stable target identity within that query's filters.
+
+`ChildOf` owns the child and rejects cycles. Use `set_name` for a unique segment within its
+parent's scope. `lookup_path("level/room/door")` resolves named segments from the root.
+Reparenting checks the destination scope before moving the name. Clones preserve the hierarchy.
+Moving a batch between worlds preserves internal edges and applies cleanup to sources left behind.
+
+`Up<R, T>` reads the nearest ancestor carrying `T` along a directed exclusive relation.
+`cascade_levels::<R>()` borrows parent-first levels in table and row order. Reparenting updates
+the affected subtree. `propagate::<R, Local, Global>` combines an entity's local value with
+its direct parent's global value. It visits rows carrying both types and records each write.
+
+`spawn_prefab` creates a disabled definition. `instantiate` creates its instance tree.
+`InstanceOf` points from an instance or variant to its definition. `get_inherited::<T>`
+resolves the nearest value and `get_mut_override::<T>` clones it on the first local write.
+`Inherit<T>` resolves the shared base once per table during queries. Instances retain their
+owned overrides if a definition is removed.
+
+Run `cargo bench -p tessera-ecs --bench relations` for the graph, hierarchy and prefab workloads.
+The 300k-edge build took 56.815 ms. Removing 1,000 targets and recounting the surviving pairs
+took 2.537 ms. In the 100k-node forest, refreshing the order after 100 reparentings took
+0.252 ms and propagating 3D transforms took 1.360 ms. The 100k-instance prefab added
+4.797 MiB to the working set, including its caller's handles. Instantiation took 6.307 ms,
+and reading the inherited values took 0.093 ms.
+
 ## Storage benchmark
 
 Run `cargo bench -p tessera-ecs --bench storage` on the reference Windows machine. Append

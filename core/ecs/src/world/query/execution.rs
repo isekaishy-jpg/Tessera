@@ -14,6 +14,14 @@ enum Rows {
     Some(Vec<usize>),
 }
 
+/// Ordered table rows guaranteed to carry the smallest required sparse component.
+struct Candidates {
+    /// Descriptor whose sparse membership supplied every candidate.
+    component: usize,
+    /// Physical row indices grouped by table and sorted for stable visit order.
+    tables: FxHashMap<usize, Vec<usize>>,
+}
+
 impl Rows {
     /// Visit each contiguous range exactly once.
     fn ranges(&self, len: usize, mut visit: impl FnMut(Range<usize>)) {
@@ -167,35 +175,44 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     }
 
     /// Group the smallest required sparse set's live members by current table and row.
-    fn candidates(&self, w: &World) -> Option<FxHashMap<usize, Vec<usize>>> {
-        let slots = self
+    fn candidates(&self, w: &World) -> Option<Candidates> {
+        let (component, slots) = self
             .access
             .sparse
             .iter()
-            .filter_map(|id| w.auxiliary.get(id)?.sparse_slots())
-            .min_by_key(|s| s.len())?;
+            .filter_map(|&id| Some((id, w.auxiliary.get(&id)?.sparse_slots()?)))
+            .min_by_key(|(_, slots)| slots.len())?;
+        // At high occupancy, row fetches are cheaper than grouping and sorting the same slots.
+        if slots.len() >= w.len().div_ceil(2) {
+            return None;
+        }
         let mut tables = FxHashMap::<usize, Vec<usize>>::default();
-        for &slot in slots {
-            let at = w.slots.get(slot).unwrap().location;
-            tables
-                .entry(at.table as usize)
-                .or_default()
-                .push(at.row as usize);
+        if let Some((&head, rest)) = slots.split_first() {
+            let first = w.slots.get(head).unwrap().location;
+            let mut rows = Vec::with_capacity(slots.len());
+            rows.push(first.row as usize);
+            for &slot in rest {
+                let at = w.slots.get(slot).unwrap().location;
+                if at.table == first.table {
+                    rows.push(at.row as usize);
+                } else {
+                    tables
+                        .entry(at.table as usize)
+                        .or_default()
+                        .push(at.row as usize);
+                }
+            }
+            tables.insert(first.table as usize, rows);
         }
         for rows in tables.values_mut() {
             rows.sort_unstable();
         }
-        Some(tables)
+        Some(Candidates { component, tables })
     }
 
     /// Apply table predicates and any smallest-set sparse driver without borrowing values.
     #[inline(always)]
-    fn select(
-        &self,
-        w: &World,
-        i: usize,
-        candidates: &mut Option<FxHashMap<usize, Vec<usize>>>,
-    ) -> Option<Rows> {
+    fn select(&self, w: &World, i: usize, candidates: &mut Option<Candidates>) -> Option<Rows> {
         let entities = &w.tables.list[i].entities;
         if entities.is_empty() {
             return None;
@@ -205,7 +222,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             return None;
         }
         let rows = if let Some(groups) = candidates {
-            let mut rows = groups.remove(&i)?;
+            let mut rows = groups.tables.remove(&i)?;
             if class == Match::Rows {
                 let accepts = F::rows(&self.filter, w, i, self.last);
                 rows.retain(|&r| accepts(r));
@@ -231,10 +248,12 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         self.refresh(world)?;
         let mut selected = super::system::Selection::new(self.tables.len());
         let mut candidates = self.candidates(world);
+        let driver = candidates.as_ref().map(|c| c.component);
         let required_aux: Vec<_> = self
             .access
             .required
             .iter()
+            .filter(|&&id| Some(id) != driver)
             .filter_map(|k| world.auxiliary.get(k))
             .collect();
         for &table in &self.tables {
@@ -383,6 +402,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 continue;
             }
             let (mut bindings, _) = Bindings::new(w, t, &self.access, None);
+            bindings.point = Some((at.row as usize, e));
             let mut view = D::bind(&self.data, &mut bindings);
             if let Some(item) = D::row(&mut view, e, at.row as usize) {
                 visit(item);

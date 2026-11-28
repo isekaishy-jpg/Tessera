@@ -12,7 +12,9 @@ mod data;
 mod execution;
 mod filter;
 pub(in crate::world) mod system;
+mod traversal;
 pub use system::Query;
+pub use traversal::{Inherit, InheritedSlice, Up};
 #[cfg(test)]
 #[path = "../../tests/boundaries/query_ticks.rs"]
 mod tick_tests;
@@ -72,6 +74,8 @@ pub struct QueryAccess {
     world: WorldId,
     /// Immutable component data.
     reads: SmallVec<[usize; 8]>,
+    /// Immutable families read at graph targets outside the source row selection.
+    across: SmallVec<[usize; 2]>,
     /// Exclusive component data including tracking.
     writes: SmallVec<[usize; 4]>,
     /// Membership needed as a data result.
@@ -92,6 +96,7 @@ impl QueryAccess {
         Self {
             world,
             reads: Default::default(),
+            across: Default::default(),
             writes: Default::default(),
             has: Default::default(),
             sparse: Default::default(),
@@ -133,6 +138,9 @@ impl QueryAccess {
     /// Check for overlapping value or tick access on potentially matching entities.
     /// Conjunctions prove disjointness. OR predicates conservatively permit overlap.
     pub fn conflicts(&self, other: &Self) -> bool {
+        if self.across_conflicts(other) {
+            return true;
+        }
         if self.world != other.world
             || self.required.iter().any(|id| other.excluded.contains(id))
             || other.required.iter().any(|id| self.excluded.contains(id))
@@ -147,6 +155,22 @@ impl QueryAccess {
             .any(|id| self.reads.contains(id) || self.stamps.contains(id))
     }
 
+    /// A row filter cannot make a source's ancestor disjoint from another writer.
+    pub(in crate::world) fn across_conflicts(&self, other: &Self) -> bool {
+        self.world == other.world
+            && (self.across.iter().any(|id| other.writes.contains(id))
+                || other.across.iter().any(|id| self.writes.contains(id)))
+    }
+
+    /// Declare an unrestricted shared read of T for relationship traversal.
+    fn global<T: Component>(&mut self, w: &mut World) -> Result<usize, QueryError> {
+        let id = self.value::<T>(w, false, false)?;
+        if !self.across.contains(&id) {
+            self.across.push(id);
+        }
+        Ok(id)
+    }
+
     /// Record a typed value borrow and reject overlapping mutable access immediately.
     fn value<T: Component>(
         &mut self,
@@ -154,7 +178,11 @@ impl QueryAccess {
         write: bool,
         required: bool,
     ) -> Result<usize, QueryError> {
-        let id = world.prepare::<T>()?;
+        let id = if write {
+            world.prepare_writable::<T>()?
+        } else {
+            world.prepare::<T>()?
+        };
         if self.writes.contains(&id) || (write && self.reads.contains(&id)) {
             return Err(QueryError::Alias(std::any::type_name::<T>()));
         }

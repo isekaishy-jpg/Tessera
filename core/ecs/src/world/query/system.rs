@@ -4,10 +4,8 @@ use super::binding::{self, Presence, Read, ReadSource, Write, WriteSource};
 use super::{QueryAccess, QueryData, QueryFilter, QueryState};
 use crate::auxiliary::{AuxBuffer, Auxiliary};
 use crate::column::BufferPtr;
-use crate::entity::WorldId;
 use crate::shared::{Data, Interned};
 use crate::table::{Shape, Tables};
-use crate::world::slots::Slots;
 use crate::{Component, Entity, Tick, World};
 use crate::{Shared, TableData};
 use rustc_hash::FxHashMap;
@@ -104,6 +102,8 @@ pub(super) struct TableView<'w> {
 /// Per-type union needed to capture each allocation once before splitting it by rows.
 #[derive(Default)]
 pub(in crate::world) struct Demand {
+    /// Cross-row projections may reach any table regardless of the source selection.
+    global: bool,
     /// Referenced descriptor and whether any parameter writes it.
     components: Vec<Option<bool>>,
     /// For each writer, tables where its filter actually selected at least one row.
@@ -126,6 +126,7 @@ impl Demand {
         if selection.ranges.is_empty() {
             return;
         }
+        self.global |= !a.across.is_empty();
         for &id in a.reads.iter().chain(&a.has) {
             self.require(id, false);
         }
@@ -163,10 +164,8 @@ pub(in crate::world) struct Directory<'w> {
     auxiliary: FxHashMap<usize, AuxBuffer<'w>>,
     /// Interned shared values.
     shared: &'w HashMap<usize, Box<dyn Interned>>,
-    /// Live entity generation and location index.
-    slots: &'w Slots,
-    /// Origin of eligible entities.
-    id: WorldId,
+    /// Pinned local and stable identity directories.
+    ids: crate::world::slots::IdView<'w>,
     /// Clock attached to each writable guard.
     tick: Tick,
 }
@@ -176,8 +175,13 @@ impl<'w> Directory<'w> {
     pub(in crate::world) fn read(world: &'w World, demand: &Demand) -> Self {
         let mut tables = Vec::with_capacity(demand.tables.len());
         let mut columns = Vec::with_capacity(demand.tables.len());
-        for (i, &needed) in demand.tables.iter().enumerate() {
-            let t = &world.tables.list[i];
+        let count = if demand.global {
+            world.tables.list.len()
+        } else {
+            demand.tables.len()
+        };
+        for (i, t) in world.tables.list.iter().take(count).enumerate() {
+            let needed = demand.global || demand.tables[i];
             tables.push(needed.then(|| {
                 let first = columns.len();
                 columns.extend(t.shape.dense.iter().filter_map(|id| {
@@ -212,8 +216,12 @@ impl<'w> Directory<'w> {
             columns,
             auxiliary,
             shared: &world.shared,
-            slots: &world.slots,
-            id: world.id,
+            ids: crate::world::slots::IdView {
+                slots: &world.slots,
+                id: world.id,
+                identities: &world.identities,
+                uids: &world.uids,
+            },
             tick: world.tick,
         }
     }
@@ -224,14 +232,19 @@ impl<'w> Directory<'w> {
         tables: &'w mut Tables,
         aux: &'w mut FxHashMap<usize, Auxiliary>,
         shared: &'w HashMap<usize, Box<dyn Interned>>,
-        slots: &'w Slots,
-        id: WorldId,
+        ids: crate::world::slots::IdView<'w>,
         tick: Tick,
         demand: &Demand,
     ) -> Self {
         let mut views = Vec::with_capacity(demand.tables.len());
         let mut columns = Vec::with_capacity(demand.tables.len());
-        for (i, (table, &needed)) in tables.list.iter_mut().zip(&demand.tables).enumerate() {
+        let count = if demand.global {
+            tables.list.len()
+        } else {
+            demand.tables.len()
+        };
+        for (i, table) in tables.list.iter_mut().take(count).enumerate() {
+            let needed = demand.global || demand.tables[i];
             views.push(needed.then(|| {
                 let first = columns.len();
                 for (&key, column) in table.shape.dense.iter().zip(&mut table.columns) {
@@ -281,8 +294,7 @@ impl<'w> Directory<'w> {
             columns,
             auxiliary,
             shared,
-            slots,
-            id,
+            ids,
             tick,
         }
     }
@@ -338,9 +350,9 @@ impl<'w> Directory<'w> {
         Query {
             segments,
             lookup: None,
+            last_segment: 0,
             workers,
-            slots: self.slots,
-            id: self.id,
+            ids: self.ids,
             filter: PhantomData,
         }
     }
@@ -365,6 +377,39 @@ pub struct Grant<'dir, 'w> {
 }
 
 impl<'w> Grant<'_, 'w> {
+    /// Qualified identities used by an explicitly unrestricted traversal read.
+    pub(super) fn ids(&self) -> crate::world::slots::IdView<'w> {
+        self.directory.ids
+    }
+
+    /// Owners in selection order, including gathered row windows.
+    pub(super) fn owners(&self) -> impl Iterator<Item = Entity> + '_ {
+        (0..self.points.map_or(self.entities.len(), <[usize]>::len))
+            .map(|i| self.entities[self.points.map_or(i, |p| p[i])])
+    }
+
+    /// Read one edge or component globally, after validating the unrestricted family lease.
+    pub(super) fn global<T: Component>(
+        &self,
+        id: usize,
+        e: Entity,
+        loc: crate::table::Location,
+    ) -> Option<&'w T> {
+        assert!(self.access.across.contains(&id));
+        let table = self.directory.tables.get(loc.table as usize)?.as_ref()?;
+        let (buffer, row) = if let Some((_, c)) = self.directory.columns[table.dense.clone()]
+            .iter()
+            .find(|(k, _)| *k == id)
+        {
+            (c.values, loc.row as usize)
+        } else {
+            let aux = self.directory.auxiliary.get(&id)?;
+            (aux.values, aux.members.positions(e)?.0)
+        };
+        // SAFETY: unrestricted shared access conflicts with every concurrent writer of this
+        // descriptor. The identity directory and buffers are pinned for this scheduler batch.
+        Some(&unsafe { buffer.slice::<T>(row, 1) }[0])
+    }
     /// Resolve only the selected row range on this table.
     fn region(&self, id: usize) -> Option<Region<'w>> {
         if let Some((_, dense)) = self.directory.columns[self.table.dense.clone()]
@@ -590,12 +635,12 @@ pub struct Query<'w, D: QueryData, F: QueryFilter = ()> {
     segments: Vec<Segment<'w, D>>,
     /// Table-to-segment bounds, populated on the first entity lookup when tables are dense.
     lookup: Option<Vec<Range<usize>>>,
+    /// Consecutive lookups commonly resolve actors in one table and eligibility range.
+    last_segment: usize,
     /// Share of the current batch worker budget for row-parallel invocations.
     workers: usize,
-    /// Stable slot locations until publication.
-    slots: &'w Slots,
-    /// World provenance.
-    id: WorldId,
+    /// Stable identity and slot locations until publication.
+    ids: crate::world::slots::IdView<'w>,
     /// Type-level filter resolved during preparation.
     filter: PhantomData<fn() -> F>,
 }
@@ -715,35 +760,56 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     /// Borrow one matching live entity, including sparse terms and all filters.
     #[inline]
     pub fn get(&mut self, entity: Entity) -> Option<D::Item<'_>> {
-        if entity.world != self.id {
+        if entity.world != self.ids.id {
             return None;
         }
-        let slot = self.slots.get(entity.index)?;
+        let slot = self.ids.slots.get(entity.index)?;
         if slot.generation != entity.generation {
             return None;
         }
-        let table = slot.location.table as usize;
-        let offset = slot.location.row as usize;
+        self.get_at(entity, slot.location)
+    }
+
+    /// Borrow a matching row by stable identity with the same filters and access grant as get.
+    #[inline]
+    pub fn get_uid(&mut self, uid: crate::Uid) -> Option<D::Item<'_>> {
+        let (entity, loc) = self.ids.resolve(uid)?;
+        self.get_at(entity, loc)
+    }
+
+    /// Locate a candidate segment when a caller crosses a table or row range.
+    fn find_segment(&mut self, table: usize, offset: usize) -> Option<usize> {
         let spans = self
             .lookup
             .get_or_insert_with(|| Self::table_spans(&self.segments));
-        let i = if spans.is_empty() {
+        if spans.is_empty() {
             self.segments
                 .partition_point(|s| (s.table, s.first) <= (table, offset))
-                .checked_sub(1)?
+                .checked_sub(1)
         } else {
             let span = spans.get(table)?;
             if span.is_empty() {
                 return None;
             }
             if span.len() == 1 {
-                span.start
+                Some(span.start)
             } else {
                 let runs = &self.segments[span.clone()];
-                span.start + runs.partition_point(|s| s.first <= offset).checked_sub(1)?
+                Some(span.start + runs.partition_point(|s| s.first <= offset).checked_sub(1)?)
             }
-        };
-        let s = &mut self.segments[i];
+        }
+    }
+
+    /// Resolve one live coordinate against the rows granted to this system.
+    #[inline]
+    fn get_at(&mut self, entity: Entity, loc: crate::table::Location) -> Option<D::Item<'_>> {
+        let table = loc.table as usize;
+        let offset = loc.row as usize;
+        let last = self.segments.get(self.last_segment)?;
+        if last.table != table || offset.wrapping_sub(last.first) >= last.entities.len() {
+            self.last_segment = self.find_segment(table, offset)?;
+        }
+        let s = &mut self.segments[self.last_segment];
         if s.table != table {
             return None;
         }

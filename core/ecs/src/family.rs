@@ -110,6 +110,11 @@ impl Families {
             .filter_map(|(id, entry)| Some((id, entry.as_mut()?)))
     }
     /// Borrow the tagged family for a dense query component.
+    pub(crate) fn existing(&self, id: usize) -> Option<&Entry> {
+        self.0.get(id)?.as_ref()
+    }
+
+    /// Borrow a family previously installed for a dense query component.
     #[inline]
     pub(crate) fn entry(&self, id: usize) -> &Entry {
         self.0[id].as_ref().unwrap()

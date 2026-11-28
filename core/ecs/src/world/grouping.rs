@@ -113,10 +113,24 @@ impl World {
         };
         let mut count = 0;
         let plain_world = self.hooks.is_empty()
+            && self.names.is_empty()
+            && self.graph.is_empty()
             && self.observers.is_empty()
             && self.removed.is_empty()
             && self.auxiliary.values().all(|s| !s.occupied());
         let matching = self.tables.sharing(id, key).to_vec();
+        if !self.graph.is_empty() {
+            // Removing edges can migrate sources to new tables in this same partition.
+            let selected: Vec<_> = matching
+                .iter()
+                .flat_map(|&index| self.tables.list[index as usize].entities.iter().copied())
+                .collect();
+            for &e in &selected {
+                self.despawn_inner(e);
+            }
+            self.flush_observers();
+            return selected.len();
+        }
         for index in matching {
             let index = index as usize;
             if plain_world
@@ -191,6 +205,8 @@ impl World {
 
     /// Retire unused archetypes and keys after rebuilding the slot indices.
     pub(super) fn compact_tables(&mut self) {
+        self.graph.compact();
+        self.prefabs.clear();
         self.table_revision = self
             .table_revision
             .checked_add(1)

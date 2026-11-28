@@ -46,6 +46,8 @@ impl World {
             return Ok(Vec::new());
         }
         if let [entity] = *entities
+            && self.graph.is_empty()
+            && self.names.is_empty()
             && let Some(cache) = self.single_transfer.take()
         {
             let from = self
@@ -75,9 +77,10 @@ impl World {
                 return Ok(vec![new]);
             }
         }
+        let graph_move = super::relation::GraphMove::prepare(self, dest, entities)?;
         let TransferPlan {
             mut tables,
-            auxiliary,
+            mut auxiliary,
         } = self.prepare_transfer(dest, entities)?;
         let tickets: Vec<_> = entities.iter().map(|_| dest.reserve()).collect();
         let handles: HashMap<_, _> = entities
@@ -120,7 +123,28 @@ impl World {
                 });
             }
         }
-        dest.remap_moved(&moved, &handles, &auxiliary);
+        // Forward lists are engine-owned. Restore their handles and both worlds' indices
+        // before handing control to an application remapper, which may unwind.
+        let map = |e: Entity| handles.get(&e).copied().unwrap_or(e);
+        auxiliary.retain(|&(source, key)| {
+            if !self.graph.owns_list(source) {
+                return true;
+            }
+            let store = dest
+                .auxiliary
+                .get_mut(&key)
+                .expect("imported relation list");
+            let remap = dest.remappers[&key];
+            for &entity in &moved {
+                if let Some(row) = store.value_row(entity) {
+                    remap(store.values_mut(), row..row + 1, &map);
+                }
+            }
+            false
+        });
+        graph_move.publish(self, dest, &handles, |dest| {
+            dest.remap_moved(&moved, &handles, &auxiliary);
+        });
         Ok(moved)
     }
 

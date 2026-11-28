@@ -75,10 +75,14 @@ pub use entity::{Entity, Reservation, Uid};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};
 pub use shared::{Partition, Shared, TableData};
 pub use tick::Tick;
+pub use world::relation::{
+    CascadeLevel, CascadeLevels, ChildOf, Cleanup, InstanceOf, Related, Relation, Target, Targets,
+};
 pub use world::{
     Added, Bundle, Changed, ComponentKey, Disabled, DynamicBundle, DynamicSpawner, Enabled, Has,
-    IncludeDisabled, Lookup, On, Or, Prefab, Query, QueryAccess, QueryData, QueryError,
-    QueryFilter, QueryState, SliceMut, With, Without, World, WorldCounters,
+    IncludeDisabled, Inherit, InheritedSlice, Lookup, On, Or, Prefab, Query, QueryAccess,
+    QueryData, QueryError, QueryFilter, QueryState, SliceMut, Up, With, Without, World,
+    WorldCounters,
 };
 pub use world::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,

@@ -90,7 +90,7 @@ pub trait QueryData: sealed::Term {
 
 impl<'w, T: Component> Read<'w, T> {
     /// Borrow a row without exposing the storage representation.
-    fn at(&self, entity: Entity, row: usize) -> Option<&'w T> {
+    pub(super) fn at(&self, entity: Entity, row: usize) -> Option<&'w T> {
         match &self.0 {
             ReadSource::Dense(values) => values.get(row),
             ReadSource::Aux(store) => store.get(entity),
@@ -100,7 +100,7 @@ impl<'w, T: Component> Read<'w, T> {
     }
 
     /// Divide immutable dense slices or share independent read-only membership.
-    fn halves(self, mid: usize) -> (Self, Self) {
+    pub(super) fn halves(self, mid: usize) -> (Self, Self) {
         match self.0 {
             ReadSource::Dense(values) => {
                 let (left, right) = values.split_at(mid);

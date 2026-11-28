@@ -28,6 +28,9 @@ pub trait Component: Clone + Send + Sync + 'static {
     /// Dense by default. Sparse and toggle membership changes preserve archetype membership.
     const STORAGE: Storage = Storage::Dense;
 
+    /// Managed values are exposed for reading and can only be changed by their owning world API.
+    const MANAGED: bool = false;
+
     /// Supply a visitor for nested entity handles. The mapper preserves external handles.
     const REMAP: Option<EntityRemapper<Self>> = None;
 }
@@ -35,6 +38,20 @@ pub trait Component: Clone + Send + Sync + 'static {
 /// Errors detected before applying a structural change.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StorageError {
+    /// A hierarchy or prefab definition would become its own ancestor.
+    RelationCycle,
+    /// Traversal requires a directed, single-parent relation.
+    ExpectedHierarchy,
+    /// Local inputs and propagated outputs must be distinct component types.
+    AliasedPropagation,
+    /// A path segment is empty or contains a separator.
+    InvalidName,
+    /// Two siblings would have the same indexed name.
+    DuplicateName(String),
+    /// Only a prefab definition can be instantiated or selected as an explicit base.
+    ExpectedPrefab(Entity),
+    /// A generic write would bypass the consistency rules of a world-managed component.
+    ManagedComponent(&'static str),
     /// The bundle builder belongs to another world.
     ForeignBundle,
     /// The entity is absent, stale, pending or belongs to another world.
@@ -63,6 +80,13 @@ pub enum StorageError {
 impl fmt::Display for StorageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::RelationCycle => f.write_str("relationship would create an ancestry cycle"),
+            Self::ExpectedHierarchy => f.write_str("expected a directed exclusive relationship"),
+            Self::AliasedPropagation => f.write_str("propagation input aliases its output"),
+            Self::InvalidName => f.write_str("expected a nonempty name without '/'"),
+            Self::DuplicateName(name) => write!(f, "sibling already named {name}"),
+            Self::ExpectedPrefab(e) => write!(f, "entity {e:?} is not a prefab"),
+            Self::ManagedComponent(name) => write!(f, "{name} is maintained by its world API"),
             Self::ForeignBundle => f.write_str("bundle belongs to a different world"),
             Self::MissingEntity(e) => write!(f, "entity {e:?} is not live in this world"),
             Self::DuplicateEntity(e) => write!(f, "duplicate input entity {e:?}"),

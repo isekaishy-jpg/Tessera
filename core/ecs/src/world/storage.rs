@@ -2,7 +2,7 @@
 
 use super::{Live, On, World};
 use crate::auxiliary::Auxiliary;
-use crate::column::{Changes, Mut, Owned};
+use crate::column::{Changes, Mut};
 use crate::table::{Location, factory};
 use crate::{Component, Entity, Storage, StorageError, Tick};
 use std::any::{Any, type_name};
@@ -26,6 +26,7 @@ impl World {
     pub(super) fn repair(&mut self, entity: Option<Entity>, location: Location) {
         if let Some(e) = entity {
             self.slots.set(e, location);
+            self.graph.moved(e.index);
         }
     }
 
@@ -43,11 +44,9 @@ impl World {
         }
     }
 
-    /// Detach auxiliary values before destroying a live entity.
-    pub(super) fn detach_auxiliary(&mut self, entity: Entity) -> Vec<(usize, Option<Owned>)> {
-        // Run all user clones before detaching anything. A removal log only needs the ID.
-        let mut values: Vec<_> = self
-            .auxiliary
+    /// Snapshot toggle membership and run user clones before detaching anything.
+    pub(super) fn toggle_removals(&self, entity: Entity) -> super::Detached {
+        self.auxiliary
             .iter()
             .filter(|(_, s)| matches!(s, Auxiliary::Toggle(_)) && s.row(entity).is_some())
             .map(|(&id, s)| {
@@ -57,13 +56,16 @@ impl World {
                     .then(|| s.clone_toggle(entity).unwrap());
                 (id, value)
             })
-            .collect();
+            .collect()
+    }
+
+    /// Detach auxiliary values after all potentially panicking toggle clones have finished.
+    pub(super) fn detach_auxiliary(&mut self, entity: Entity, values: &mut super::Detached) {
         values.extend(
             self.auxiliary
                 .iter_mut()
                 .filter_map(|(&id, s)| Some((id, Some(s.detach(entity)?)))),
         );
-        values
     }
 
     /// Set up the stored Rust type in this world.
@@ -86,12 +88,23 @@ impl World {
         Ok(id)
     }
 
+    /// Bind a descriptor for user-supplied data, preserving the owner's mutation boundary.
+    pub(super) fn prepare_writable<T: Component>(&mut self) -> Result<usize, StorageError> {
+        if T::MANAGED {
+            return Err(StorageError::ManagedComponent(type_name::<T>()));
+        }
+        self.prepare::<T>()
+    }
+
     /// Insert or replace a component and return the previous value, if any.
     pub fn insert<T: Component>(
         &mut self,
         entity: Entity,
         value: T,
     ) -> Result<Option<T>, StorageError> {
+        if T::MANAGED {
+            return Err(StorageError::ManagedComponent(type_name::<T>()));
+        }
         let (id, previous) = self.insert_value(entity, value)?;
         if !self.hooks.is_empty()
             && let Some(old) = &previous
@@ -109,7 +122,7 @@ impl World {
 
     /// Install the new value before any replacement callback can unwind.
     #[inline]
-    fn insert_value<T: Component>(
+    pub(super) fn insert_value<T: Component>(
         &mut self,
         entity: Entity,
         value: T,
@@ -171,6 +184,9 @@ impl World {
     /// Borrow a value exclusively. Only a mutable dereference marks it changed.
     #[inline]
     pub fn get_mut<T: Component>(&mut self, entity: Entity) -> Option<Mut<'_, T>> {
+        if T::MANAGED {
+            return None;
+        }
         let at = self.live(entity)?.location;
         let id = self.registry.find::<T>()?.index as usize;
         if T::STORAGE != Storage::Dense {
@@ -199,12 +215,21 @@ impl World {
 
     /// Remove a component, notify its removal hook and return the original value.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        if T::MANAGED {
+            return None;
+        }
+        let (id, value) = self.take_value::<T>(entity)?;
+        self.note_removal(id, entity, &value);
+        Some(value)
+    }
+
+    /// Detach a value before publishing removal to callbacks or derived indices.
+    pub(super) fn take_value<T: Component>(&mut self, entity: Entity) -> Option<(usize, T)> {
         let from = self.live(entity)?.location;
         let id = self.registry.find::<T>()?.index as usize;
         if T::STORAGE != Storage::Dense {
             let value = self.auxiliary.get_mut(&id)?.remove::<T>(entity)?;
-            self.note_removal(id, entity, &value);
-            return Some(value);
+            return Some((id, value));
         }
         let value = {
             self.tables.list[from.table as usize].position(id)?;
@@ -214,8 +239,7 @@ impl World {
             self.repair(Some(entity), at);
             removed.unwrap()
         };
-        self.note_removal(id, entity, value.as_ref());
-        Some(*value.downcast::<T>().unwrap())
+        Some((id, *value.downcast::<T>().unwrap()))
     }
 
     /// Start recording future additions of this component in this world.

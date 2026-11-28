@@ -42,7 +42,7 @@ macro_rules! bundle {
                 let mut ids = [0; 8];
                 let mut shape = Shape::default();
                 $(
-                    let id = world.prepare::<$ty>()?;
+                    let id = world.prepare_writable::<$ty>()?;
                     if ids[..$pos].contains(&(id as u32)) {
                         return Err(StorageError::DuplicateComponent(world.register::<$ty>()));
                     }
@@ -110,7 +110,7 @@ impl DynamicBundle {
         if self.world != world.id {
             return Err(StorageError::ForeignBundle);
         }
-        world.prepare::<T>()?;
+        world.prepare_writable::<T>()?;
         let id = world.registry.find::<T>().unwrap();
         self.check(world, id)?;
         self.entries.push(Entry {
@@ -255,6 +255,35 @@ impl World {
         let col = &mut table.columns[pos];
         col.changes
             .push(table.entities.len() - 1, self.tick, self.tick, self.tick);
+    }
+
+    /// Spawn a prefab definition with a complete tuple, hidden from ordinary gameplay queries.
+    pub fn spawn_prefab<B: Bundle>(&mut self, bundle: B) -> Result<Entity, StorageError> {
+        let mut plan = self.bundle_plan::<B>()?;
+        let mut shape = self.tables.list[plan.table as usize].shape.clone();
+        let prefab = self.prepare::<crate::Prefab>()?;
+        let disabled = self.prepare::<crate::Disabled>()?;
+        let mut add = |id| match shape.dense.binary_search(&id) {
+            Ok(_) => false,
+            Err(pos) => {
+                shape.dense.insert(pos, id);
+                true
+            }
+        };
+        let add_prefab = add(prefab);
+        let add_disabled = add(disabled);
+        plan.table = self.tables.resolve(shape, self.tick);
+        let e = self.spawn_at(plan.table);
+        bundle.write(self, e, plan);
+        if add_prefab {
+            self.push_value(e, plan.table, prefab, crate::Prefab);
+        }
+        if add_disabled {
+            self.push_value(e, plan.table, disabled, crate::Disabled);
+        }
+        self.observe_spawn(e);
+        self.flush_observers();
+        Ok(e)
     }
 
     /// Spawn a typed component tuple, resolving its shape once per world.

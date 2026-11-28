@@ -96,7 +96,8 @@ impl Identities {
     }
 
     /// Resolve a candidate slot. The world validates UID equality before publishing the handle.
-    pub(crate) fn slot(&self, uid: Uid) -> Option<u32> {
+    #[inline]
+    fn slot(&self, uid: Uid) -> Option<u32> {
         let raw = uid.get();
         let key = raw / SIZE as u64;
         let index = key.wrapping_sub(self.first);
@@ -106,6 +107,18 @@ impl Identities {
             self.other.get(&key)?
         };
         Some(page.slot((raw % SIZE as u64) as usize))
+    }
+
+    /// Sequential allocation starts at slot zero. Verify the prediction against the live UID
+    /// before consulting the page map for imported, recycled or interleaved allocations.
+    #[inline]
+    pub(crate) fn resolve(&self, uid: Uid, owners: &[Option<Uid>]) -> Option<u32> {
+        let predicted = uid.get().wrapping_sub(self.first * SIZE as u64);
+        if predicted < owners.len() as u64 && owners[predicted as usize] == Some(uid) {
+            return Some(predicted as u32);
+        }
+        let slot = self.slot(uid)?;
+        (owners.get(slot as usize) == Some(&Some(uid))).then_some(slot)
     }
 
     /// Retire a live mapping; release its page as soon as the last owner leaves.

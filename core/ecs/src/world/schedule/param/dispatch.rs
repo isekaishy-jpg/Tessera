@@ -56,10 +56,9 @@ fn select(
     let mut prior: Vec<(&QueryAccess, &Selection)> = Vec::new();
     for (s, plans) in systems.iter().zip(&selections) {
         for (a, plan) in s.access.queries.iter().zip(plans) {
-            if prior
-                .iter()
-                .any(|(b, previous)| a.value_overlap(b) && plan.overlaps(previous))
-            {
+            if prior.iter().any(|(b, previous)| {
+                a.across_conflicts(b) || (a.value_overlap(b) && plan.overlaps(previous))
+            }) {
                 return Err(ScheduleError::Conflict(
                     "overlapping selected component rows".into(),
                 ));
@@ -110,8 +109,12 @@ pub(in crate::world::schedule) fn run_batch(
             &mut world.tables,
             &mut world.auxiliary,
             &world.shared,
-            &world.slots,
-            world.id,
+            crate::world::slots::IdView {
+                slots: &world.slots,
+                id: world.id,
+                identities: &world.identities,
+                uids: &world.uids,
+            },
             world.tick,
             &demand,
         );
@@ -177,8 +180,12 @@ pub(in crate::world::schedule) fn run_pinned(
         &mut world.tables,
         &mut world.auxiliary,
         &world.shared,
-        &world.slots,
-        world.id,
+        crate::world::slots::IdView {
+            slots: &world.slots,
+            id: world.id,
+            identities: &world.identities,
+            uids: &world.uids,
+        },
         world.tick,
         &demand,
     );

@@ -6,5 +6,6 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
 - **`unsafe`:** allowed (ECS storage, containers); every `unsafe` block has a `// SAFETY:` comment.
 - **Not here:** anything that calls the OS, a driver or a native library (`platform/`).
 - **Crates:** `ecs` (`tessera-ecs`) owns entities, resources, component storage, change tracking
-  and world transfers. It also runs typed systems, deferred commands and frame events.
+  and world transfers. It runs typed systems, deferred commands and frame events, and owns
+  relationship indices, named hierarchies and prefab inheritance.
   See the [ECS guide](ecs/README.md) for API and benchmark entry points.

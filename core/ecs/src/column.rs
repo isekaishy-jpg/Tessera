@@ -148,6 +148,11 @@ pub(crate) struct Stamps {
 }
 
 impl Stamps {
+    /// All live rows were written at the same tick.
+    pub(crate) fn fill(&mut self, tick: Tick) {
+        self.base = tick;
+        self.rows.clear();
+    }
     /// Materialize writable row stamps before a query splits the column into chunks.
     pub(crate) fn rows_mut(&mut self, len: usize) -> &mut [Tick] {
         self.rows.resize(len, self.base);

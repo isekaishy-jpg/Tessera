@@ -12,11 +12,13 @@ mod lookup;
 mod observe;
 pub use observe::On;
 mod query;
+pub(crate) mod relation;
 mod schedule;
 pub use lookup::Lookup;
 pub use query::{
-    Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Or, Prefab, Query, QueryAccess,
-    QueryData, QueryError, QueryFilter, QueryState, SliceMut, With, Without,
+    Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Inherit, InheritedSlice, Or, Prefab,
+    Query, QueryAccess, QueryData, QueryError, QueryFilter, QueryState, SliceMut, Up, With,
+    Without,
 };
 pub use schedule::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,
@@ -33,6 +35,9 @@ use crate::auxiliary::Auxiliary;
 use crate::table::{Location, Tables};
 pub use bundle::{Bundle, DynamicBundle};
 use storage::RemovalHook;
+
+/// Component descriptors and previous values from one retired row.
+type Detached = Vec<(usize, Option<crate::column::Owned>)>;
 
 /// The identity currently occupying a slot.
 #[derive(Clone, Copy)]
@@ -104,6 +109,12 @@ pub struct World {
     single_transfer: Option<transfer::CachedTransfer>,
     /// Invalidates incoming transfer plans when table indices change.
     table_revision: u64,
+    /// Registered relation policies and reverse indices.
+    graph: relation::Graph,
+    /// Named segments indexed by parent.
+    names: relation::Names,
+    /// Resolved archetypes for direct prefab instantiation.
+    prefabs: relation::prefab::Prefabs,
 }
 
 impl Default for World {
@@ -140,6 +151,9 @@ impl World {
             last_plan: None,
             single_transfer: None,
             table_revision: 0,
+            graph: Default::default(),
+            names: Default::default(),
+            prefabs: Default::default(),
         }
     }
 
@@ -203,9 +217,9 @@ impl World {
 
     /// Find the entity currently known by this stable identity.
     pub fn resolve(&self, uid: Uid) -> Option<Entity> {
-        let index = self.identities.slot(uid)?;
+        let index = self.identities.resolve(uid, &self.uids)?;
         let live = self.slots.get(index)?;
-        (self.uids[index as usize] == Some(uid)).then_some(Entity {
+        Some(Entity {
             world: self.id,
             index,
             generation: live.generation,
@@ -221,16 +235,32 @@ impl World {
 
     /// Destroy one entity without dispatching a callback inside a larger table traversal.
     fn despawn_inner(&mut self, entity: Entity) -> bool {
-        let Some(live) = self.live(entity) else {
+        if !self.graph.is_empty() {
+            return self.despawn_related(entity);
+        }
+        let Some(values) = self.retire_row(entity, None) else {
             return false;
         };
-        let mut detached = self.detach_auxiliary(entity);
+        self.publish_retired(entity, values);
+        true
+    }
+
+    /// Retire one row after graph policies have been applied.
+    fn retire_row(&mut self, entity: Entity, toggles: Option<Detached>) -> Option<Detached> {
+        let live = self.live(entity)?;
+        let mut detached = toggles.unwrap_or_else(|| self.toggle_removals(entity));
+        self.detach_auxiliary(entity, &mut detached);
         let (swapped, dense) = self.tables.detach(live.location);
         self.repair(swapped, live.location);
         detached.extend(dense.into_iter().map(|(id, value)| (id, Some(value))));
         self.retire(entity);
         self.tables.counters.despawns += 1;
         self.with_pool(|pool| pool.recycle(entity));
+        Some(detached)
+    }
+
+    /// Run value hooks only after all affected identities and indices are consistent.
+    fn publish_retired(&mut self, entity: Entity, mut detached: Detached) {
         for (id, _) in &detached {
             if let Some(log) = self.removed.get_mut(id) {
                 log.push(entity);
@@ -247,7 +277,6 @@ impl World {
                 self.observers.enqueue(*id, On::Remove, entity);
             }
         }
-        true
     }
 
     /// Registered component metadata.
@@ -333,6 +362,7 @@ impl World {
         let location = self.tables.list[table as usize].append(entity, table);
         self.identities.insert(uid, entity.index);
         self.slots.set(entity, location);
+        self.graph.moved(entity.index);
         if index == self.uids.len() {
             self.uids.push(Some(uid));
         } else if let Some(entry) = self.uids.get_mut(index) {
@@ -346,9 +376,14 @@ impl World {
     /// Remove a known-live slot and its stable identifier after detaching the row.
     #[inline]
     fn retire(&mut self, e: Entity) -> Uid {
+        if !self.names.is_empty() {
+            self.names.remove(e);
+        }
         let i = e.index as usize;
         self.slots.remove(e.index);
+        self.graph.moved(e.index);
         let uid = self.uids[i].take().unwrap();
+        self.prefabs.retire(uid);
         self.identities.remove(uid);
         uid
     }
