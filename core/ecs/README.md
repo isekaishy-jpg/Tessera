@@ -68,6 +68,14 @@ the standard phases. `when` and `unless` select runtime flags. `StateMachine` ru
 schedules on transitions. `FixedStep::advance` returns the capped step count and interpolation
 fraction for elapsed wall time.
 
+Exit actions see the previous `State<S>` and entry actions see the target. If either phase
+returns an error or unwinds, `machine.pending(&world)` reports the target and `in_state` is
+false until execution resumes. A new transition returns `PendingExit` or `PendingEntry`.
+After reconciling any partial effects, call `machine.retry(&mut world)` to replay the pending
+phase from its start. Retrying entry preserves the completed exit. Alternatively,
+`machine.abort(&mut world)` restores the previous state without running schedules. Only the
+original machine may retry. A replacement machine of the same state type may abort.
+
 `run` advances the world tick and delivers events, then executes compatible functions in batches.
 A batch that observes `Changed` or `Added` advances the tick again before its commands publish.
 The reader sees later writes on its next successful run. Events still rotate once per outer frame.
@@ -82,8 +90,14 @@ and accepts component keys resolved there.
 `EventWriter<T>` emits to next frame's `EventReader<T>`. Each `RemovedComponents<T>` parameter
 keeps its own cursor. Insert `Signals::default()` as a resource for deduplicated entity wakeups in
 table and row order. Register `World::observe::<T>` for `On::Add`, `On::Set` or `On::Remove`.
-Observers see published mutations. Nested notifications run in FIFO order. A panicking observer
-discards the remaining notifications and subsequent operations can dispatch again.
+Observers see published mutations. Nested notifications run in FIFO order. An operation stages
+observer events until its old-value hooks finish. A hook failure discards its undelivered batch.
+A failing observer or world replacement ends that dispatch and discards its remaining events.
+Already committed mutations persist.
+
+Retiring a relation source publishes one removal for its original forward component. For a
+many-target source the old-value hook receives the complete list. Surviving neighbors receive
+the final replacement or removal of their own forward components.
 
 `set_profiling(true)` records each system's last and mean execution time and the time spent
 applying deferred outputs. Run `cargo bench -p tessera-ecs --bench schedule` for the 24-system
@@ -167,6 +181,10 @@ the new handles in file order. The loader stages typed values and checks the com
 before publishing rows. Existing UIDs and root names must be distinct. References resolve to
 their final handles, and observers see the complete import. Import replaces saved resources and
 preserves unrelated values. A source reference must resolve inside the saved world.
+
+Scene load and worker merge publish initial adds in imported row order. A symmetric edge that
+changes a resident component also delivers one Add or Set for that resident, after the complete
+graph and names are visible. A replacement hook receives the resident's pre-import value.
 
 Fields and enum variants match by wire name throughout a nested value. Added fields use their
 `Reflect::missing` value. Numbers default to zero, strings and collections to empty, and

@@ -154,6 +154,7 @@ impl World {
         dest: &mut World,
         owners: &[Entity],
         map: &dyn Fn(Entity) -> Entity,
+        notices: &mut super::Notices,
     ) {
         for (name, codec) in &self.reflection.relations {
             dest.reflection
@@ -180,7 +181,7 @@ impl World {
         }
         for edge in self.external.edges.values().flatten() {
             if self.contains(edge.source) {
-                (edge.codec.publish_external)(dest, map(edge.source), map(edge.target));
+                (edge.codec.publish_external)(dest, map(edge.source), map(edge.target), notices);
             }
         }
         for (e, parent, name) in self.names.entries() {

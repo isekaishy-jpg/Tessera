@@ -352,8 +352,7 @@ impl World {
         if add_disabled {
             self.push_value(e, plan.table, disabled, crate::Disabled);
         }
-        self.observe_spawn(e);
-        self.flush_observers();
+        self.observe_spawns(&[e]);
         Ok(e)
     }
 
@@ -371,8 +370,7 @@ impl World {
             entity,
             plan,
         });
-        self.observe_spawn(entity);
-        self.flush_observers();
+        self.observe_spawns(&[entity]);
         Ok(entity)
     }
 
@@ -394,8 +392,7 @@ impl World {
             entity,
             plan,
         });
-        self.observe_spawn(entity);
-        self.flush_observers();
+        self.observe_spawns(&[entity]);
         Ok(())
     }
 
@@ -453,9 +450,8 @@ impl World {
                 plan,
             });
             entities.push(entity);
-            self.observe_spawn(entity);
         }
-        self.flush_observers();
+        self.observe_spawns(&entities);
         Ok(entities)
     }
 
@@ -501,8 +497,7 @@ impl World {
         for e in bundle.entries {
             (e.write)(self, entity, dest, e.id.index as usize, e.value);
         }
-        self.observe_spawn(entity);
-        self.flush_observers();
+        self.observe_spawns(&[entity]);
         entity
     }
 
@@ -535,8 +530,7 @@ impl World {
             self.push_bytes(e, to, key, value);
             super::On::Add
         };
-        self.observers.enqueue(key, event, e);
-        self.flush_observers();
+        self.notify(key, event, e);
         Ok(())
     }
 

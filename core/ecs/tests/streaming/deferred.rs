@@ -1,6 +1,84 @@
 use super::*;
 
 #[test]
+fn imports_publish_each_resident_reciprocal_component_once() {
+    use std::sync::Mutex;
+    struct Friends;
+    impl Relation for Friends {
+        const SYMMETRIC: bool = true;
+    }
+    for populated in [false, true] {
+        let mut author = World::new();
+        author.persist_relation::<Friends>().unwrap();
+        let resident = author.spawn_empty();
+        let existing = author.spawn_empty();
+        if populated {
+            author.relate::<Friends>(resident, existing).unwrap();
+        }
+        let initial = author.save_scene(&[resident, existing]).unwrap();
+        let arrivals = [author.spawn_empty(), author.spawn_empty()];
+        for (row, name) in arrivals.into_iter().zip(["first", "second"]) {
+            author.set_name(row, name).unwrap();
+            author.relate::<Friends>(row, resident).unwrap();
+        }
+        let file = author.save_scene(&arrivals).unwrap();
+        for merge in [false, true] {
+            let mut dest = World::new();
+            dest.persist_relation::<Friends>().unwrap();
+            let ids = dest.load(&initial).unwrap();
+            let resident = ids[0];
+            let events = Arc::new(Mutex::new(Vec::new()));
+            for kind in [On::Add, On::Set] {
+                let events = events.clone();
+                dest.observe::<Targets<Friends>>(kind, move |w, e| {
+                    assert_eq!(
+                        w.targets::<Friends>(resident).count(),
+                        2 + usize::from(populated)
+                    );
+                    assert!(
+                        w.targets::<Friends>(resident)
+                            .any(|other| w.name(other) == Some("second"))
+                    );
+                    events.lock().unwrap().push((e, kind));
+                });
+            }
+            let old = Arc::new(Mutex::new(Vec::new()));
+            let log = old.clone();
+            dest.on_remove::<Targets<Friends>>(move |e, value| {
+                log.lock().unwrap().push((e, value.to_vec()));
+            });
+            let rows = if merge {
+                let mut worker = World::new();
+                worker.persist_relation::<Friends>().unwrap();
+                worker
+                    .load_with(
+                        &file,
+                        LoadOptions {
+                            keep_external: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                dest.merge(worker).unwrap()
+            } else {
+                dest.load(&file).unwrap()
+            };
+            let changed = if populated { On::Set } else { On::Add };
+            assert_eq!(
+                *events.lock().unwrap(),
+                [(rows[0], On::Add), (rows[1], On::Add), (resident, changed)]
+            );
+            let expected = if populated {
+                vec![(resident, vec![ids[1]])]
+            } else {
+                vec![]
+            };
+            assert_eq!(*old.lock().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn independently_loaded_reciprocal_edges_publish_once() {
     struct Friends;
     impl Relation for Friends {

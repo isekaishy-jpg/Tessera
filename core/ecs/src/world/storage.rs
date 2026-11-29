@@ -39,8 +39,7 @@ impl World {
             hook(entity, value);
         }
         if !self.observers.is_empty() {
-            self.observers.enqueue(id, On::Remove, entity);
-            self.flush_observers();
+            self.notify(id, On::Remove, entity);
         }
     }
 
@@ -124,8 +123,7 @@ impl World {
         }
         if !self.observers.is_empty() {
             let event = if previous.is_some() { On::Set } else { On::Add };
-            self.observers.enqueue(id, event, entity);
-            self.flush_observers();
+            self.notify(id, event, entity);
         }
         Ok(previous)
     }

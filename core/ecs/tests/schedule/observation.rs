@@ -123,3 +123,23 @@ fn structural_query_tracks_incoming_rows_and_restored_live_owners() {
     let incoming = source.move_to(&mut dest, &[last]).unwrap()[0];
     check(&mut dest, &[(incoming, 33)]);
 }
+#[test]
+fn a_moved_world_discards_unfinished_dispatch_before_its_next_operation() {
+    let mut world = World::new();
+    let saved = Arc::new(Mutex::new(None));
+    let destination = saved.clone();
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let log = values.clone();
+    world.observe::<Value>(On::Add, move |w, e| {
+        let value = w.get::<Value>(e).unwrap().0;
+        log.lock().unwrap().push(value);
+        if value == 1 {
+            w.spawn((Value(2),)).unwrap();
+            *destination.lock().unwrap() = Some(std::mem::take(w));
+        }
+    });
+    world.spawn((Value(1),)).unwrap();
+    let mut original = saved.lock().unwrap().take().unwrap();
+    original.spawn((Value(3),)).unwrap();
+    assert_eq!(*values.lock().unwrap(), [1, 3]);
+}

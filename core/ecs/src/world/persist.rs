@@ -310,11 +310,9 @@ impl World {
             .into_iter()
             .filter_map(|column| column.publish(self, &entities, &shapes))
             .collect();
-        graph.publish(self, &entities, &outside.handles);
-        for &entity in &entities {
-            self.observe_spawn(entity);
-        }
-        self.flush_observers();
+        let mut notices = super::relation::Notices::for_residents(outside.handles.iter().copied());
+        graph.publish(self, &entities, &outside.handles, &mut notices);
+        self.publish_import(&entities, notices);
         drop(replaced);
         Ok(entities)
     }

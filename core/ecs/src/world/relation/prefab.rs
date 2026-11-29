@@ -139,7 +139,7 @@ impl World {
         self.get_mut(e)
     }
     /// Spawn directly into the base-specific archetype, without duplicating shared components.
-    fn instance_row(&mut self, template: Entity) -> Entity {
+    fn instance_row(&mut self, template: Entity, batch: &mut crate::world::Batch) -> Entity {
         let uid = self.uid(template).expect("prevalidated template");
         let (table, id) = if let Some(&known) = self.prefabs.templates.get(&uid) {
             known
@@ -170,7 +170,7 @@ impl World {
             },
         );
         if self.observers.watches(On::Add) {
-            self.observers.enqueue(id, On::Add, e);
+            self.observers.stage(batch, id, On::Add, e);
         }
         e
     }
@@ -234,11 +234,12 @@ impl World {
         if self.get::<Prefab>(template).is_none() {
             return Err(StorageError::ExpectedPrefab(template));
         }
+        let mut batch = Default::default();
         if self.related_to::<ChildOf>(template).is_empty()
             && self.target::<InstanceOf>(template).is_none()
         {
-            let root = self.instance_row(template);
-            self.flush_observers();
+            let root = self.instance_row(template, &mut batch);
+            self.dispatch(batch);
             return Ok(root);
         }
         // Plan before spawning. A child path combined with a prefab chain can form a cycle.
@@ -247,7 +248,7 @@ impl World {
         let k = self.relation_kind::<ChildOf>();
         let mut changes = Notices::default();
         for (definition, parent) in plan {
-            let e = self.instance_row(definition);
+            let e = self.instance_row(definition, &mut batch);
             if let Some(i) = parent {
                 let p = rows[i];
                 self.link_one::<ChildOf>(k, e, p, &mut changes);
@@ -257,8 +258,8 @@ impl World {
             }
             rows.push(e);
         }
-        changes.publish(self);
-        self.flush_observers();
+        changes.publish(self, &mut batch);
+        self.dispatch(batch);
         Ok(rows[0])
     }
 }

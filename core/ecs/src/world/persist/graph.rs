@@ -1,6 +1,7 @@
 //! Stage authoritative edges and names, then rebuild the world's derived indices.
 use super::frame::{Cursor, blob, count};
 use crate::reflect::{Result, error};
+use crate::world::relation::Notices;
 use crate::{ChildOf, Cleanup, Disabled, Entity, InstanceOf, Prefab, Relation, Uid, World};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::any::TypeId;
@@ -11,7 +12,7 @@ type Edges = Vec<(u32, u32)>;
 /// Enumerate only the marker's live edges in stable directory order.
 type Gather = fn(&World, &[(Uid, Entity)]) -> Vec<(u32, Entity)>;
 /// Install a set of already validated edges on newly created rows.
-type Publish = fn(&mut World, &[Entity], &[(u32, u32)]);
+type Publish = fn(&mut World, &[Entity], &[(u32, u32)], &mut Notices);
 
 /// Local typed operations and the policies affecting wire compatibility.
 #[derive(Clone, Copy)]
@@ -29,7 +30,7 @@ pub(in crate::world) struct RelationCodec {
     /// Reject an external endpoint that the relation cannot accept in a live world.
     validate_target: fn(&World, Entity, Option<Entity>) -> Result<()>,
     /// Publish one deferred edge unless another selection has supplied the same edge.
-    pub(in crate::world) publish_external: fn(&mut World, Entity, Entity),
+    pub(in crate::world) publish_external: fn(&mut World, Entity, Entity, &mut Notices),
 }
 impl RelationCodec {
     /// Both endpoints own a forward component for a symmetric relation.
@@ -59,9 +60,9 @@ impl RelationCodec {
             ty: TypeId::of::<R>(),
             flags,
             publish: World::import_edges::<R>,
-            publish_external: |w, source, target| {
+            publish_external: |w, source, target, notices| {
                 if !w.targets::<R>(source).any(|e| e == target) {
-                    w.import_edges::<R>(&[source, target], &[(0, 1)]);
+                    w.import_edges::<R>(&[source, target], &[(0, 1)], notices);
                 }
             },
             validate_target: |w, entity, partner| {
@@ -411,7 +412,13 @@ impl<'a> SceneGraph<'a> {
         Ok(())
     }
     /// Publish on new rows after component columns are complete. Names follow the final hierarchy.
-    pub(super) fn publish(self, w: &mut World, entities: &[Entity], external: &[Entity]) {
+    pub(super) fn publish(
+        self,
+        w: &mut World,
+        entities: &[Entity],
+        external: &[Entity],
+        notices: &mut Notices,
+    ) {
         let endpoints;
         let endpoints = if external.is_empty() {
             entities
@@ -443,7 +450,7 @@ impl<'a> SceneGraph<'a> {
                     false
                 });
             }
-            (codec.publish)(w, endpoints, &edges);
+            (codec.publish)(w, endpoints, &edges, notices);
         }
         for m in self.meta {
             if !m.name.is_empty() {

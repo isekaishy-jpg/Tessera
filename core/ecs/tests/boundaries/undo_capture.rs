@@ -17,6 +17,47 @@ impl Clone for Sample {
 }
 
 #[test]
+fn retirement_captures_transitive_sources_before_either_world_changes() {
+    use crate::{ChildOf, Relation, Shared};
+    enum Refers {}
+    impl Relation for Refers {}
+    let mut world = World::new();
+    let mut destination = World::new();
+    let [root, child, leaf] = std::array::from_fn(|_| world.spawn_empty());
+    let switch = Arc::new(AtomicBool::new(true));
+    let neighbor = world.spawn((Sample(switch.clone()),)).unwrap();
+    world.set_shared(root, Shared(3u8)).unwrap();
+    world.relate::<ChildOf>(child, root).unwrap();
+    world.relate::<ChildOf>(leaf, child).unwrap();
+    world.relate::<Refers>(neighbor, leaf).unwrap();
+    for moving in [false, true] {
+        world.begin_undo().unwrap();
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| {
+                if moving {
+                    world.move_to(&mut destination, &[root]).unwrap();
+                } else {
+                    world.despawn_shared(&Shared(3u8));
+                }
+            }))
+            .is_err()
+        );
+        assert_eq!(world.end_undo().unwrap(), 0);
+        assert_eq!(world.len(), 4);
+        assert_eq!(destination.len(), 0);
+        assert_eq!(world.target::<ChildOf>(child), Some(root));
+        assert_eq!(world.target::<ChildOf>(leaf), Some(child));
+        assert_eq!(world.target::<Refers>(neighbor), Some(leaf));
+    }
+    switch.store(false, Ordering::Relaxed);
+    world.begin_undo().unwrap();
+    world.move_to(&mut destination, &[root]).unwrap();
+    assert_eq!(world.end_undo().unwrap(), 4);
+    assert_eq!(world.len(), 1);
+    assert_eq!(world.target::<Refers>(neighbor), None);
+}
+
+#[test]
 fn replacing_partners_prepares_both_displaced_owners() {
     enum Pair {}
     impl crate::Relation for Pair {

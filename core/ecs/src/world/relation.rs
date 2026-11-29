@@ -123,29 +123,68 @@ impl<R: Relation> Component for Targets<R> {
 
 /// Delayed value and lifecycle notifications emitted after index publication.
 #[derive(Default)]
-struct Notices(Vec<(usize, On, Entity, Option<Owned>)>);
+pub(super) struct Notices {
+    /// Final component changes in publication order.
+    items: Vec<(usize, On, Entity, Option<Owned>)>,
+    /// Imports deliver initial membership separately and coalesce edits to resident components.
+    import: Option<Box<ResidentChanges>>,
+}
+
+/// One import's pre-existing endpoints and their first published changes.
+#[derive(Default)]
+struct ResidentChanges {
+    /// Endpoints already present before the imported rows were activated.
+    owners: rustc_hash::FxHashSet<Entity>,
+    /// Original value and initial event kind are retained on the first change only.
+    seen: rustc_hash::FxHashSet<(usize, Entity)>,
+}
 
 impl Notices {
+    /// Imported rows receive initial Add events from their final shape.
+    pub(super) fn for_residents(owners: impl Iterator<Item = Entity>) -> Self {
+        Self {
+            items: Vec::new(),
+            import: Some(Box::new(ResidentChanges {
+                owners: owners.collect(),
+                ..Default::default()
+            })),
+        }
+    }
+
+    /// Only an observed old value for this operation can require a list clone.
+    fn needs_old(&self, hooked: bool, id: usize, e: Entity) -> bool {
+        hooked
+            && self
+                .import
+                .as_ref()
+                .is_none_or(|r| r.owners.contains(&e) && !r.seen.contains(&(id, e)))
+    }
+
     /// Keep prior values only when user code needs them.
     fn note<T: Component>(&mut self, w: &World, id: usize, event: On, e: Entity, old: Option<T>) {
+        if let Some(residents) = &mut self.import
+            && (!residents.owners.contains(&e) || !residents.seen.insert((id, e)))
+        {
+            return;
+        }
         let needs_value = old.is_some() && w.hooks.contains_key(&id);
         if w.observers.watches(event)
             || needs_value
             || (event == On::Remove && w.removed.contains_key(&id))
         {
             let prior = old.filter(|_| needs_value).map(|v| Box::new(v) as Owned);
-            self.0.push((id, event, e, prior));
+            self.items.push((id, event, e, prior));
         }
     }
     /// Finish hook and observer bookkeeping without dispatching observers inside a compound edit.
-    fn publish(self, w: &mut World) {
-        for (id, event, e, old) in self.0 {
+    pub(super) fn publish(self, w: &mut World, batch: &mut super::Batch) {
+        for (id, event, e, old) in self.items {
             if event == On::Remove
                 && let Some(log) = w.removed.get_mut(&id)
             {
                 log.push(e);
             }
-            w.observers.enqueue(id, event, e);
+            w.observers.stage(batch, id, event, e);
             if let (Some(old), Some(hook)) = (old, w.hooks.get(&id)) {
                 hook(e, old.as_ref());
             }
@@ -172,8 +211,8 @@ struct Ops {
     cleanup: Cleanup,
     /// Copy outgoing endpoints for one source before changing its row.
     outgoing: fn(&World, Entity, &mut Vec<Entity>),
-    /// Remove one directed edge.
-    unlink: fn(&mut World, usize, Entity, Entity, &mut Notices),
+    /// Remove all retiring targets from one surviving source.
+    strip_retired: fn(&mut World, Entity, &rustc_hash::FxHashSet<Entity>, &mut Notices),
     /// Strip an outgoing edge whose old reverse index lives in another world.
     strip: fn(&mut World, Entity, Entity, &mut Notices),
 }
@@ -189,7 +228,7 @@ impl Ops {
             cleanup: R::CLEANUP,
             symmetric: R::SYMMETRIC,
             outgoing: |w, e, list| list.extend(w.targets::<R>(e)),
-            unlink: World::unlink_one::<R>,
+            strip_retired: World::strip_retired::<R>,
             strip: World::strip_edge::<R>,
         }
     }
@@ -271,8 +310,9 @@ impl World {
         if R::SYMMETRIC && source != target {
             self.link_one::<R>(k, target, source, &mut notices);
         }
-        notices.publish(self);
-        self.flush_observers();
+        let mut batch = super::Batch::new();
+        notices.publish(self, &mut batch);
+        self.dispatch(batch);
         Ok(true)
     }
     /// Remove a relationship and its symmetric counterpart. A missing edge returns false.
@@ -306,8 +346,9 @@ impl World {
         if R::SYMMETRIC && source != target {
             self.unlink_one::<R>(k, target, source, &mut notices);
         }
-        notices.publish(self);
-        self.flush_observers();
+        let mut batch = super::Batch::new();
+        notices.publish(self, &mut batch);
+        self.dispatch(batch);
         Ok(true)
     }
     /// Capture reciprocal owners, including both partners displaced by an exclusive link.
@@ -337,7 +378,12 @@ impl World {
     }
 
     /// Install prevalidated edges on imported rows and their reciprocal owners.
-    pub(super) fn import_edges<R: Relation>(&mut self, entities: &[Entity], edges: &[(u32, u32)]) {
+    pub(super) fn import_edges<R: Relation>(
+        &mut self,
+        entities: &[Entity],
+        edges: &[(u32, u32)],
+        notices: &mut Notices,
+    ) {
         let kind = self.relation_kind::<R>();
         for &(source, target) in edges {
             let source = entities[source as usize];
@@ -350,10 +396,9 @@ impl World {
                 self.external.forget::<R>(source, self.uid(target));
                 self.external.forget::<R>(target, self.uid(source));
             }
-            let mut notices = Notices::default();
-            self.link_one::<R>(kind, source, target, &mut notices);
+            self.link_one::<R>(kind, source, target, notices);
             if R::SYMMETRIC && source != target {
-                self.link_one::<R>(kind, target, source, &mut notices);
+                self.link_one::<R>(kind, target, source, notices);
             }
         }
     }
@@ -431,7 +476,9 @@ impl World {
         else {
             return false;
         };
-        let old = self.hooks.contains_key(&id).then(|| list.clone());
+        let old = changes
+            .needs_old(self.hooks.contains_key(&id), id, source)
+            .then(|| list.clone());
         edit(&mut list.values);
         changes.note(self, id, On::Set, source, old);
         true
@@ -455,16 +502,45 @@ impl World {
             order.dirty.push(source.index);
         }
     }
-    /// Remove the authoritative component or a single member of its list.
-    fn strip_edge<R: Relation>(&mut self, source: Entity, target: Entity, changes: &mut Notices) {
+    /// Remove a surviving source's exclusive value and its derived prefab membership.
+    fn remove_target<R: Relation>(&mut self, source: Entity, changes: &mut Notices) {
         if TypeId::of::<R>() == TypeId::of::<InstanceOf>() {
             self.clear_base(source);
         }
+        let (id, old) = self
+            .take_value::<Target<R>>(source)
+            .expect("existing forward edge");
+        changes.note(self, id, On::Remove, source, Some(old));
+    }
+
+    /// Filter one survivor once, retaining its original list only for an old-value hook.
+    fn strip_retired<R: Relation>(
+        &mut self,
+        source: Entity,
+        removed: &rustc_hash::FxHashSet<Entity>,
+        changes: &mut Notices,
+    ) {
         if R::EXCLUSIVE {
-            let (id, old) = self
-                .take_value::<Target<R>>(source)
-                .expect("existing forward edge");
+            self.remove_target::<R>(source, changes);
+        } else if self
+            .get::<Targets<R>>(source)
+            .unwrap()
+            .iter()
+            .all(|e| removed.contains(e))
+        {
+            let (id, old) = self.take_value::<Targets<R>>(source).unwrap();
             changes.note(self, id, On::Remove, source, Some(old));
+        } else {
+            self.edit_targets::<R>(source, changes, |values| {
+                values.retain(|target| !removed.contains(target));
+            });
+        }
+    }
+
+    /// Remove the authoritative component or a single member of its list.
+    fn strip_edge<R: Relation>(&mut self, source: Entity, target: Entity, changes: &mut Notices) {
+        if R::EXCLUSIVE {
+            self.remove_target::<R>(source, changes);
         } else {
             let old = self
                 .get::<Targets<R>>(source)

@@ -258,21 +258,22 @@ pub(super) struct Notices {
 impl Notices {
     /// Publish deterministic membership notifications after rebuilding all topology.
     pub(super) fn publish(self, w: &mut World) {
+        let mut batch = Default::default();
         for (e, id, event, old) in self.old {
             if event == On::Remove
                 && let Some(log) = w.removed.get_mut(&id)
             {
                 log.push(e);
             }
-            w.observers.enqueue(id, event, e);
+            w.observers.stage(&mut batch, id, event, e);
             if let (Some(value), Some(hook)) = (old, w.hooks.get(&id)) {
                 hook(e, value.as_ref());
             }
         }
         for (e, id) in self.added {
-            w.observers.enqueue(id, On::Add, e);
+            w.observers.stage(&mut batch, id, On::Add, e);
         }
-        w.flush_observers();
+        w.dispatch(batch);
     }
 }
 

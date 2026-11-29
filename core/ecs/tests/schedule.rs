@@ -3,6 +3,9 @@
 #[path = "schedule/observation.rs"]
 mod observation;
 
+#[path = "schedule/transitions.rs"]
+mod transitions;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tessera_ecs::*;

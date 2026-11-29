@@ -1,13 +1,36 @@
 //! Apply target-deletion policy through an explicit worklist, including ownership cycles.
 use super::{Cleanup, Entity, Notices, World};
 use crate::auxiliary::Auxiliary;
-use crate::world::Detached;
-use rustc_hash::FxHashMap;
+use crate::world::{Batch, Detached};
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+
+/// Complete source-world obligations for a destruction or transfer, before either world changes.
+#[derive(Default)]
+pub(super) struct RetirementPlan {
+    /// Stable traversal order used for row removal and its notifications.
+    rows: Vec<Entity>,
+    /// Unique owners that will disappear from this world.
+    retiring: FxHashSet<Entity>,
+    /// Each surviving forward component affected by the cut, in first-change order.
+    survivors: Vec<(usize, Entity)>,
+    /// Fallible toggle snapshots for retirement hooks.
+    toggles: FxHashMap<Entity, Detached>,
+}
+
+impl RetirementPlan {
+    /// Every row whose undo image must be captured before publishing a cut.
+    pub(super) fn edit_owners(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.rows
+            .iter()
+            .copied()
+            .chain(self.survivors.iter().map(|&(_, e)| e))
+    }
+}
 
 /// Disconnected rows kept alive until both sides of a structural operation are consistent.
 #[derive(Default)]
-pub(super) struct Retirement {
+pub(in crate::world) struct Retirement {
     /// Removed components in retirement order.
     rows: SmallVec<[(Entity, Detached); 1]>,
     /// Relationship events on retired and surviving sources.
@@ -16,17 +39,17 @@ pub(super) struct Retirement {
 
 impl Retirement {
     /// Deliver value and relationship hooks after structural edits are complete.
-    pub(super) fn publish(self, world: &mut World) {
+    pub(in crate::world) fn publish(self, world: &mut World, batch: &mut Batch) {
         for (entity, values) in self.rows {
-            world.publish_retired(entity, values);
+            world.publish_retired(entity, values, batch);
         }
-        self.edges.publish(world);
+        self.edges.publish(world, batch);
     }
 }
 
 impl World {
     /// Detach incident edges before recycling slots. Every reachable owned source is retired once.
-    pub(in crate::world) fn despawn_related(&mut self, entity: Entity) -> bool {
+    pub(in crate::world) fn despawn_related(&mut self, entity: Entity, batch: &mut Batch) -> bool {
         let Some(live) = self.live(entity) else {
             return false;
         };
@@ -44,97 +67,138 @@ impl World {
         });
         if !connected {
             let values = self.retire_row(entity, None).expect("validated live row");
-            self.publish_retired(entity, values);
+            self.publish_retired(entity, values, batch);
             return true;
         }
-        let toggles = self.graph_toggles([entity], |_| true);
-        self.retire_graph([entity], toggles).publish(self);
+        self.retire_selected([entity]).publish(self, batch);
         true
     }
 
-    /// Snapshot fallible toggle clones for the entire ownership closure before changing edges.
-    pub(super) fn graph_toggles(
+    /// Prepare fallible snapshots and the entire undo capture before editing a group of rows.
+    pub(in crate::world) fn retire_selected(
+        &mut self,
+        roots: impl IntoIterator<Item = Entity>,
+    ) -> Retirement {
+        let plan = self.plan_retirement(roots, &[], |_| true);
+        if self.editing() {
+            self.touch_many(plan.edit_owners());
+        }
+        self.retire_graph(plan, &[])
+    }
+
+    /// Resolve the closure and its surviving neighbors against the original graph.
+    pub(super) fn plan_retirement(
         &self,
         roots: impl IntoIterator<Item = Entity>,
+        boundary: &[(usize, Entity, Entity)],
         retained: impl Fn(Entity) -> bool,
-    ) -> FxHashMap<Entity, Detached> {
-        let mut values = FxHashMap::default();
-        if !self
-            .hooks
-            .keys()
-            .any(|id| matches!(self.auxiliary.get(id), Some(Auxiliary::Toggle(_))))
-        {
-            return values;
-        }
-        let mut pending: Vec<_> = roots.into_iter().collect();
+    ) -> RetirementPlan {
+        let mut pending: SmallVec<[Entity; 4]> = roots.into_iter().collect();
+        let mut retiring = FxHashSet::default();
+        let mut rows = Vec::new();
         while let Some(e) = pending.pop() {
-            if !retained(e) || values.contains_key(&e) {
+            if !retained(e) || !self.contains(e) || !retiring.insert(e) {
                 continue;
             }
-            values.insert(e, self.toggle_removals(e));
+            rows.push(e);
             for (k, kind) in self.graph.kinds.iter().enumerate() {
                 if kind.ops.cleanup == Cleanup::DespawnSource {
                     pending.extend(self.incoming(Some(k), e).iter());
                 }
             }
         }
-        values
+
+        // Capture all affected forward owners before the first journalled structural edit.
+        let mut seen = FxHashSet::default();
+        let mut survivors = Vec::new();
+        let mut affected = |kind, source| {
+            if retained(source) && !retiring.contains(&source) && seen.insert((kind, source)) {
+                survivors.push((kind, source));
+            }
+        };
+        for &(kind, source, _) in boundary {
+            affected(kind, source);
+        }
+        for &e in &rows {
+            for k in 0..self.graph.kinds.len() {
+                for source in self.incoming(Some(k), e).iter() {
+                    affected(k, source);
+                }
+            }
+        }
+        let mut toggles = FxHashMap::default();
+        if self
+            .hooks
+            .keys()
+            .any(|id| matches!(self.auxiliary.get(id), Some(Auxiliary::Toggle(_))))
+        {
+            for &e in &rows {
+                toggles.insert(e, self.toggle_removals(e));
+            }
+        }
+        RetirementPlan {
+            rows,
+            retiring,
+            survivors,
+            toggles,
+        }
     }
 
-    /// Finish the entire ownership closure before running hooks or dropping retired values.
+    /// Commit a prepared cut. Row values remain intact until their terminal removal.
     pub(super) fn retire_graph(
         &mut self,
-        roots: impl IntoIterator<Item = Entity>,
-        mut toggles: FxHashMap<Entity, Detached>,
+        plan: RetirementPlan,
+        boundary: &[(usize, Entity, Entity)],
     ) -> Retirement {
-        let mut pending: SmallVec<[Entity; 4]> = roots.into_iter().collect();
-        if self.editing() {
-            let mut visited = rustc_hash::FxHashSet::default();
-            let mut closure = pending.to_vec();
-            while let Some(e) = closure.pop() {
-                if !self.contains(e) || !visited.insert(e) {
+        let RetirementPlan {
+            rows,
+            mut retiring,
+            survivors,
+            mut toggles,
+        } = plan;
+        // Moved targets no longer resolve in this world. Their reverse memberships were
+        // recorded during move preflight, before any source or target row changed address.
+        for &(k, source, target) in boundary {
+            let kind = &mut self.graph.kinds[k];
+            if !kind.ops.prefab {
+                kind.incoming.remove(kind.ops.exclusive, target, source);
+            }
+        }
+        let mut outgoing = Vec::new();
+        for &e in &rows {
+            for k in 0..self.graph.kinds.len() {
+                let ops = self.graph.kinds[k].ops;
+                if ops.prefab {
                     continue;
                 }
-                self.touch(e);
-                for k in 0..self.graph.kinds.len() {
-                    let cascade = self.graph.kinds[k].ops.cleanup == Cleanup::DespawnSource;
-                    let owners: SmallVec<[Entity; 4]> = self.incoming(Some(k), e).iter().collect();
-                    for owner in owners {
-                        self.touch(owner);
-                        if cascade {
-                            closure.push(owner);
-                        }
+                self.graph.kinds[k].incoming.take(ops.exclusive, e);
+                outgoing.clear();
+                (ops.outgoing)(self, e, &mut outgoing);
+                for &target in &outgoing {
+                    if !retiring.contains(&target) && self.contains(target) {
+                        self.graph.kinds[k]
+                            .incoming
+                            .remove(ops.exclusive, target, e);
                     }
                 }
             }
         }
+
+        // Every affected survivor loses all retired or transferred targets in one edit.
+        retiring.extend(boundary.iter().map(|edge| edge.2));
         let mut retired = Retirement::default();
-        let mut outgoing = Vec::new();
-        while let Some(e) = pending.pop() {
-            if !self.contains(e) {
-                continue;
+        for (k, source) in survivors {
+            let kind = &mut self.graph.kinds[k];
+            if let Some(order) = &mut kind.order {
+                order.dirty.push(source.index);
             }
-            for k in 0..self.graph.kinds.len() {
-                let kind = &self.graph.kinds[k];
-                let ops = kind.ops;
-                let incoming: SmallVec<[_; 4]> = self.incoming(Some(k), e).iter().collect();
-                for source in incoming {
-                    if ops.cleanup == Cleanup::DespawnSource {
-                        pending.push(source);
-                    }
-                    (ops.unlink)(self, k, source, e, &mut retired.edges);
-                }
-                outgoing.clear();
-                (ops.outgoing)(self, e, &mut outgoing);
-                for &target in &outgoing {
-                    (ops.unlink)(self, k, e, target, &mut retired.edges);
-                }
-            }
-            retired.rows.push((
-                e,
-                self.retire_row(e, toggles.remove(&e))
-                    .expect("live graph source"),
-            ));
+            (kind.ops.strip_retired)(self, source, &retiring, &mut retired.edges);
+        }
+        for e in rows {
+            let values = self
+                .retire_row(e, toggles.remove(&e))
+                .expect("live graph source");
+            retired.rows.push((e, values));
         }
         retired
     }

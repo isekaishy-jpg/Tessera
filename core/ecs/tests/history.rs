@@ -8,6 +8,33 @@ struct Position(i32);
 struct Speed(i32);
 
 #[test]
+fn undo_hook_interruption_does_not_leak_notices_into_redo() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tessera_ecs::On;
+    let mut w = World::new();
+    let row = w.spawn((Position(1),)).unwrap();
+    w.begin_undo().unwrap();
+    w.insert(row, Position(2)).unwrap();
+    w.end_undo().unwrap();
+    let once = AtomicBool::new(true);
+    w.on_remove::<Position>(move |_, _| {
+        if once.swap(false, Ordering::Relaxed) {
+            panic!("cancel first publication");
+        }
+    });
+    w.insert_resource(Vec::<i32>::new());
+    w.observe::<Position>(On::Set, |w, e| {
+        let value = w.get::<Position>(e).unwrap().0;
+        w.resource_mut::<Vec<i32>>().unwrap().push(value);
+    });
+    assert!(catch_unwind(AssertUnwindSafe(|| w.undo())).is_err());
+    assert_eq!(w.get::<Position>(row), Some(&Position(1)));
+    assert!(w.redo().unwrap());
+    assert_eq!(w.resource::<Vec<i32>>().unwrap(), &[2]);
+}
+
+#[test]
 fn frames_reuse_immutable_columns_and_distinguish_writes_in_the_same_tick() {
     assert!(History::new(0).is_err());
     let mut w = World::new();

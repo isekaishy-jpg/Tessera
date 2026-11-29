@@ -15,6 +15,7 @@ mod observe;
 mod persist;
 pub use persist::LoadOptions;
 mod reflection;
+use observe::Batch;
 pub use observe::On;
 mod query;
 pub(crate) mod relation;
@@ -252,20 +253,21 @@ impl World {
 
     /// Destroy a live entity. A stale, foreign or reserved handle has no effect.
     pub fn despawn(&mut self, entity: Entity) -> bool {
-        let removed = self.despawn_inner(entity);
-        self.flush_observers();
+        let mut batch = Batch::new();
+        let removed = self.despawn_inner(entity, &mut batch);
+        self.dispatch(batch);
         removed
     }
 
     /// Destroy one entity without dispatching a callback inside a larger table traversal.
-    fn despawn_inner(&mut self, entity: Entity) -> bool {
+    fn despawn_inner(&mut self, entity: Entity, batch: &mut Batch) -> bool {
         if !self.graph.is_empty() {
-            return self.despawn_related(entity);
+            return self.despawn_related(entity, batch);
         }
         let Some(values) = self.retire_row(entity, None) else {
             return false;
         };
-        self.publish_retired(entity, values);
+        self.publish_retired(entity, values, batch);
         true
     }
 
@@ -285,7 +287,7 @@ impl World {
     }
 
     /// Run value hooks only after all affected identities and indices are consistent.
-    fn publish_retired(&mut self, entity: Entity, mut detached: Detached) {
+    fn publish_retired(&mut self, entity: Entity, mut detached: Detached, batch: &mut Batch) {
         for (id, _) in &detached {
             if let Some(log) = self.removed.get_mut(id) {
                 log.push(entity);
@@ -299,7 +301,7 @@ impl World {
         if self.observers.watches(On::Remove) {
             detached.sort_unstable_by_key(|item| item.0);
             for (id, _) in &detached {
-                self.observers.enqueue(*id, On::Remove, entity);
+                self.observers.stage(batch, *id, On::Remove, entity);
             }
         }
     }

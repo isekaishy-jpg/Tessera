@@ -278,8 +278,7 @@ impl DynamicSpawner<'_> {
         }
         self.mask = 0;
         self.small = true;
-        self.world.observe_spawn(entity);
-        self.world.flush_observers();
+        self.world.observe_spawns(&[entity]);
         entity
     }
 }

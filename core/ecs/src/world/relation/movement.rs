@@ -1,6 +1,7 @@
 //! Preflight names and cut edges at the boundary of a two-world move.
+use super::lifecycle::RetirementPlan;
 use super::{Cleanup, Entity, Notices, StorageError, World};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::{collections::HashMap, sync::Arc};
 
 /// Directed edge qualified by the source world's relation registration order.
@@ -15,8 +16,8 @@ pub(in crate::world) struct GraphMove {
     incoming: Vec<Edge>,
     /// Names and surviving parent scopes in the destination.
     names: Vec<(Entity, Option<Entity>, Arc<str>)>,
-    /// Fallible toggle snapshots for owned sources that will be retired in the origin.
-    toggles: FxHashMap<Entity, crate::world::Detached>,
+    /// Cascading retirement and survivor edits, resolved before moving the selected rows.
+    retirement: RetirementPlan,
     /// Persistence registrations for relation kinds with internal moved edges.
     schemas: FxHashSet<&'static str>,
 }
@@ -120,7 +121,7 @@ impl GraphMove {
         let owned = plan.incoming.iter().filter_map(|&(k, s, _)| {
             (w.graph.kinds[k].ops.cleanup == Cleanup::DespawnSource).then_some(s)
         });
-        plan.toggles = w.graph_toggles(owned, |e| !selected.contains(&e));
+        plan.retirement = w.plan_retirement(owned, &plan.incoming, |e| !selected.contains(&e));
         Ok(plan)
     }
 
@@ -129,8 +130,7 @@ impl GraphMove {
         &'a self,
         moving: &'a [Entity],
     ) -> impl Iterator<Item = Entity> + 'a {
-        let incoming = self.incoming.iter().map(|&(_, source, _)| source);
-        incoming.chain(moving.iter().copied())
+        self.retirement.edit_owners().chain(moving.iter().copied())
     }
 
     /// Both row batches are committed; restore each derived index before callbacks.
@@ -149,7 +149,6 @@ impl GraphMove {
             remap_components(dest);
             return;
         }
-        let mut left = Notices::default();
         let mut right = Notices::default();
         for name in self.schemas {
             dest.reflection
@@ -182,21 +181,14 @@ impl GraphMove {
                 name,
             );
         }
-        let mut owned = Vec::new();
-        for (k, s, t) in self.incoming {
-            let ops = w.graph.kinds[k].ops;
-            (ops.unlink)(w, k, s, t, &mut left);
-            if ops.cleanup == Cleanup::DespawnSource {
-                owned.push(s);
-            }
-        }
-        let retired = w.retire_graph(owned, self.toggles);
+        let retired = w.retire_graph(self.retirement, &self.incoming);
         remap_components(dest);
-        retired.publish(w);
-        left.publish(w);
-        right.publish(dest);
-        w.flush_observers();
-        dest.flush_observers();
+        let mut source_batch = Default::default();
+        let mut dest_batch = Default::default();
+        retired.publish(w, &mut source_batch);
+        right.publish(dest, &mut dest_batch);
+        w.dispatch(source_batch);
+        dest.dispatch(dest_batch);
     }
 }
 

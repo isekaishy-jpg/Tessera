@@ -28,6 +28,97 @@ struct Tag;
 impl Component for Tag {}
 enum Likes {}
 impl Relation for Likes {}
+
+#[test]
+fn removing_a_group_filters_each_survivor_once_and_preserves_retired_self_edges() {
+    let mut w = World::new();
+    let [a, b, survivor, other] = std::array::from_fn(|_| w.spawn_empty());
+    for e in [a, b] {
+        w.set_shared(e, Shared(5u8)).unwrap();
+    }
+    for e in [a, b, other] {
+        w.relate::<Likes>(survivor, e).unwrap();
+    }
+    w.relate::<Likes>(a, a).unwrap();
+    w.relate::<Likes>(a, b).unwrap();
+    let old = Arc::new(Mutex::new(HashMap::new()));
+    let log = old.clone();
+    w.on_remove::<Targets<Likes>>(move |e, value| {
+        assert!(log.lock().unwrap().insert(e, value.to_vec()).is_none());
+    });
+    let sets = Arc::new(Mutex::new(Vec::new()));
+    let log = sets.clone();
+    w.observe::<Targets<Likes>>(On::Set, move |w, e| {
+        assert_eq!(w.targets::<Likes>(e).collect::<Vec<_>>(), [other]);
+        log.lock().unwrap().push(e);
+    });
+    assert_eq!(w.despawn_shared(&Shared(5u8)), 2);
+    assert_eq!(*sets.lock().unwrap(), [survivor]);
+    assert_eq!(
+        *old.lock().unwrap(),
+        HashMap::from([(a, vec![a, b]), (survivor, vec![a, b, other])])
+    );
+    assert_eq!(
+        w.related_to::<Likes>(other).iter().collect::<Vec<_>>(),
+        [survivor]
+    );
+}
+
+#[test]
+fn shared_retirement_never_delivers_an_unfinished_operations_notices() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut w = World::new();
+    for _ in 0..2 {
+        let e = w.spawn((Tag,)).unwrap();
+        w.set_shared(e, Shared(7u8)).unwrap();
+    }
+    let calls = AtomicUsize::new(0);
+    w.on_remove::<Tag>(move |_, _| {
+        if calls.fetch_add(1, Ordering::Relaxed) == 1 {
+            panic!("interrupted publication");
+        }
+    });
+    let removed = Arc::new(Mutex::new(Vec::new()));
+    let log = removed.clone();
+    w.observe::<Tag>(On::Remove, move |_, e| log.lock().unwrap().push(e));
+    assert!(catch_unwind(AssertUnwindSafe(|| w.despawn_shared(&Shared(7u8)))).is_err());
+    let fresh = w.spawn((Tag,)).unwrap();
+    assert!(w.despawn(fresh));
+    assert_eq!(*removed.lock().unwrap(), [fresh]);
+}
+
+#[test]
+fn retiring_routes_deliver_one_terminal_value_regardless_of_degree() {
+    for degree in [8, 32, 128] {
+        let mut world = World::new();
+        let route = world.spawn_empty();
+        let points: Vec<_> = (0..degree).map(|_| world.spawn_empty()).collect();
+        for &point in &points {
+            world.relate::<Likes>(route, point).unwrap();
+        }
+        let values = Arc::new(Mutex::new(Vec::new()));
+        let old = values.clone();
+        world.on_remove::<Targets<Likes>>(move |e, list| {
+            old.lock().unwrap().push((e, list.to_vec()))
+        });
+        world.observe::<Targets<Likes>>(On::Set, |_, _| panic!("intermediate list published"));
+        let removals = Arc::new(Mutex::new(Vec::new()));
+        let log = removals.clone();
+        world.observe::<Targets<Likes>>(On::Remove, move |w, e| {
+            assert!(!w.contains(e));
+            log.lock().unwrap().push(e);
+        });
+        assert!(world.despawn(route));
+        assert!(
+            points
+                .iter()
+                .all(|&p| world.related_to::<Likes>(p).is_empty())
+        );
+        assert_eq!(*values.lock().unwrap(), [(route, points)]);
+        assert_eq!(*removals.lock().unwrap(), [route]);
+    }
+}
 enum Paired {}
 impl Relation for Paired {
     const EXCLUSIVE: bool = true;

@@ -109,7 +109,6 @@ impl World {
         let Some(key) = pool.find(value) else {
             return 0;
         };
-        let mut count = 0;
         let uncomplicated = self.journal.is_none()
             && self.hooks.is_empty()
             && self.names.is_empty()
@@ -118,57 +117,49 @@ impl World {
             && self.external.edges.is_empty()
             && self.auxiliary.values().all(|s| !s.occupied());
         let matching = self.tables.sharing(id, key).to_vec();
-        let bulk = uncomplicated && self.detach_closed_graph(&matching);
-        if !bulk && !self.graph.is_empty() {
+        if !uncomplicated || !self.detach_closed_graph(&matching) {
+            let mut batch = Default::default();
             // Removing edges can migrate sources to new tables in this same partition.
             let selected: Vec<_> = matching
                 .iter()
                 .flat_map(|&index| self.tables.list[index as usize].entities.iter().copied())
                 .collect();
-            for &e in &selected {
-                self.despawn_inner(e);
-            }
-            self.flush_observers();
+            self.retire_selected(selected.iter().copied())
+                .publish(self, &mut batch);
+            self.dispatch(batch);
             return selected.len();
         }
+        let mut count = 0;
         let mut retired = Vec::new();
         for index in matching {
             let index = index as usize;
-            if bulk {
-                let table = &mut self.tables.list[index];
-                table.rows_changed();
-                table.uniform_spawn = None;
-                for (&id, c) in table.shape.dense.iter().zip(&mut table.columns) {
-                    let values = self.tables.values.get_mut(id).column_mut(index);
-                    if values.needs_drop() {
-                        retired.push(values.detach_all());
-                    } else {
-                        values.clear_rows();
-                    }
-                    let observed = c.changes.added.is_some();
-                    c.changes = Default::default();
-                    if observed {
-                        c.changes.observe_adds(self.tick);
-                    }
+            let table = &mut self.tables.list[index];
+            table.rows_changed();
+            table.uniform_spawn = None;
+            for (&id, c) in table.shape.dense.iter().zip(&mut table.columns) {
+                let values = self.tables.values.get_mut(id).column_mut(index);
+                if values.needs_drop() {
+                    retired.push(values.detach_all());
+                } else {
+                    values.clear_rows();
                 }
-                let pool = self.pool.exclusive();
-                pool.reserve_free(table.entities.len());
-                count += table.entities.len();
-                self.tables.counters.despawns += table.entities.len() as u64;
-                for e in table.entities.drain(..) {
-                    self.slots.remove(e.index);
-                    let uid = self.uids[e.index as usize].take().unwrap();
-                    self.identities.remove(uid);
-                    pool.recycle(e);
+                let observed = c.changes.added.is_some();
+                c.changes = Default::default();
+                if observed {
+                    c.changes.observe_adds(self.tick);
                 }
-                continue;
             }
-            while let Some(&entity) = self.tables.list[index].entities.last() {
-                self.despawn_inner(entity);
-                count += 1;
+            let pool = self.pool.exclusive();
+            pool.reserve_free(table.entities.len());
+            count += table.entities.len();
+            self.tables.counters.despawns += table.entities.len() as u64;
+            for e in table.entities.drain(..) {
+                self.slots.remove(e.index);
+                let uid = self.uids[e.index as usize].take().unwrap();
+                self.identities.remove(uid);
+                pool.recycle(e);
             }
         }
-        self.flush_observers();
         drop(retired);
         count
     }

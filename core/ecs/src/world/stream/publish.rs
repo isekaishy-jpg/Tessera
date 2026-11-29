@@ -25,6 +25,16 @@ impl Merge {
             .collect();
         let map = |e| self.translation.checked(e);
         // Deferred symmetric links can add forward components to existing destination rows.
+        let mut notices = crate::world::relation::Notices::for_residents(
+            self.source
+                .external
+                .edges
+                .values()
+                .flatten()
+                .filter(|edge| edge.codec.symmetric())
+                .map(|edge| map(edge.target))
+                .filter(|&target| dest.contains(target)),
+        );
         let touches = dest.prepare_touches(
             self.source
                 .external
@@ -93,12 +103,10 @@ impl Merge {
                 src.transfer(old, dst, new, dest.tick);
             }
         }
-        self.source.publish_merge_graph(dest, &self.owners, &map);
+        self.source
+            .publish_merge_graph(dest, &self.owners, &map, &mut notices);
         dest.tables.counters.spawns += output.len() as u64;
-        for &e in &output {
-            dest.observe_spawn(e);
-        }
-        dest.flush_observers();
+        dest.publish_import(&output, notices);
         drop(replaced);
         Ok(output)
     }

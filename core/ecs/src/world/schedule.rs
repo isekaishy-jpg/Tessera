@@ -33,6 +33,10 @@ pub enum ScheduleError {
     Cycle(Vec<String>),
     /// Prepared system parameters belong to a different world.
     ForeignWorld,
+    /// A state exit started and must be retried or explicitly aborted.
+    PendingExit,
+    /// A state entry started and must be retried or explicitly aborted.
+    PendingEntry,
     /// Two parameters request incompatible access.
     Conflict(String),
     /// A required typed resource is missing.
@@ -51,6 +55,8 @@ impl fmt::Display for ScheduleError {
             Self::ExpectedSet(name) => write!(f, "{name} is not a set"),
             Self::Cycle(names) => write!(f, "schedule cycle through {}", names.join(", ")),
             Self::ForeignWorld => f.write_str("schedule belongs to a different world"),
+            Self::PendingExit => f.write_str("state exit is pending"),
+            Self::PendingEntry => f.write_str("state entry is pending"),
             Self::Conflict(label) => write!(f, "conflicting system parameter {label}"),
             Self::MissingResource(name) => write!(f, "missing resource {name}"),
             Self::Query(error) => error.fmt(f),

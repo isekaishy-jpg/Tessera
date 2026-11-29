@@ -24,6 +24,18 @@ type Observer = Arc<dyn Fn(&mut World, Entity) + Send + Sync>;
 /// Pending event captures the kind and descriptor at the point of publication.
 type Notice = (usize, On, Entity);
 
+/// Events staged by one operation until its old-value hooks have returned.
+pub(super) type Batch = SmallVec<[Notice; 1]>;
+
+/// Nested entries belong only to the live outer dispatcher, wherever its world is moved.
+struct Draining(Arc<AtomicBool>);
+
+impl Drop for Draining {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// World-local observer registrations and their reentrancy queue.
 #[derive(Default)]
 pub(super) struct Observers {
@@ -31,10 +43,10 @@ pub(super) struct Observers {
     kinds: u8,
     /// Registration order within a component and event.
     handlers: FxHashMap<(usize, On), SmallVec<[Observer; 1]>>,
-    /// Queued only when at least one handler subscribes.
-    pending: VecDeque<Notice>,
-    /// Nested notifications append to pending and the outermost dispatcher drains them.
-    active: Option<Arc<AtomicBool>>,
+    /// Lazily allocated when the first subscribed event is delivered.
+    dispatch: Option<Arc<AtomicBool>>,
+    /// Reentrant events for the current dispatch. Inactive dispatchers own no valid entries.
+    nested: VecDeque<Notice>,
 }
 
 impl Observers {
@@ -60,9 +72,9 @@ impl Observers {
 
     /// Append a subscribed event, preserving publication order.
     #[inline]
-    pub(super) fn enqueue(&mut self, id: usize, kind: On, e: Entity) {
+    pub(super) fn stage(&self, batch: &mut Batch, id: usize, kind: On, e: Entity) {
         if self.watches(kind) && self.handlers.contains_key(&(id, kind)) {
-            self.pending.push_back((id, kind, e));
+            batch.push((id, kind, e));
         }
     }
 }
@@ -85,19 +97,39 @@ impl World {
 
     /// Queue initial values only after the whole row can be read or moved by the observer.
     #[inline]
-    pub(super) fn observe_spawn(&mut self, entity: Entity) {
+    pub(super) fn observe_spawns(&mut self, entities: &[Entity]) {
         if !self.observers.watches(On::Add) {
             return;
         }
-        self.enqueue_spawn(entity);
+        let mut batch = Batch::new();
+        for &e in entities {
+            self.stage_spawn(&mut batch, e);
+        }
+        self.dispatch(batch);
+    }
+
+    /// Deliver initial memberships and coalesced resident changes after graph installation.
+    pub(super) fn publish_import(
+        &mut self,
+        entities: &[Entity],
+        changes: super::relation::Notices,
+    ) {
+        let mut batch = Batch::new();
+        if self.observers.watches(On::Add) {
+            for &e in entities {
+                self.stage_spawn(&mut batch, e);
+            }
+        }
+        changes.publish(self, &mut batch);
+        self.dispatch(batch);
     }
 
     /// Resolve the completed row only for a world with registered subscribers.
-    fn enqueue_spawn(&mut self, entity: Entity) {
+    fn stage_spawn(&self, batch: &mut Batch, entity: Entity) {
         let at = self.live(entity).expect("published spawn").location;
         let table = &self.tables.list[at.table as usize];
         for &id in &table.shape.dense {
-            self.observers.enqueue(id, On::Add, entity);
+            self.observers.stage(batch, id, On::Add, entity);
         }
         // Registration indices give auxiliary callbacks the same order across identical scenes.
         let mut auxiliary: SmallVec<[usize; 4]> = self
@@ -107,54 +139,48 @@ impl World {
             .collect();
         auxiliary.sort_unstable();
         for id in auxiliary {
-            self.observers.enqueue(id, On::Add, entity);
+            self.observers.stage(batch, id, On::Add, entity);
         }
     }
 
-    /// Dispatch pending publications, flattening reentrant callbacks into a single FIFO.
+    /// Deliver a simple committed component change.
+    pub(super) fn notify(&mut self, id: usize, kind: On, entity: Entity) {
+        let mut batch = Batch::new();
+        self.observers.stage(&mut batch, id, kind, entity);
+        self.dispatch(batch);
+    }
+
+    /// Transfer subscribed events only after the originating operation has committed.
     #[inline]
-    pub(super) fn flush_observers(&mut self) {
-        if self.observers.pending.is_empty()
-            || self
-                .observers
-                .active
-                .as_ref()
-                .is_some_and(|active| active.load(Ordering::Acquire))
-        {
+    pub(super) fn dispatch(&mut self, batch: Batch) {
+        if !batch.is_empty() {
+            self.drain_observers(batch);
+        }
+    }
+
+    /// Each nested batch follows all previously queued notices, including across world moves.
+    #[cold]
+    fn drain_observers(&mut self, batch: Batch) {
+        let origin = self.id;
+        let shared = self.observers.dispatch.get_or_insert_with(Default::default);
+        if shared.load(Ordering::Acquire) {
+            self.observers.nested.extend(batch);
             return;
         }
-        self.drain_observers();
-    }
-
-    /// Restore the dispatch state even if a callback unwinds.
-    #[cold]
-    fn drain_observers(&mut self) {
-        let origin = self.id;
-        // A callback can move this world into another owner. Reset its own dispatch flag
-        // even if a different world occupies this address when the callback returns.
-        let active = self
-            .observers
-            .active
-            .get_or_insert_with(Default::default)
-            .clone();
-        active.store(true, Ordering::Release);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            while let Some((id, kind, entity)) = self.observers.pending.pop_front() {
-                let callbacks = self.observers.handlers[&(id, kind)].clone();
-                for callback in callbacks {
-                    callback(self, entity);
-                    if self.id != origin {
-                        return;
-                    }
+        // A cancelled dispatch may have left entries with a moved world. None of them belong
+        // to this operation. The guard marks them invalid even when that world is unreachable.
+        self.observers.nested.clear();
+        shared.store(true, Ordering::Release);
+        let _draining = Draining(shared.clone());
+        let mut initial = batch.into_iter();
+        while let Some((id, kind, e)) = initial.next().or_else(|| self.observers.nested.pop_front())
+        {
+            for callback in self.observers.handlers[&(id, kind)].clone() {
+                callback(self, e);
+                if self.id != origin {
+                    return;
                 }
             }
-        }));
-        active.store(false, Ordering::Release);
-        if let Err(panic) = result {
-            if self.id == origin {
-                self.observers.pending.clear();
-            }
-            std::panic::resume_unwind(panic);
         }
     }
 }

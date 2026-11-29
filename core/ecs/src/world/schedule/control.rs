@@ -4,6 +4,8 @@ use super::{Schedule, ScheduleError, World};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::BitOr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// World resource describing active runtime modes.
@@ -89,19 +91,58 @@ impl FixedStep {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct State<S>(pub S);
 
+/// Phase and owner of the obligation left in this world until its schedules finish.
+struct Pending<S> {
+    /// State to restore if the application reconciles the partial effects and aborts.
+    previous: Option<S>,
+    /// Value passed to the original transition.
+    target: S,
+    /// The exit has completed and must not run again.
+    entering: bool,
+    /// Identity of the machine with the configured schedules.
+    owner: Arc<()>,
+    /// Shared with the stack guard so replacing the world cannot strand a live execution flag.
+    running: Arc<AtomicBool>,
+}
+
+impl<S> Pending<S> {
+    /// Error returned when an operation would replace or overlap this transition.
+    fn error(&self) -> ScheduleError {
+        if self.entering {
+            ScheduleError::PendingEntry
+        } else {
+            ScheduleError::PendingExit
+        }
+    }
+}
+
+/// Releases the executing phase on normal return, error and unwind.
+struct Running(Arc<AtomicBool>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// Create a schedule condition that accepts only the supplied state.
 pub fn in_state<S: Send + Sync + PartialEq + 'static>(
     expected: S,
 ) -> impl Fn(&World) -> bool + Send + Sync {
     move |world| {
         world
-            .resource::<State<S>>()
-            .is_some_and(|s| s.0 == expected)
+            .resource::<Pending<S>>()
+            .is_none_or(|p| p.running.load(Ordering::Acquire))
+            && world
+                .resource::<State<S>>()
+                .is_some_and(|s| s.0 == expected)
     }
 }
 
 /// Optional enter and exit actions for each state of a typed machine.
 pub struct StateMachine<S> {
+    /// A move-stable identity shared with this machine's pending transitions.
+    owner: Arc<()>,
     /// Actions executed after publishing a new state.
     enter: HashMap<S, Schedule>,
     /// Actions executed while the old state remains visible.
@@ -111,6 +152,7 @@ pub struct StateMachine<S> {
 impl<S> Default for StateMachine<S> {
     fn default() -> Self {
         Self {
+            owner: Arc::new(()),
             enter: HashMap::new(),
             exit: HashMap::new(),
         }
@@ -130,21 +172,85 @@ impl<S: Clone + Eq + Hash + Send + Sync + 'static> StateMachine<S> {
 
     /// Transition once. An absent state has no exit action.
     pub fn transition(&mut self, world: &mut World, next: S) -> Result<bool, ScheduleError> {
+        if let Some(pending) = world.resource::<Pending<S>>() {
+            return Err(pending.error());
+        }
         let previous = world.resource::<State<S>>().map(|s| s.0.clone());
         if previous.as_ref() == Some(&next) {
             return Ok(false);
         }
-        let mut enter = self.enter.get_mut(&next);
-        if let Some(schedule) = enter.as_deref_mut() {
+        if let Some(schedule) = self.enter.get_mut(&next) {
             schedule.prepare(world)?;
         }
-        if let Some(exit) = previous.as_ref().and_then(|state| self.exit.get_mut(state)) {
-            exit.run_nested(world)?;
+        let exit = previous.as_ref().and_then(|state| self.exit.get_mut(state));
+        let entering = exit.is_none();
+        if let Some(exit) = exit {
+            exit.prepare(world)?;
         }
+        world.insert_resource(Pending {
+            previous,
+            target: next,
+            entering,
+            owner: self.owner.clone(),
+            running: Arc::new(AtomicBool::new(false)),
+        });
+        self.retry(world)
+    }
+
+    /// Target of the outstanding transition in this world, including an executing phase.
+    pub fn pending<'w>(&self, world: &'w World) -> Option<&'w S> {
+        world.resource::<Pending<S>>().map(|p| &p.target)
+    }
+
+    /// Replay the outstanding phase from its start, after reconciling any partial effects.
+    /// An interrupted entry never replays exit. Only the original machine can retry.
+    pub fn retry(&mut self, world: &mut World) -> Result<bool, ScheduleError> {
+        let Some(p) = world.resource::<Pending<S>>() else {
+            return Ok(false);
+        };
+        if !Arc::ptr_eq(&p.owner, &self.owner) || p.running.swap(true, Ordering::AcqRel) {
+            return Err(p.error());
+        }
+        let _running = Running(p.running.clone());
+        let origin = world.id();
+        let next = p.target.clone();
+        if !p.entering {
+            let previous = p.previous.as_ref().expect("exit has a previous state");
+            if let Some(exit) = self.exit.get_mut(previous) {
+                exit.run_nested(world)?;
+            }
+            if world.id() != origin {
+                return Err(ScheduleError::ForeignWorld);
+            }
+            world.resource_mut::<Pending<S>>().unwrap().entering = true;
+        }
+        let enter = self.enter.get_mut(&next);
         world.insert_resource(State(next));
-        if let Some(schedule) = enter {
-            schedule.run_nested(world)?;
+        if let Some(enter) = enter {
+            enter.run_nested(world)?;
         }
+        if world.id() != origin {
+            return Err(ScheduleError::ForeignWorld);
+        }
+        world.remove_resource::<Pending<S>>();
+        Ok(true)
+    }
+
+    /// Restore the previous visible state after the caller reconciles partial effects.
+    /// Runs no user schedules. A replacement machine of the same type may recover this world.
+    pub fn abort(&mut self, world: &mut World) -> Result<bool, ScheduleError> {
+        let Some(p) = world.resource::<Pending<S>>() else {
+            return Ok(false);
+        };
+        if p.running.load(Ordering::Acquire) {
+            return Err(p.error());
+        }
+        if let Some(previous) = p.previous.clone() {
+            world.insert_resource(State(previous));
+        } else {
+            world.remove_resource::<State<S>>();
+        }
+        world.remove_resource::<Pending<S>>();
         Ok(true)
     }
 }
