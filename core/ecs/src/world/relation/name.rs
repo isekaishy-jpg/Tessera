@@ -90,17 +90,19 @@ impl World {
     pub(super) fn touch_relation<R: super::Relation>(
         &mut self,
         e: Entity,
-        parent: Option<Entity>,
+        target: Option<Entity>,
+        link: bool,
     ) -> Result<(), StorageError> {
+        let parent = target.filter(|_| link);
         if std::any::TypeId::of::<R>() == std::any::TypeId::of::<ChildOf>()
             && let Some((old, name)) = self.names.capture(e)
             && old != parent
         {
             self.names.check(e, parent, &name)?;
-            self.touch(e);
+            self.capture_relation::<R>(e, target, link);
             self.names.assign(e, parent, name);
         } else {
-            self.touch(e);
+            self.capture_relation::<R>(e, target, link);
         }
         Ok(())
     }

@@ -70,6 +70,38 @@ fn unresolved_siblings_share_one_scope_after_independent_transfers() {
 }
 
 #[test]
+fn resident_and_deferred_parent_scopes_agree_at_transfer_and_export() {
+    let mut author = World::new();
+    let parent = author.spawn_empty();
+    let old = author.spawn_empty();
+    author.relate::<ChildOf>(old, parent).unwrap();
+    author.set_name(old, "part").unwrap();
+    let child_file = author.save_scene(&[old]).unwrap();
+    author.set_name(old, "old").unwrap();
+    let sibling = author.spawn_empty();
+    author.relate::<ChildOf>(sibling, parent).unwrap();
+    author.set_name(sibling, "part").unwrap();
+    let resident_file = author.save_scene(&[parent, sibling]).unwrap();
+
+    let (mut side, child) = worker(&child_file);
+    let mut dest = World::new();
+    dest.load(&resident_file).unwrap();
+    assert!(matches!(
+        side.move_to(&mut dest, &[child]),
+        Err(StorageError::DuplicateName(_))
+    ));
+    assert!(side.contains(child));
+    assert_eq!(dest.len(), 2);
+    side.load(&resident_file).unwrap();
+    assert!(side.save().unwrap_err().0.contains("duplicate scoped name"));
+    side.set_name(child, "another").unwrap();
+    let mut replay = World::new();
+    replay.load(&side.save().unwrap()).unwrap();
+    let restored_parent = replay.resolve(author.uid(parent).unwrap()).unwrap();
+    assert_eq!(replay.related_to::<ChildOf>(restored_parent).len(), 2);
+}
+
+#[test]
 fn partial_move_preserves_a_symmetric_edge_when_the_later_loaded_target_sorts_first() {
     struct Ally;
     impl Relation for Ally {
@@ -218,6 +250,7 @@ fn independently_valid_scenes_cannot_join_into_a_hierarchy_cycle() {
     let second = author.save_scene(&[b]).unwrap();
     let (mut side, _) = worker(&first);
     side.load(&second).unwrap();
+    assert!(side.save().unwrap_err().0.contains("cyclic"));
     let mut main = World::new();
     let resident = main.spawn_empty();
     let stats = main.counters();
@@ -258,6 +291,9 @@ fn two_deferred_exclusive_partners_reject_before_either_reaches_the_resident() {
     let mut dest = World::new();
     let r = dest.load(&resident_file).unwrap()[0];
     let counts = dest.counters();
+    let mut resolved = side.clone_world().unwrap();
+    resolved.load(&resident_file).unwrap();
+    assert!(resolved.save().unwrap_err().0.contains("exclusive"));
     assert!(dest.merge(side).is_err());
     assert_eq!(dest.counters(), counts);
     assert_eq!(dest.target::<Partner>(r), None);

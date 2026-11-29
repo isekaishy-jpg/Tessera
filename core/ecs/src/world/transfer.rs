@@ -66,13 +66,13 @@ impl World {
                     self.single_transfer = Some(cache);
                     return Err(StorageError::DuplicateUid(uid));
                 }
+                self.touch(entity);
                 let id = dest.id;
                 let new = dest
                     .pool
                     .exclusive()
                     .take(id)
                     .expect("exhausted entity slots");
-                self.touch(entity);
                 self.move_dense_row(dest, from, &cache.layout);
                 self.retire(entity);
                 self.release_entity(entity);
@@ -92,13 +92,7 @@ impl World {
         let TransferPlan {
             mut tables,
             mut auxiliary,
-        } = self.prepare_transfer(dest, entities, &map)?;
-        if self.editing() {
-            graph_move.capture_boundary(self);
-            for &entity in entities {
-                self.touch(entity);
-            }
-        }
+        } = self.prepare_transfer(dest, entities, &map, &graph_move)?;
         if !self.external.uids.is_empty() {
             for (&token, &uid) in &self.external.uids {
                 dest.external.bind(token, uid);
@@ -184,10 +178,11 @@ impl World {
 
     /// Validate the entire input and prepare component, table and shared-key correspondence.
     fn prepare_transfer(
-        &self,
+        &mut self,
         dest: &mut Self,
         entities: &[Entity],
         map: &dyn Fn(Entity) -> Entity,
+        graph: &super::relation::GraphMove,
     ) -> Result<TransferPlan, StorageError> {
         let mut seen = HashSet::with_capacity(entities.len());
         let mut tables = BTreeSet::new();
@@ -211,7 +206,10 @@ impl World {
             .map(|(&id, _)| id)
             .collect();
         let keys = self.prepare_shared_keys(dest, &tables, map);
-        self.transfer_layouts(dest, tables, aux, entities, None, keys)
+        let touches = self.prepare_touches(graph.edit_owners(entities));
+        let layouts = self.transfer_layouts(dest, tables, aux, entities, None, keys)?;
+        self.commit_touches(touches);
+        Ok(layouts)
     }
 
     /// Stage each distinct key before the destination creates tables or runs application code.

@@ -32,6 +32,10 @@ pub(in crate::world) struct RelationCodec {
     pub(in crate::world) publish_external: fn(&mut World, Entity, Entity),
 }
 impl RelationCodec {
+    /// Both endpoints own a forward component for a symmetric relation.
+    pub(in crate::world) fn symmetric(self) -> bool {
+        self.flags & 2 != 0
+    }
     /// A symmetric exclusive edge reserves both of its endpoints.
     pub(in crate::world) fn exclusive_pair(self) -> bool {
         self.flags & 3 == 3
@@ -146,9 +150,10 @@ impl World {
         selection: bool,
         external: &mut BTreeMap<Uid, Entity>,
     ) -> Result<()> {
-        let from = bytes.len();
-        count(bytes, 0)?;
-        let mut entries = 0u32;
+        let mut graph = SceneGraph {
+            meta: Vec::new(),
+            edges: Vec::new(),
+        };
         if !self.names.is_empty()
             || self.registry.find::<Prefab>().is_some()
             || self.registry.find::<Disabled>().is_some()
@@ -158,25 +163,23 @@ impl World {
                     | (u8::from(self.get::<Prefab>(e).is_some()) << 1);
                 let name = self.name(e).unwrap_or("");
                 if flags != 0 || !name.is_empty() {
-                    count(bytes, i)?;
-                    bytes.push(flags);
-                    blob(bytes, name.as_bytes())?;
-                    entries += 1;
+                    graph.meta.push(Meta {
+                        row: i,
+                        flags,
+                        name,
+                        scope: None,
+                    });
                 }
             }
         }
-        bytes[from..from + 4].copy_from_slice(&entries.to_le_bytes());
         if self.graph.is_empty() && self.external.edges.is_empty() {
-            return count(bytes, 0);
+            return graph.encode(bytes, rows.len(), external.len());
         }
         let mut ordinals: FxHashMap<_, _> = rows
             .iter()
             .enumerate()
             .map(|(i, &(_, e))| (e, i as u32))
             .collect();
-        let from = bytes.len();
-        count(bytes, 0)?;
-        let mut groups = 0u32;
         let mut kinds: Vec<_> = builtins()
             .into_iter()
             .chain(
@@ -188,7 +191,7 @@ impl World {
             .collect();
         kinds.sort_unstable_by_key(|&(name, _)| name);
         let mut collected = Vec::new();
-        for (name, codec) in kinds {
+        for (_, codec) in kinds {
             let mut edges = (codec.gather)(self, rows);
             for edge in self.external.edges.values().flatten() {
                 if edge.codec.ty == codec.ty
@@ -215,7 +218,7 @@ impl World {
                 }
             }
             if !edges.is_empty() {
-                collected.push((name, codec, edges));
+                collected.push((codec, edges));
             }
         }
         for (i, target) in external.values().enumerate() {
@@ -223,12 +226,12 @@ impl World {
                 u32::try_from(rows.len() + i).map_err(|_| error("too many scene endpoints"))?;
             ordinals.insert(*target, ordinal);
         }
-        for (name, codec, targets) in collected {
+        for (codec, targets) in collected {
             let mut edges: Edges = targets
                 .into_iter()
                 .map(|(s, target)| {
                     let t = ordinals[&target];
-                    if codec.flags & 2 != 0 && t < s {
+                    if codec.symmetric() && t < s {
                         (t, s)
                     } else {
                         (s, t)
@@ -236,27 +239,48 @@ impl World {
                 })
                 .collect();
             edges.sort_unstable();
-            if codec.flags & 2 != 0 {
+            if codec.symmetric() {
                 edges.dedup();
             }
-            if edges.is_empty() {
-                continue;
-            }
-            blob(bytes, name.as_bytes())?;
+            graph.edges.push((codec, edges));
+        }
+        graph.encode(bytes, rows.len(), external.len())
+    }
+}
+
+impl<'a> SceneGraph<'a> {
+    /// Serialize the resolved projection only after checking it under the loader's rules.
+    fn encode(mut self, bytes: &mut Vec<u8>, locals: usize, externals: usize) -> Result<()> {
+        self.validate(locals, externals)?;
+        count(bytes, self.meta.len())?;
+        for meta in self.meta {
+            count(bytes, meta.row)?;
+            bytes.push(meta.flags);
+            blob(bytes, meta.name.as_bytes())?;
+        }
+        count(bytes, self.edges.len())?;
+        for (codec, edges) in self.edges {
+            blob(bytes, codec.name.as_bytes())?;
             bytes.push(codec.flags);
             count(bytes, edges.len())?;
             for (source, target) in edges {
                 bytes.extend_from_slice(&source.to_le_bytes());
                 bytes.extend_from_slice(&target.to_le_bytes());
             }
-            groups += 1;
         }
-        bytes[from..from + 4].copy_from_slice(&groups.to_le_bytes());
         Ok(())
     }
-}
-
-impl<'a> SceneGraph<'a> {
+    /// A live endpoint outside this file can acquire a reciprocal component during import.
+    pub(super) fn capture_residents(&self, world: &mut World, n: usize, external: &[Entity]) {
+        let targets = self
+            .edges
+            .iter()
+            .filter(|(codec, _)| codec.symmetric())
+            .flat_map(|(_, pairs)| pairs)
+            .filter_map(|&(_, target)| (target as usize).checked_sub(n))
+            .map(|index| external[index]);
+        world.touch_many(targets);
+    }
     /// Validate the full metadata and graph against the destination before mutation.
     pub(super) fn read(
         world: &World,
@@ -265,7 +289,6 @@ impl<'a> SceneGraph<'a> {
         external: &[Entity],
     ) -> Result<Self> {
         let mut meta = Vec::new();
-        let mut prefabs = FxHashSet::default();
         let items = file.count()?;
         if items > n {
             return Err(error("too many metadata rows"));
@@ -282,9 +305,6 @@ impl<'a> SceneGraph<'a> {
             {
                 return Err(error("invalid entity metadata"));
             }
-            if flags & 2 != 0 {
-                prefabs.insert(row);
-            }
             meta.push(Meta {
                 row,
                 flags,
@@ -294,7 +314,6 @@ impl<'a> SceneGraph<'a> {
         }
         let mut edges = Vec::new();
         let mut seen = FxHashSet::default();
-        let mut parents = FxHashMap::default();
         for _ in 0..file.count()? {
             let name = file.text()?;
             let codec = world
@@ -312,33 +331,84 @@ impl<'a> SceneGraph<'a> {
             if file.take(1)?[0] != codec.flags || !seen.insert(name) {
                 return Err(error("conflicting relation declaration"));
             }
-            let group = read_edges(file, n, &codec, &prefabs, world, external)?;
-            if codec.ty == TypeId::of::<ChildOf>() || codec.ty == TypeId::of::<InstanceOf>() {
-                let hierarchy = check_tree(&group)?;
-                if codec.ty == TypeId::of::<ChildOf>() {
-                    parents = hierarchy;
+            edges.push((codec, read_edges(file)?));
+        }
+        let mut graph = Self { meta, edges };
+        graph.validate(n, external.len())?;
+        for (codec, pairs) in &graph.edges {
+            for &(_, target) in pairs {
+                if let Some(i) = (target as usize).checked_sub(n)
+                    && world.contains(external[i])
+                {
+                    codec.check_external(world, external[i], None)?;
                 }
             }
-            edges.push((codec, group));
         }
-        let mut names = FxHashSet::default();
-        for m in &mut meta {
+        for m in &graph.meta {
             if m.name.is_empty() {
                 continue;
             }
-            let scope = parents.get(&(m.row as u32)).copied();
-            m.scope = scope;
-            let existing_scope = match scope {
+            let existing_scope = match m.scope {
                 None => Some(None),
                 Some(p) => (p as usize).checked_sub(n).map(|i| Some(external[i])),
             };
-            if !names.insert((scope, m.name))
-                || existing_scope.is_some_and(|p| world.names.in_scope(p, m.name).is_some())
-            {
+            if existing_scope.is_some_and(|p| world.names.in_scope(p, m.name).is_some()) {
                 return Err(error("duplicate scoped name"));
             }
         }
-        Ok(Self { meta, edges })
+        Ok(graph)
+    }
+
+    /// Check intrinsic graph rules in ordinal space, independent of any destination occupancy.
+    fn validate(&mut self, locals: usize, externals: usize) -> Result<()> {
+        let mut parents = FxHashMap::default();
+        for (codec, pairs) in &self.edges {
+            let prefabs = (codec.ty == TypeId::of::<InstanceOf>()).then(|| {
+                self.meta
+                    .iter()
+                    .filter(|m| m.flags & 2 != 0)
+                    .map(|m| m.row as u32)
+                    .collect::<FxHashSet<_>>()
+            });
+            let mut occupied = FxHashSet::default();
+            let mut previous = None;
+            for &(source, target) in pairs {
+                if source as usize >= locals
+                    || target as usize >= locals + externals
+                    || (codec.symmetric() && source > target)
+                    || previous.is_some_and(|pair| pair >= (source, target))
+                {
+                    return Err(error("invalid relation endpoints"));
+                }
+                previous = Some((source, target));
+                if codec.flags & 1 != 0
+                    && (!occupied.insert(source)
+                        || (codec.symmetric() && source != target && !occupied.insert(target)))
+                {
+                    return Err(error("conflicting exclusive relationship"));
+                }
+                if (target as usize) < locals
+                    && prefabs.as_ref().is_some_and(|ids| !ids.contains(&target))
+                {
+                    return Err(error("instance target is not a prefab"));
+                }
+            }
+            if codec.ty == TypeId::of::<ChildOf>() {
+                parents = check_tree(pairs)?;
+            } else if codec.ty == TypeId::of::<InstanceOf>() {
+                check_tree(pairs)?;
+            }
+        }
+        let mut names = FxHashSet::default();
+        for m in &mut self.meta {
+            if !m.name.is_empty() {
+                m.scope = parents.get(&(m.row as u32)).copied();
+                if !names.insert((m.scope, m.name)) {
+                    return Err(error("duplicate scoped name"));
+                }
+            }
+        }
+        Ok(())
     }
     /// Publish on new rows after component columns are complete. Names follow the final hierarchy.
     pub(super) fn publish(self, w: &mut World, entities: &[Entity], external: &[Entity]) {
@@ -387,15 +457,8 @@ impl<'a> SceneGraph<'a> {
     }
 }
 
-/// Check endpoint bounds and both sides of exclusive symmetric relationships.
-fn read_edges(
-    file: &mut Cursor<'_>,
-    n: usize,
-    codec: &RelationCodec,
-    prefabs: &FxHashSet<usize>,
-    world: &World,
-    external: &[Entity],
-) -> Result<Edges> {
+/// Decode the bounded pair array. The graph validates ordinals and policy after decoding.
+fn read_edges(file: &mut Cursor<'_>) -> Result<Edges> {
     let count = file.count()?;
     let pairs = file.take(
         count
@@ -403,30 +466,9 @@ fn read_edges(
             .ok_or_else(|| error("invalid edge count"))?,
     )?;
     let mut edges = Vec::with_capacity(count);
-    let mut occupied = FxHashSet::default();
-    let symmetric = codec.flags & 2 != 0;
     for pair in pairs.chunks_exact(8) {
         let a = u32::from_le_bytes(pair[..4].try_into().unwrap());
         let b = u32::from_le_bytes(pair[4..].try_into().unwrap());
-        if a as usize >= n
-            || b as usize >= n + external.len()
-            || (symmetric && a > b)
-            || edges.last().is_some_and(|prev| *prev >= (a, b))
-        {
-            return Err(error("invalid relation endpoints"));
-        }
-        if codec.flags & 1 != 0
-            && (!occupied.insert(a) || (symmetric && a != b && !occupied.insert(b)))
-        {
-            return Err(error("conflicting exclusive relationship"));
-        }
-        if let Some(i) = (b as usize).checked_sub(n) {
-            if world.contains(external[i]) {
-                codec.check_external(world, external[i], None)?;
-            }
-        } else if codec.ty == TypeId::of::<InstanceOf>() && !prefabs.contains(&(b as usize)) {
-            return Err(error("instance target is not a prefab"));
-        }
         edges.push((a, b));
     }
     Ok(edges)

@@ -120,6 +120,8 @@ the affected subtree. `propagate::<R, Local, Global>` combines an entity's local
 its direct parent's global value. It visits rows carrying both types and records each write.
 
 `spawn_prefab` creates a disabled definition. `instantiate` creates its instance tree.
+Each effective child, including one inherited from a base, must also be a prefab definition.
+`remove::<Prefab>` returns `None` while an instance or variant still uses that definition.
 `InstanceOf` points from an instance or variant to its definition. `get_inherited::<T>`
 resolves the nearest value and `get_mut_override::<T>` clones it on the first local write.
 `Inherit<T>` resolves the shared base once per table during queries. Instances retain their
@@ -186,6 +188,8 @@ entities by UID. Register table-shared values with `persist_shared::<T>()`. Give
 the component and relation registrations needed by the scene. Use `load_with` and
 `LoadOptions { keep_external: true, ..Default::default() }` to retain unresolved references
 while decoding on the worker. `LoadOptions::fresh_uids` gives each instance its own identities.
+When a referenced UID has become local, saving checks the resolved relationships and sibling
+names together. Conflicting staged scenes return an error before a file is produced.
 Full-world files from build 50 remain readable.
 
 `main.merge_section(side, Partition(id))` consumes the worker world, preserves its material

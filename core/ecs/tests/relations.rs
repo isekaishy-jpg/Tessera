@@ -245,6 +245,47 @@ fn incremental_levels_follow_physical_order_through_swaps_reparents_and_trim() {
 }
 
 #[test]
+fn prefab_roles_guard_live_instances_and_validate_inherited_children_before_spawning() {
+    use tessera_ecs::Prefab;
+
+    let mut world = World::new();
+    let root = world.spawn_prefab((Tag,)).unwrap();
+    let variant = world.spawn_prefab((Tag,)).unwrap();
+    world.relate::<InstanceOf>(variant, root).unwrap();
+    assert!(world.remove::<Prefab>(root).is_none());
+    assert!(world.get::<Prefab>(root).is_some());
+
+    let child = world.spawn_empty();
+    world.relate::<ChildOf>(child, root).unwrap();
+    let count = world.len();
+    for definition in [root, variant] {
+        let result = world.instantiate(definition);
+        assert!(matches!(result, Err(StorageError::ExpectedPrefab(e)) if e == child));
+        assert_eq!(world.len(), count);
+    }
+    assert_eq!(
+        world
+            .related_to::<InstanceOf>(root)
+            .iter()
+            .collect::<Vec<_>>(),
+        [variant]
+    );
+    world.insert(child, Prefab).unwrap();
+    let instance = world.instantiate(variant).unwrap();
+    let instance_uid = world.uid(instance).unwrap();
+    let child_uid = world.uid(child).unwrap();
+    let mut restored = World::new();
+    restored.load(&world.save().unwrap()).unwrap();
+    let instance = restored.resolve(instance_uid).unwrap();
+    let children: Vec<_> = restored.related_to::<ChildOf>(instance).iter().collect();
+    assert_eq!(children.len(), 1);
+    assert_eq!(
+        restored.target::<InstanceOf>(children[0]),
+        restored.resolve(child_uid)
+    );
+}
+
+#[test]
 fn prefabs_inherit_children_and_owned_overrides_across_clone_and_deletion() {
     let mut w = World::new();
     let base = w.spawn_prefab((Label("oak".into()), Color(7))).unwrap();

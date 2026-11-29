@@ -3,12 +3,15 @@ use super::{HistoryError, World};
 use crate::{Entity, entity::Pool};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(test)]
+#[path = "../../tests/boundaries/undo_capture.rs"]
+mod capture_tests;
 mod image;
 use image::Row;
 
 /// A deterministic first-touch sequence with one earlier state for each owner.
 #[derive(Default)]
-struct Step {
+pub(super) struct Step {
     /// Entry positions for membership and prospective-state checks.
     indices: FxHashMap<Entity, usize>,
     /// None denotes the state before creation of this incarnation.
@@ -50,6 +53,11 @@ impl Default for Journal {
     }
 }
 impl Journal {
+    /// Pin an incarnation and retain its pre-edit image.
+    fn remember(&mut self, owner: Entity, before: Option<Row>) {
+        *self.pins.entry(owner).or_default() += 1;
+        self.active.as_mut().unwrap().insert(owner, before);
+    }
     /// Release held incarnations after an edit leaves both stacks.
     fn forget(&mut self, step: Step, pool: &mut Pool) {
         for &(e, _) in &step.rows {
@@ -213,9 +221,41 @@ impl World {
             return;
         }
         let before = Row::capture(self, e);
+        self.journal.as_mut().unwrap().remember(e, before);
+    }
+
+    /// Capture live owners of a compound edit before publishing any of its journal pins.
+    pub(super) fn touch_many(&mut self, owners: impl IntoIterator<Item = Entity>) {
+        let prepared = self.prepare_touches(owners);
+        self.commit_touches(prepared);
+    }
+
+    /// Own all user clones before transfer can install schemas or allocate physical tables.
+    pub(super) fn prepare_touches(&self, owners: impl IntoIterator<Item = Entity>) -> Step {
+        let mut prepared = Step::default();
+        let Some(active) = self.journal.as_ref().and_then(|j| j.active.as_ref()) else {
+            return prepared;
+        };
+        for owner in owners {
+            if !active.indices.contains_key(&owner)
+                && !prepared.indices.contains_key(&owner)
+                && self.contains(owner)
+            {
+                prepared.insert(owner, Row::capture(self, owner));
+            }
+        }
+        prepared
+    }
+
+    /// Adopt the prepared images only after validation, before publishing any changed row.
+    pub(super) fn commit_touches(&mut self, prepared: Step) {
+        if prepared.rows.is_empty() {
+            return;
+        }
         let journal = self.journal.as_mut().unwrap();
-        *journal.pins.entry(e).or_default() += 1;
-        journal.active.as_mut().unwrap().insert(e, before);
+        for (owner, before) in prepared.rows {
+            journal.remember(owner, before);
+        }
     }
     /// Release a normally retired entity, or keep it in the graveyard for exact revival.
     #[inline]

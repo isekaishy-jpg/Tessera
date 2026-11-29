@@ -24,10 +24,21 @@ impl Merge {
             .filter_map(|(&id, s)| s.occupied().then_some(id))
             .collect();
         let map = |e| self.translation.checked(e);
+        // Deferred symmetric links can add forward components to existing destination rows.
+        let touches = dest.prepare_touches(
+            self.source
+                .external
+                .edges
+                .values()
+                .flatten()
+                .filter(|edge| edge.codec.symmetric())
+                .map(|edge| map(edge.target)),
+        );
         let plan = self
             .source
             .transfer_layouts(dest, tables, aux, &self.owners, self.partition, keys)
             .map_err(|e| error(e.to_string()))?;
+        dest.commit_touches(touches);
         let mut output = Vec::with_capacity(self.tickets.len());
         let mut tickets = self.tickets.into_iter();
         let mut replaced = Vec::new();

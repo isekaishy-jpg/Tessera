@@ -5,7 +5,7 @@ use crate::auxiliary::Auxiliary;
 use crate::column::{Changes, Mut};
 use crate::table::{Location, factory};
 use crate::{Component, Entity, Storage, StorageError, Tick};
-use std::any::{Any, type_name};
+use std::any::{Any, TypeId, type_name};
 use std::sync::Arc;
 
 /// Callback for one component, called after structural consistency is restored.
@@ -238,8 +238,12 @@ impl World {
     }
 
     /// Remove a component, notify its removal hook and return the original value.
+    /// An instance or variant keeps its definition's `Prefab` marker in place.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
-        if T::MANAGED {
+        if T::MANAGED
+            || (TypeId::of::<T>() == TypeId::of::<crate::Prefab>()
+                && !self.related_to::<crate::InstanceOf>(entity).is_empty())
+        {
             return None;
         }
         let (id, value) = self.take_value::<T>(entity)?;

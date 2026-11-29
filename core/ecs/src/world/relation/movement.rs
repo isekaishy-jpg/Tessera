@@ -38,7 +38,7 @@ impl GraphMove {
                 return Err(StorageError::DuplicateEntity(e));
             }
         }
-        let mut roots = FxHashSet::default();
+        let mut scoped_names = FxHashSet::default();
         let mut targets = Vec::new();
         for &e in entities {
             if !w.contains(e) {
@@ -66,20 +66,27 @@ impl GraphMove {
                     .names
                     .scope(e)
                     .filter(|p| selected.contains(p) || w.external.uids.contains_key(p));
-                let external_scope = parent.and_then(|p| {
+                let scope_uid = parent.and_then(|p| w.saved_uid(p));
+                let occupied = match scope_uid {
+                    None => dest.names.in_scope(None, name).is_some(),
+                    Some(uid) => dest
+                        .resolve(uid)
+                        .into_iter()
+                        .chain(dest.external.canonical(uid))
+                        .any(|p| dest.names.in_scope(Some(p), name).is_some()),
+                };
+                if occupied || !scoped_names.insert((scope_uid, name)) {
+                    return Err(StorageError::DuplicateName(name.to_owned()));
+                }
+                // Keep staged edges in their token scope until merge resolves them.
+                let stored_scope = parent.map(|p| {
                     w.external
                         .uids
                         .get(&p)
-                        .map(|&uid| dest.external.canonical(uid).unwrap_or(p))
+                        .and_then(|&uid| dest.external.canonical(uid))
+                        .unwrap_or(p)
                 });
-                if (parent.is_none() || external_scope.is_some())
-                    && (dest.names.in_scope(external_scope, name).is_some()
-                        || !roots.insert((external_scope, name)))
-                {
-                    return Err(StorageError::DuplicateName(name.to_owned()));
-                }
-                plan.names
-                    .push((e, external_scope.or(parent), Arc::from(name)));
+                plan.names.push((e, stored_scope, Arc::from(name)));
             }
             for (k, kind) in w.graph.kinds.iter().enumerate() {
                 targets.clear();
@@ -118,10 +125,12 @@ impl GraphMove {
     }
 
     /// Boundary sources still resolve their original targets before the transfer retires slots.
-    pub(in crate::world) fn capture_boundary(&self, w: &mut World) {
-        for &(_, source, _) in &self.incoming {
-            w.touch(source);
-        }
+    pub(in crate::world) fn edit_owners<'a>(
+        &'a self,
+        moving: &'a [Entity],
+    ) -> impl Iterator<Item = Entity> + 'a {
+        let incoming = self.incoming.iter().map(|&(_, source, _)| source);
+        incoming.chain(moving.iter().copied())
     }
 
     /// Both row batches are committed; restore each derived index before callbacks.

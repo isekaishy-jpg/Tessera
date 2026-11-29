@@ -284,6 +284,7 @@ impl World {
         if !file.0.is_empty() {
             return Err(error("trailing world data"));
         }
+        graph.capture_residents(self, n, &outside.handles);
         let mut shapes = vec![0; n];
         for column in &columns {
             column.shapes(self, &mut shapes);

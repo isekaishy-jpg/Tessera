@@ -256,10 +256,7 @@ impl World {
                 next = self.target::<R>(e);
             }
         }
-        self.touch_relation::<R>(source, Some(target))?;
-        if R::SYMMETRIC {
-            self.touch(target);
-        }
+        self.touch_relation::<R>(source, Some(target), true)?;
         if !self.external.edges.is_empty() {
             self.external
                 .forget::<R>(source, if R::EXCLUSIVE { None } else { self.uid(target) });
@@ -293,7 +290,7 @@ impl World {
                     })
                 })
             {
-                self.touch_relation::<R>(source, None)?;
+                self.touch_relation::<R>(source, None, false)?;
                 self.external.forget::<R>(source, Some(uid));
                 return Ok(true);
             }
@@ -303,7 +300,7 @@ impl World {
             .graph
             .find::<R>()
             .expect("live edge has a relation kind");
-        self.touch_relation::<R>(source, None)?;
+        self.touch_relation::<R>(source, Some(target), false)?;
         let mut notices = Notices::default();
         self.unlink_one::<R>(k, source, target, &mut notices);
         if R::SYMMETRIC && source != target {
@@ -313,7 +310,33 @@ impl World {
         self.flush_observers();
         Ok(true)
     }
-    /// Install one prevalidated directed edge and update both indices before callbacks.
+    /// Capture reciprocal owners, including both partners displaced by an exclusive link.
+    fn capture_relation<R: Relation>(
+        &mut self,
+        source: Entity,
+        target: Option<Entity>,
+        link: bool,
+    ) {
+        if !self.editing() {
+            return;
+        }
+        let Some(target) = target.filter(|_| R::SYMMETRIC) else {
+            self.touch(source);
+            return;
+        };
+        let previous = if link && R::EXCLUSIVE {
+            [self.target::<R>(source), self.target::<R>(target)]
+        } else {
+            [None; 2]
+        };
+        self.touch_many(
+            [source, target]
+                .into_iter()
+                .chain(previous.into_iter().flatten()),
+        );
+    }
+
+    /// Install prevalidated edges on imported rows and their reciprocal owners.
     pub(super) fn import_edges<R: Relation>(&mut self, entities: &[Entity], edges: &[(u32, u32)]) {
         let kind = self.relation_kind::<R>();
         for &(source, target) in edges {

@@ -207,6 +207,9 @@ impl World {
             if children.contains_key(&template) {
                 continue;
             }
+            if self.get::<Prefab>(template).is_none() {
+                return Err(StorageError::ExpectedPrefab(template));
+            }
             active.insert(template);
             let direct = self.template_children(template);
             pending.push((template, true));
