@@ -23,6 +23,7 @@ fn commands_events_and_removals_have_distinct_publication_boundaries() {
              mut events: EventWriter<'_, i32>| {
                 if !*once {
                     let e = commands.spawn((Value(1),));
+                    commands.queue(move |world| assert_eq!(world.get::<Value>(e), Some(&Value(1))));
                     commands.insert(e, Value(2));
                     commands.queue(move |world| assert_eq!(world.get::<Value>(e), Some(&Value(2))));
                     commands.remove::<Value>(e);

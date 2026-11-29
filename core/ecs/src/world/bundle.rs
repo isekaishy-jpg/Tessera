@@ -16,7 +16,49 @@ pub struct Plan {
     ids: [u32; 8],
 }
 
+/// Exclusive access to resolve a tuple layout on a world cache miss.
+pub struct BundlePlanner<'w>(&'w mut World);
+
+/// One activated entity whose tuple still needs to be written.
+pub struct BundleRow<'w> {
+    /// World that activated the entity and owns the layout.
+    world: &'w mut World,
+    /// Owner of the new component values.
+    entity: Entity,
+    /// Resolved layout for this tuple and destination table.
+    plan: Plan,
+}
+
 /// Rust component tuples of one through eight elements.
+///
+/// Generic callers can spawn a complete tuple through its owning world.
+///
+/// ```
+/// use tessera_ecs::{Bundle, Component, Entity, StorageError, World};
+///
+/// fn spawn<B: Bundle>(world: &mut World, values: B) -> Result<Entity, StorageError> {
+///     world.spawn(values)
+/// }
+/// #[derive(Clone, Component)]
+/// struct Score(u32);
+/// let mut world = World::new();
+/// let entity = spawn(&mut world, (Score(17),)).unwrap();
+/// assert_eq!(world.get::<Score>(entity).unwrap().0, 17);
+/// ```
+///
+/// Planning requires authority from the world's layout cache.
+///
+/// ```compile_fail,E0308
+/// use tessera_ecs::{Bundle, World};
+/// fn layout<B: Bundle>(world: &mut World) { let _ = B::plan(world); }
+/// ```
+///
+/// An internal tuple writer cannot be used as a free-standing row append function.
+///
+/// ```compile_fail,E0308
+/// use tessera_ecs::{Bundle, Entity, World};
+/// fn check<B: Bundle>() { let _: fn(B, &mut World, Entity, _) = B::write; }
+/// ```
 pub trait Bundle: sealed::Write {}
 
 /// Only crate-owned tuple implementations may write a prepared row.
@@ -25,9 +67,9 @@ mod sealed {
     /// Private operations underlying Bundle.
     pub trait Write: Sized + 'static {
         /// Resolve the tuple's component types in this world.
-        fn plan(world: &mut World) -> Result<Plan, StorageError>;
+        fn plan(planner: BundlePlanner<'_>) -> Result<Plan, StorageError>;
         /// Append the values for this row in tuple order.
-        fn write(self, world: &mut World, entity: Entity, plan: Plan);
+        fn write(self, row: BundleRow<'_>);
     }
 }
 
@@ -38,7 +80,7 @@ macro_rules! bundle {
         impl<$($ty: Component),+> sealed::Write for ($($ty,)+) {
             #[cold]
             #[inline(never)]
-            fn plan(world: &mut World) -> Result<Plan, StorageError> {
+            fn plan(BundlePlanner(world): BundlePlanner<'_>) -> Result<Plan, StorageError> {
                 let mut ids = [0; 8];
                 let mut shape = Shape::default();
                 $(
@@ -53,7 +95,7 @@ macro_rules! bundle {
                 Ok(Plan { table: world.tables.resolve(shape, world.tick), ids })
             }
             #[inline]
-            fn write(self, world: &mut World, entity: Entity, plan: Plan) {
+            fn write(self, BundleRow { world, entity, plan }: BundleRow<'_>) {
                 if $($ty::STORAGE==Storage::Dense)&&+
                     && world.tables.list[plan.table as usize].uniform_spawn==Some(world.tick) {
                     $(world.tables.values
@@ -245,7 +287,7 @@ impl World {
         let plan = if let Some(&plan) = self.plans.get(&key) {
             plan
         } else {
-            let plan = B::plan(self)?;
+            let plan = B::plan(BundlePlanner(self))?;
             self.plans.insert(key, plan);
             plan
         };
@@ -299,7 +341,11 @@ impl World {
         let add_disabled = add(disabled);
         plan.table = self.tables.resolve(shape, self.tick);
         let e = self.spawn_at(plan.table);
-        bundle.write(self, e, plan);
+        bundle.write(BundleRow {
+            world: self,
+            entity: e,
+            plan,
+        });
         if add_prefab {
             self.push_value(e, plan.table, prefab, crate::Prefab);
         }
@@ -320,7 +366,11 @@ impl World {
             self.grow_tuple_table(plan.table);
         }
         let entity = self.spawn_at(plan.table);
-        bundle.write(self, entity, plan);
+        bundle.write(BundleRow {
+            world: self,
+            entity,
+            plan,
+        });
         self.observe_spawn(entity);
         self.flush_observers();
         Ok(entity)
@@ -339,7 +389,11 @@ impl World {
         let plan = self.bundle_plan::<B>()?;
         self.activate(entity, plan.table);
         ticket.commit();
-        bundle.write(self, entity, plan);
+        bundle.write(BundleRow {
+            world: self,
+            entity,
+            plan,
+        });
         self.observe_spawn(entity);
         self.flush_observers();
         Ok(())
@@ -393,7 +447,11 @@ impl World {
         let mut entities = Vec::with_capacity(count);
         for bundle in iter {
             let entity = self.spawn_at(plan.table);
-            bundle.write(self, entity, plan);
+            bundle.write(BundleRow {
+                world: self,
+                entity,
+                plan,
+            });
             entities.push(entity);
             self.observe_spawn(entity);
         }

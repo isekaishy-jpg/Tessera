@@ -27,6 +27,39 @@ impl Component for Hidden {
 }
 
 #[test]
+fn mixed_tuples_publish_their_own_values_and_prefab_markers_before_notification() {
+    let mut world = World::new();
+    world.insert_resource(Vec::<(Entity, i32, bool, bool)>::new());
+    world.observe::<Position>(On::Add, |world, entity| {
+        let position = world.get::<Position>(entity).unwrap().0;
+        assert_eq!(world.get::<Effect>(entity), Some(&Effect(position * 2)));
+        assert_eq!(world.changed_tick::<Position>(entity), Some(world.tick()));
+        assert_eq!(world.changed_tick::<Effect>(entity), Some(world.tick()));
+        let prefab = world.get::<Prefab>(entity).is_some();
+        let disabled = world.get::<Disabled>(entity).is_some();
+        world
+            .resource_mut::<Vec<(Entity, i32, bool, bool)>>()
+            .unwrap()
+            .push((entity, position, prefab, disabled));
+    });
+    let single = world.spawn((Position(1), Effect(2))).unwrap();
+    world.advance_tick();
+    let batch = world
+        .spawn_batch((2..4).map(|n| (Position(n), Effect(n * 2))))
+        .unwrap();
+    let definition = world.spawn_prefab((Position(4), Effect(8))).unwrap();
+    assert_eq!(
+        world.resource::<Vec<(Entity, i32, bool, bool)>>().unwrap(),
+        &[
+            (single, 1, false, false),
+            (batch[0], 2, false, false),
+            (batch[1], 3, false, false),
+            (definition, 4, true, true),
+        ]
+    );
+}
+
+#[test]
 fn structural_counts_distinguish_movement_from_entity_lifetime() {
     let mut w = World::new();
     let start = w.counters();
