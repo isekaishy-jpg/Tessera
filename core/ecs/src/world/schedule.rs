@@ -375,7 +375,7 @@ impl Schedule {
         self.execute(world, false)
     }
 
-    /// Run actions inside an existing frame, retaining its tick and event buffers.
+    /// Run actions within the current frame without rotating events or signals.
     fn run_nested(&mut self, world: &mut World) -> Result<(), ScheduleError> {
         self.prepare(world)?;
         self.execute(world, true)
@@ -453,6 +453,15 @@ impl Schedule {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let times =
                     param::run_batch(&mut systems, world, workers, &estimates, self.profile)?;
+                // The readers sampled the old tick. Later writes, including this batch's
+                // deferred commands, belong to their next successful observation.
+                if systems
+                    .iter()
+                    .flat_map(|system| &system.access.queries)
+                    .any(|query| !query.stable_selection())
+                {
+                    world.advance_tick();
+                }
                 for (&id, time) in active.iter().zip(times) {
                     if let Some(time) = time {
                         self.timings[id].observe(time);

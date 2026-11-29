@@ -1,5 +1,8 @@
 //! Scheduling, publication and frame behavior through the game-facing API.
 
+#[path = "schedule/observation.rs"]
+mod observation;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tessera_ecs::*;

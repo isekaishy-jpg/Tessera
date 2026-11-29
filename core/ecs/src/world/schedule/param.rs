@@ -18,7 +18,7 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-/// Immutable row selection, shared with its system cache when the filters are structural.
+/// Immutable row ranges selected for one dispatch while table membership is pinned.
 type Rows = Arc<Selection>;
 
 /// A validated system's declared world and resource borrows.
@@ -419,8 +419,6 @@ pub struct ScheduledState<D: QueryData, F: QueryFilter> {
     state: QueryState<D, F>,
     /// Index into this function's query selections.
     ordinal: usize,
-    /// Last purely structural selection, invalidated by row moves or table compaction.
-    cached: Option<((WorldId, crate::WorldCounters, u64), Rows)>,
     /// Observation time captured before command publication.
     pending: (Tick, u64),
 }
@@ -444,7 +442,6 @@ where
         Ok(ScheduledState {
             state,
             ordinal,
-            cached: None,
             pending: (w.tick, w.elapsed_ticks),
         })
     }
@@ -453,21 +450,7 @@ where
         w: &World,
         output: &mut Vec<Rows>,
     ) -> Result<(), ScheduleError> {
-        let selected = if D::SLICES && F::TABLE_ONLY {
-            let key = (w.id, w.counters(), w.table_revision);
-            if let Some((previous, rows)) = &state.cached
-                && *previous == key
-            {
-                Arc::clone(rows)
-            } else {
-                let rows = Arc::new(state.state.selection(w)?);
-                state.cached = Some((key, Arc::clone(&rows)));
-                rows
-            }
-        } else {
-            Arc::new(state.state.selection(w)?)
-        };
-        output.push(selected);
+        output.push(Arc::new(state.state.selection(w)?));
         state.pending = (w.tick, w.elapsed_ticks);
         Ok(())
     }

@@ -69,6 +69,8 @@ schedules on transitions. `FixedStep::advance` returns the capped step count and
 fraction for elapsed wall time.
 
 `run` advances the world tick and delivers events, then executes compatible functions in batches.
+A batch that observes `Changed` or `Added` advances the tick again before its commands publish.
+The reader sees later writes on its next successful run. Events still rotate once per outer frame.
 Use `set_workers` to cap parallelism and `set_work` to estimate work beyond the first query.
 `run_sequential` uses the same publication boundaries on one thread. A command-created handle
 can be referenced immediately and becomes live during playback. Commands apply in system order

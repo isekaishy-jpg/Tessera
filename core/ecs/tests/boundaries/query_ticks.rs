@@ -30,6 +30,38 @@ fn dormant_and_recent_queries_span_tick_wrap() {
 }
 
 #[test]
+fn scheduled_observation_advances_across_wrap_before_command_publication() {
+    use crate::{Commands, Query, Schedule};
+
+    let mut world = World::new();
+    world.tick = Tick::from_raw(u32::MAX - 1);
+    let entity = world.spawn((Number(1),)).unwrap();
+    world.insert_resource(Vec::<u32>::new());
+    let mut schedule = Schedule::new();
+    schedule
+        .add(
+            &mut world,
+            "sample",
+            move |mut query: Query<'_, &Number, Changed<Number>>, cmd: &mut Commands<'_>| {
+                let observed = query.get(entity).map(|v| v.0);
+                cmd.queue(move |world| {
+                    if let Some(value) = observed {
+                        world.resource_mut::<Vec<u32>>().unwrap().push(value);
+                    }
+                    if observed == Some(1) {
+                        world.get_mut::<Number>(entity).unwrap().0 = 2;
+                    }
+                });
+            },
+        )
+        .unwrap();
+    for _ in 0..3 {
+        schedule.run_sequential(&mut world).unwrap();
+    }
+    assert_eq!(world.resource::<Vec<u32>>().unwrap(), &[1, 2]);
+}
+
+#[test]
 fn two_workers_mutate_and_stamp_disjoint_table_halves() {
     use std::sync::Mutex;
     use std::thread;
