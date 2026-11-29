@@ -14,6 +14,15 @@ Drives `tessera-vk` against the real driver under `VK_LAYER_KHRONOS_validation`,
 
 `tests/smoke.rs` runs the program in a fresh empty directory with every `VK_*` variable removed and `VK_LAYER_SETTINGS_PATH` naming a `vk_layer_settings.txt` it writes (`khronos_validation.validate_sync = true`). No environment variable, settings file or working-directory file from outside the test reaches the layer. Per-user configuration it cannot remove (the Vulkan Configurator's loader settings) is caught by the probe step. Run directly, the program uses your environment; the probe still fails if synchronization validation is off.
 
+Each validation session counts its own loader and layer messages through instance destruction.
+The probe accepts a single matching message from its recording thread. Warnings from other
+threads count against the run. A failed or interrupted recording returns every provisional
+message to the count. An abandoned instance retains its callback data for the lifetime of
+its live handles.
+
+The launcher and each shader compile acquire separate temporary directories. Compilations
+can overlap, and each call removes its own files when it returns.
+
 `tests/ownership/` runs on a mock device whose recorded commands and submits mark the handles they reach as pending until a wait settles them; destroying a pending handle, or the device or instance while anything is pending, is a fault.
 
 Before submitting, the device checks that queue submission, fence wait and queue idle are

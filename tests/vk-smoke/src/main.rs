@@ -16,11 +16,12 @@ use tessera_vk_smoke::frame::Frame;
 use tessera_vk_smoke::owned::{OwnedDevice, OwnedInstance};
 use tessera_vk_smoke::pipeline::Recipe;
 use tessera_vk_smoke::shader::{self, Shaders};
-use tessera_vk_smoke::{gpu, validation};
+use tessera_vk_smoke::{gpu, validation::Session};
 
 fn main() -> ExitCode {
-    let result = run();
-    let messages = validation::messages();
+    let mut validation = Session::default();
+    let result = run(&mut validation);
+    let messages = validation.messages();
     if let Err(failure) = &result {
         eprintln!("FAILED: {failure}");
     }
@@ -38,8 +39,8 @@ fn ok(step: &str) {
 }
 
 /// Every step, then the report that everything was destroyed (on return from [`steps`]).
-fn run() -> Outcome<()> {
-    steps()?;
+fn run(validation: &mut Session) -> Outcome<()> {
+    steps(validation)?;
     ok("destroyed");
     Ok(())
 }
@@ -47,23 +48,23 @@ fn run() -> Outcome<()> {
 /// Every step, in order. Each object is held by an owner declared after its parent, so every
 /// return, early or not, destroys them in reverse order of creation, unless completion of the
 /// device's work could not be established: then nothing more is destroyed, and the run fails.
-fn steps() -> Outcome<()> {
+fn steps(validation: &mut Session) -> Outcome<()> {
     let shaders = shader::compile()?;
     ok("shader compiled");
     // SAFETY: loading the system's Vulkan library runs its initialisation code, which this
     // program accepts.
-    let instance = unsafe { validation::create_instance() }?;
+    let instance = unsafe { validation.create_instance() }?;
     ok("instance with validation");
-    on_device(&instance, &shaders)
+    on_device(&instance, &shaders, validation)
 }
 
 /// The steps on the device, then its close; a failed close is reported with the steps' result.
-fn on_device(instance: &OwnedInstance, shaders: &Shaders) -> Outcome<()> {
+fn on_device(instance: &OwnedInstance, shaders: &Shaders, validation: &Session) -> Outcome<()> {
     let chosen = gpu::pick(instance)?;
     ok(&format!("gpu {}", chosen.name()));
     let device = chosen.create_device()?;
     ok("device");
-    let result = frame_steps(&device, shaders);
+    let result = frame_steps(&device, shaders, validation);
     match (result, device.close()) {
         (Ok(()), closed) => closed,
         (Err(failure), Ok(())) => Err(failure),
@@ -72,10 +73,10 @@ fn on_device(instance: &OwnedInstance, shaders: &Shaders) -> Outcome<()> {
 }
 
 /// The steps on the device's objects; they are destroyed on return, before the device.
-fn frame_steps(device: &OwnedDevice<'_>, shaders: &Shaders) -> Outcome<()> {
+fn frame_steps(device: &OwnedDevice<'_>, shaders: &Shaders, validation: &Session) -> Outcome<()> {
     let frame = Frame::create(device)?;
     // SAFETY: the frame's command buffer is new, in the initial state.
-    validation::probe(|| unsafe { frame.record_hazard() })?;
+    validation.probe(|| unsafe { frame.record_hazard() })?;
     ok("sync validation live (probe hazard reported)");
     frame.check_fence()?;
     ok("fence TIMEOUT and NOT_READY");

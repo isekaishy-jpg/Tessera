@@ -8,7 +8,7 @@
 use crate::failure::{Context, Outcome, fail};
 use std::env::consts::EXE_SUFFIX;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::Command;
 use std::{env, fs};
 
 /// The Slang source: a vertex entry `vertexMain` and a fragment entry `fragmentMain`.
@@ -52,19 +52,12 @@ impl Shaders {
 /// Compiles both stages of `smoke.slang` in a fresh temp directory that is removed afterwards
 /// (also on failure).
 pub fn compile() -> Outcome<Shaders> {
-    let slangc = slangc()?;
-    let dir = TempDir(env::temp_dir().join(format!("tessera-vk-smoke-{}", process::id())));
-    compile_in(&slangc, &dir.0)
+    compile_in(&slangc()?, &env::temp_dir())
 }
 
-/// A temporary directory, removed when dropped.
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+#[cfg(all(test, not(miri)))]
+#[path = "../tests/native/shader.rs"]
+mod tests;
 
 /// `$VULKAN_SDK/Bin/slangc`.
 fn slangc() -> Outcome<PathBuf> {
@@ -82,10 +75,24 @@ fn slangc() -> Outcome<PathBuf> {
     Ok(path)
 }
 
-/// Writes the source into `dir` and compiles both stages there with `slangc`, whose output is
+/// Acquires a fresh directory inside `parent` and compiles both stages there. Its output is
 /// trusted to be valid SPIR-V (only its length and magic are checked).
-fn compile_in(slangc: &Path, dir: &Path) -> Outcome<Shaders> {
-    fs::create_dir_all(dir).ctx(dir.display())?;
+fn compile_in(slangc: &Path, parent: &Path) -> Outcome<Shaders> {
+    let dir = tempfile::Builder::new()
+        .prefix("tessera-vk-smoke-")
+        .tempdir_in(parent)
+        .ctx(parent.display())?;
+    let compiled = compile_stages(slangc, dir.path());
+    let cleanup = dir.close().ctx("removing the shader working directory");
+    match (compiled, cleanup) {
+        (Ok(shaders), Ok(())) => Ok(shaders),
+        (Err(failure), Ok(())) | (Ok(_), Err(failure)) => Err(failure),
+        (Err(compile), Err(cleanup)) => fail(format!("{compile}; {cleanup}")),
+    }
+}
+
+/// Write the known source and compile its two stages inside the acquired directory.
+fn compile_stages(slangc: &Path, dir: &Path) -> Outcome<Shaders> {
     let source = dir.join("smoke.slang");
     fs::write(&source, SOURCE).ctx(source.display())?;
     Ok(Shaders {

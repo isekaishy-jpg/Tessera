@@ -12,8 +12,11 @@
 
 use crate::failure::{Outcome, fail};
 use crate::gpu::Gpu;
+use crate::validation::Collector;
 use core::cell::Cell;
+use core::mem::ManuallyDrop;
 use core::ops::Deref;
+use std::sync::Arc;
 use tessera_vk::{Device, Instance, vk};
 
 /// Abandons the parent if control leaves an operation without proof of completion.
@@ -333,6 +336,8 @@ pub struct OwnedInstance {
     instance: Instance,
     /// The owned debug messenger, once [`OwnedInstance::set_messenger`] gives it.
     messenger: Option<vk::DebugUtilsMessengerEXT>,
+    /// One retained reference for callbacks while Vulkan may still use its user pointer.
+    validation: Option<ManuallyDrop<Arc<Collector>>>,
     /// Set when completion of submitted work cannot be established.
     abandoned: Cell<bool>,
     /// Adopted devices that have not completed destruction.
@@ -352,9 +357,22 @@ impl OwnedInstance {
         OwnedInstance {
             instance,
             messenger: None,
+            validation: None,
             abandoned: Cell::new(false),
             devices: Cell::new(0),
         }
+    }
+
+    /// Keep the callback allocation alive until instance destruction has returned.
+    ///
+    /// # Safety
+    ///
+    /// The instance must satisfy [Self::new] and use this collector for its callback data.
+    pub(crate) unsafe fn with_validation(instance: Instance, collector: Arc<Collector>) -> Self {
+        // SAFETY: the caller supplies the same ownership and dispatch guarantees as new.
+        let mut owner = unsafe { Self::new(instance) };
+        owner.validation = Some(ManuallyDrop::new(collector));
+        owner
     }
 
     /// Takes ownership of `messenger`.
@@ -422,5 +440,7 @@ impl Drop for OwnedInstance {
             }
             self.instance.destroy_instance(None);
         }
+        // Every early return (including unwind) keeps the reference with the live handles.
+        drop(self.validation.take().map(ManuallyDrop::into_inner));
     }
 }
