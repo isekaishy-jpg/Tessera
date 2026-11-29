@@ -16,6 +16,12 @@ Drives `tessera-vk` against the real driver under `VK_LAYER_KHRONOS_validation`,
 
 `tests/ownership/` runs on a mock device whose recorded commands and submits mark the handles they reach as pending until a wait settles them; destroying a pending handle, or the device or instance while anything is pending, is a fault.
 
+Before submitting, the device checks that queue submission, fence wait and queue idle are
+available. An interrupted operation with unresolved work abandons the instance and suppresses
+destruction across its devices. A device counts its adopted handles, and the instance counts
+its adopted devices. A count drops only after destruction returns. Explicit device close
+reports a live child or missing teardown dispatch before destroying the parent.
+
 - `create.rs` fails each fallible call of `Frame::create`, `Recipe::create`, `Recipe::capture` and `Captured::rebuild` in turn (batch creates return a partial batch) and requires every handle created to be destroyed exactly once.
 - `submit.rs` renders under every scripted fence and queue result (5 × 4), each out-of-memory submit, and a lost-device submit: when a wait settles the work, everything is destroyed after the device's wait; when none does, nothing is. A pipeline from another device panics before any call.
 - `teardown.rs` closes and drops the device under each device-wait result, drops the instance with and without a messenger, and requires a second messenger to panic.

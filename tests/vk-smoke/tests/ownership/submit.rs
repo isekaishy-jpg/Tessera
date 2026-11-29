@@ -1,11 +1,11 @@
 //! `Frame::render` under every scripted result: nothing is destroyed until completion is
 //! established, and when it cannot be, nothing is destroyed at all.
 
-use super::mock::{instance, owned_device, shaders, with_device};
+use super::mock::{MissingCommand, instance, owned_device, owned_device_with, shaders};
 use super::{Script, TEARDOWN, events, faults, live, recorded_any, reset, script, settles};
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
-use tessera_vk::vk;
+use tessera_vk::{DeviceTable, vk};
 use tessera_vk_smoke::frame::Frame;
 use tessera_vk_smoke::pipeline::Recipe;
 
@@ -23,10 +23,18 @@ struct Run {
 /// Builds the frame and the rebuilt pipeline on a mock device, renders once with `results`
 /// scripted, then drops everything in scope order.
 fn render(results: Script) -> Run {
-    let (failure, after_render) = with_device(|device| {
-        let frame = Frame::create(device).expect("the frame is created");
+    render_with(results, |_| {})
+}
+
+/// Runs the same frame with the dispatch surface provided by this mock.
+fn render_with(results: Script, configure: impl FnOnce(&mut DeviceTable)) -> Run {
+    reset();
+    let (failure, after_render) = {
+        let instance = instance();
+        let device = owned_device_with(&instance, configure);
+        let frame = Frame::create(&device).expect("the frame is created");
         let shaders = shaders();
-        let recipe = Recipe::create(device, &shaders).expect("the recipe is created");
+        let recipe = Recipe::create(&device, &shaders).expect("the recipe is created");
         let mut captured = recipe.capture().expect("the binaries are captured");
         let rebuilt = captured.rebuild().expect("the pipeline is rebuilt");
         script(results);
@@ -34,11 +42,28 @@ fn render(results: Script) -> Run {
         // frame's command buffer is new; `render` has not run on this frame.
         let rendered = unsafe { frame.render(&rebuilt) };
         (rendered.err().map(|f| f.to_string()), live())
-    });
+    };
     Run {
         failure,
         after_render,
         after_drop: live(),
+    }
+}
+
+#[test]
+fn submission_preflights_the_complete_wait_path() {
+    let commands: [MissingCommand; 3] = [
+        ("vkQueueSubmit2", |t| t.queue_submit2 = None),
+        ("vkWaitForFences", |t| t.wait_for_fences = None),
+        ("vkQueueWaitIdle", |t| t.queue_wait_idle = None),
+    ];
+    for (command, omit) in commands {
+        let run = render_with(Script::SUCCESS, omit);
+        let failure = run.failure.as_deref().unwrap();
+        assert!(failure.contains(command), "{failure}");
+        assert!(!events().contains(&"submit"));
+        assert!(faults().is_empty());
+        assert_destroyed(&run, command);
     }
 }
 

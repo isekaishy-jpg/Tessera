@@ -20,6 +20,9 @@ use tessera_vk_smoke::shader::{SPIRV_MAGIC, Shaders};
 /// The error an injected failure returns.
 const FAILED: vk::Result = vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
 
+/// A command name and the corresponding dispatch-table entry to omit.
+pub type MissingCommand = (&'static str, fn(&mut DeviceTable));
+
 /// A synthetic dispatchable handle pointer at address `addr`: no provenance, so it is never
 /// dereferenced (the mocks only record it).
 fn token(addr: usize) -> *mut c_void {
@@ -450,6 +453,7 @@ unsafe extern "system" fn queue_submit2(
     submits: *const vk::SubmitInfo2<'_>,
     fence: vk::Fence,
 ) -> vk::Result {
+    super::EVENTS.with(|events| events.borrow_mut().push("submit"));
     let code = scripted().submit;
     if code == vk::Result::ERROR_OUT_OF_HOST_MEMORY
         || code == vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
@@ -553,7 +557,7 @@ fn gpu(instance: &OwnedInstance) -> Gpu<'_> {
         Gpu::new(
             instance,
             vk::PhysicalDevice::from_raw(token(1)),
-            "mock".to_string(),
+            String::new(),
             0,
             memory,
         )
@@ -561,64 +565,72 @@ fn gpu(instance: &OwnedInstance) -> Gpu<'_> {
 }
 
 /// A device whose table holds every device mock above.
-fn device() -> Device {
-    Device::from_parts(
-        vk::Device::from_raw(token(0x1000)),
-        DeviceTable {
-            create_buffer: Some(create_buffer),
-            destroy_buffer: Some(destroy_buffer),
-            get_buffer_memory_requirements: Some(buffer_requirements),
-            bind_buffer_memory: Some(bind_buffer),
-            allocate_memory: Some(allocate_memory),
-            free_memory: Some(free_memory),
-            create_image: Some(create_image),
-            destroy_image: Some(destroy_image),
-            get_image_memory_requirements: Some(image_requirements),
-            bind_image_memory: Some(bind_image),
-            create_image_view: Some(create_image_view),
-            destroy_image_view: Some(destroy_image_view),
-            create_command_pool: Some(create_command_pool),
-            destroy_command_pool: Some(destroy_command_pool),
-            allocate_command_buffers: Some(allocate_command_buffers),
-            create_fence: Some(create_fence),
-            destroy_fence: Some(destroy_fence),
-            get_device_queue: Some(get_device_queue),
-            create_shader_module: Some(create_shader_module),
-            destroy_shader_module: Some(destroy_shader_module),
-            create_pipeline_layout: Some(create_pipeline_layout),
-            destroy_pipeline_layout: Some(destroy_pipeline_layout),
-            create_graphics_pipelines: Some(create_graphics_pipelines),
-            destroy_pipeline: Some(destroy_pipeline),
-            create_pipeline_binaries_khr: Some(create_pipeline_binaries),
-            destroy_pipeline_binary_khr: Some(destroy_pipeline_binary),
-            get_pipeline_binary_data_khr: Some(pipeline_binary_data),
-            release_captured_pipeline_data_khr: Some(release_captured_data),
-            begin_command_buffer: Some(begin_command_buffer),
-            end_command_buffer: Some(end_command_buffer),
-            cmd_copy_buffer: Some(cmd_copy_buffer),
-            cmd_pipeline_barrier2: Some(cmd_pipeline_barrier2),
-            cmd_begin_rendering: Some(cmd_begin_rendering),
-            cmd_bind_pipeline: Some(cmd_bind_pipeline),
-            cmd_bind_vertex_buffers: Some(cmd_bind_vertex_buffers),
-            cmd_draw: Some(cmd_draw),
-            cmd_end_rendering: Some(cmd_end_rendering),
-            cmd_copy_image_to_buffer: Some(cmd_copy_image_to_buffer),
-            queue_submit2: Some(queue_submit2),
-            wait_for_fences: Some(wait_for_fences),
-            queue_wait_idle: Some(queue_wait_idle),
-            device_wait_idle: Some(device_wait_idle),
-            destroy_device: Some(destroy_device),
-            ..Default::default()
-        },
-    )
+fn device_table() -> DeviceTable {
+    DeviceTable {
+        create_buffer: Some(create_buffer),
+        destroy_buffer: Some(destroy_buffer),
+        get_buffer_memory_requirements: Some(buffer_requirements),
+        bind_buffer_memory: Some(bind_buffer),
+        allocate_memory: Some(allocate_memory),
+        free_memory: Some(free_memory),
+        create_image: Some(create_image),
+        destroy_image: Some(destroy_image),
+        get_image_memory_requirements: Some(image_requirements),
+        bind_image_memory: Some(bind_image),
+        create_image_view: Some(create_image_view),
+        destroy_image_view: Some(destroy_image_view),
+        create_command_pool: Some(create_command_pool),
+        destroy_command_pool: Some(destroy_command_pool),
+        allocate_command_buffers: Some(allocate_command_buffers),
+        create_fence: Some(create_fence),
+        destroy_fence: Some(destroy_fence),
+        get_device_queue: Some(get_device_queue),
+        create_shader_module: Some(create_shader_module),
+        destroy_shader_module: Some(destroy_shader_module),
+        create_pipeline_layout: Some(create_pipeline_layout),
+        destroy_pipeline_layout: Some(destroy_pipeline_layout),
+        create_graphics_pipelines: Some(create_graphics_pipelines),
+        destroy_pipeline: Some(destroy_pipeline),
+        create_pipeline_binaries_khr: Some(create_pipeline_binaries),
+        destroy_pipeline_binary_khr: Some(destroy_pipeline_binary),
+        get_pipeline_binary_data_khr: Some(pipeline_binary_data),
+        release_captured_pipeline_data_khr: Some(release_captured_data),
+        begin_command_buffer: Some(begin_command_buffer),
+        end_command_buffer: Some(end_command_buffer),
+        cmd_copy_buffer: Some(cmd_copy_buffer),
+        cmd_pipeline_barrier2: Some(cmd_pipeline_barrier2),
+        cmd_begin_rendering: Some(cmd_begin_rendering),
+        cmd_bind_pipeline: Some(cmd_bind_pipeline),
+        cmd_bind_vertex_buffers: Some(cmd_bind_vertex_buffers),
+        cmd_draw: Some(cmd_draw),
+        cmd_end_rendering: Some(cmd_end_rendering),
+        cmd_copy_image_to_buffer: Some(cmd_copy_image_to_buffer),
+        queue_submit2: Some(queue_submit2),
+        wait_for_fences: Some(wait_for_fences),
+        queue_wait_idle: Some(queue_wait_idle),
+        device_wait_idle: Some(device_wait_idle),
+        destroy_device: Some(destroy_device),
+        ..Default::default()
+    }
 }
 
 /// A new mock device on [`gpu`] of `instance`, owned.
 pub fn owned_device(instance: &OwnedInstance) -> OwnedDevice<'_> {
+    owned_device_with(instance, |_| {})
+}
+
+/// Adopts a mock dispatch table after the test selects which commands it provides.
+pub fn owned_device_with(
+    instance: &OwnedInstance,
+    configure: impl FnOnce(&mut DeviceTable),
+) -> OwnedDevice<'_> {
+    let mut table = device_table();
+    configure(&mut table);
+    let device = Device::from_parts(vk::Device::from_raw(token(0x1000)), table);
     // SAFETY: the mock device is new and owned only here; its table holds static functions,
     // each a valid mock, and every other command is unloaded; it vouches for being created on
     // the mock GPU.
-    unsafe { OwnedDevice::new(gpu(instance), device()) }
+    unsafe { OwnedDevice::new(gpu(instance), device) }
 }
 
 /// Runs `f` on a mock device after [`reset`], then drops the device and its instance.

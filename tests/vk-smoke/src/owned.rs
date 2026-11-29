@@ -13,9 +13,30 @@
 use crate::failure::{Outcome, fail};
 use crate::gpu::Gpu;
 use core::cell::Cell;
-use core::mem;
 use core::ops::Deref;
 use tessera_vk::{Device, Instance, vk};
+
+/// Abandons the parent if control leaves an operation without proof of completion.
+struct Unsettled<'i>(Option<&'i Cell<bool>>);
+
+#[cfg(test)]
+#[path = "../tests/ownership/guard.rs"]
+mod guard_tests;
+
+impl Unsettled<'_> {
+    /// The operation completed, or its rejection guarantees it issued no work.
+    fn settle(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unsettled<'_> {
+    fn drop(&mut self) {
+        if let Some(abandoned) = self.0 {
+            abandoned.set(true);
+        }
+    }
+}
 
 /// A handle created on `device`, destroyed by `destroy` when dropped unless the device is
 /// abandoned.
@@ -40,6 +61,7 @@ impl<'d, H: Copy> Owned<'d, H> {
         handle: H,
         destroy: unsafe fn(&Device, H),
     ) -> Owned<'d, H> {
+        device.gpu.instance().adopt(&device.children);
         Owned {
             device,
             handle,
@@ -63,10 +85,21 @@ impl<H: Copy> Drop for Owned<'_, H> {
         if self.device.abandoned() {
             return;
         }
+        let pending = self.device.gpu.instance().unsettled();
         // SAFETY: `Owned::new`'s caller vouched that `destroy` destroys the live `handle`,
         // created on the device, and that nothing else does; this is the one call. The device
         // is not abandoned, so every submit it made completed (`OwnedDevice::submit_and_wait`).
-        unsafe { (self.destroy)(&self.device.device, self.handle) }
+        let destroy = || unsafe { (self.destroy)(&self.device.device, self.handle) };
+        if std::thread::panicking() {
+            // An outer unwind is already cleaning up. Preserve its cause if cleanup also fails.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(destroy)).is_err() {
+                return;
+            }
+        } else {
+            destroy();
+        }
+        self.device.children.set(self.device.children.get() - 1);
+        pending.settle();
     }
 }
 
@@ -114,6 +147,8 @@ pub struct OwnedDevice<'i> {
     device: Device,
     /// Set once the device is closed, so it is closed once.
     closed: bool,
+    /// Adopted handles whose destroy call has not returned, including forgotten owners.
+    children: Cell<usize>,
 }
 
 impl<'i> OwnedDevice<'i> {
@@ -128,16 +163,20 @@ impl<'i> OwnedDevice<'i> {
     /// this crate's safe items call through it is valid on it or not loaded: a `tessera-vk`
     /// wrapper panics on an unloaded command, which makes no Vulkan call.
     pub unsafe fn new(gpu: Gpu<'i>, device: Device) -> OwnedDevice<'i> {
+        let instance = gpu.instance();
+        instance.adopt(&instance.devices);
         OwnedDevice {
             gpu,
             device,
             closed: false,
+            children: Cell::new(0),
         }
     }
 
     /// Waits for the device's work, then destroys the device. When the wait fails, other than
     /// with `ERROR_DEVICE_LOST`, completion is not established: the instance is abandoned, so
-    /// neither the device nor the instance is destroyed, and the failure says so. When the
+    /// neither the device nor the instance is destroyed, and the failure says so. The same
+    /// policy applies to a still-owned child or a missing teardown command. When the
     /// instance is already abandoned, nothing is done: the call that abandoned it failed.
     pub fn close(mut self) -> Outcome<()> {
         self.teardown()
@@ -154,6 +193,9 @@ impl<'i> OwnedDevice<'i> {
     }
 
     /// Submits `submits` to `queue` with `fence` and waits for the fence.
+    ///
+    /// Refuses an abandoned instance or unavailable submit/wait dispatch before issuing work.
+    /// Unwinding with completion still outstanding abandons the instance.
     ///
     /// It returns with no work of the submit pending, or with the instance abandoned:
     /// - a submit that fails with `ERROR_OUT_OF_HOST_MEMORY` or `ERROR_OUT_OF_DEVICE_MEMORY`
@@ -174,19 +216,40 @@ impl<'i> OwnedDevice<'i> {
         submits: &[vk::SubmitInfo2<'_>],
         fence: vk::Fence,
     ) -> Outcome<()> {
+        if self.abandoned() {
+            return fail("cannot submit on an abandoned instance");
+        }
+        let table = self.device.table();
+        for (loaded, name) in [
+            (table.queue_submit2.is_some(), "vkQueueSubmit2"),
+            (table.wait_for_fences.is_some(), "vkWaitForFences"),
+            (table.queue_wait_idle.is_some(), "vkQueueWaitIdle"),
+        ] {
+            if !loaded {
+                return fail(format!("{name} is unavailable; no work submitted"));
+            }
+        }
+        let pending = self.gpu.instance().unsettled();
         // SAFETY: the caller upholds the command's valid usage.
         let submitted = unsafe { self.device.queue_submit2(queue, submits, fence) };
         let unsettled = match submitted {
             Err(
                 code @ (vk::Result::ERROR_OUT_OF_HOST_MEMORY
                 | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY),
-            ) => return fail(format!("vkQueueSubmit2: {code}")),
+            ) => {
+                pending.settle();
+                return fail(format!("vkQueueSubmit2: {code}"));
+            }
             Err(code) => format!("vkQueueSubmit2: {code}"),
             Ok(()) => {
                 // SAFETY: the fence belongs to this device (the caller's contract).
                 match unsafe { self.device.wait_for_fences(&[fence], true, u64::MAX) } {
-                    Ok(vk::Result::SUCCESS) => return Ok(()),
+                    Ok(vk::Result::SUCCESS) => {
+                        pending.settle();
+                        return Ok(());
+                    }
                     Err(code @ vk::Result::ERROR_DEVICE_LOST) => {
+                        pending.settle();
                         return fail(format!("vkWaitForFences after the submit: {code}"));
                     }
                     Ok(code) => format!("vkWaitForFences after the submit returned {code}"),
@@ -196,38 +259,52 @@ impl<'i> OwnedDevice<'i> {
         };
         // SAFETY: the queue belongs to this device (the caller's contract).
         match unsafe { self.device.queue_wait_idle(queue) } {
-            Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST) => fail(unsettled),
-            Err(code) => {
-                self.gpu.instance().abandon();
-                fail(format!(
-                    "{unsettled}; vkQueueWaitIdle: {code}; completion not established: nothing \
-                     is destroyed"
-                ))
+            Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST) => {
+                pending.settle();
+                fail(unsettled)
             }
+            Err(code) => fail(format!(
+                "{unsettled}; vkQueueWaitIdle: {code}; completion not established: nothing \
+                     is destroyed"
+            )),
         }
     }
 
     /// [`OwnedDevice::close`]'s work; it runs once, from `close` or from the drop.
     fn teardown(&mut self) -> Outcome<()> {
-        if mem::replace(&mut self.closed, true) || self.abandoned() {
+        if self.closed || self.abandoned() {
             return Ok(());
         }
+        let parent = self.gpu.instance();
+        let pending = parent.unsettled();
+        if self.children.get() != 0 {
+            return fail("device still owns live child handles; instance abandoned");
+        }
+        let table = self.device.table();
+        for (loaded, name) in [
+            (table.device_wait_idle.is_some(), "vkDeviceWaitIdle"),
+            (table.destroy_device.is_some(), "vkDestroyDevice"),
+        ] {
+            if !loaded {
+                return fail(format!("{name} is unavailable; instance abandoned"));
+            }
+        }
         // SAFETY: the device is live (`OwnedDevice::new`) and not yet destroyed (`closed`); its
-        // children borrow it, so they were dropped first.
+        // adopted children have all confirmed destruction.
         match unsafe { self.device.device_wait_idle() } {
             Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST) => {
                 // SAFETY: as above; the wait ended every command on the device (a lost device
                 // completes them), and only this owner destroys it, once.
                 unsafe { self.device.destroy_device(None) };
+                self.closed = true;
+                parent.devices.set(parent.devices.get() - 1);
+                pending.settle();
                 Ok(())
             }
-            Err(code) => {
-                self.gpu.instance().abandon();
-                fail(format!(
-                    "vkDeviceWaitIdle: {code}; completion not established: the device and the \
+            Err(code) => fail(format!(
+                "vkDeviceWaitIdle: {code}; completion not established: the device and the \
                      instance are not destroyed"
-                ))
-            }
+            )),
         }
     }
 }
@@ -258,6 +335,8 @@ pub struct OwnedInstance {
     messenger: Option<vk::DebugUtilsMessengerEXT>,
     /// Set when completion of submitted work cannot be established.
     abandoned: Cell<bool>,
+    /// Adopted devices that have not completed destruction.
+    devices: Cell<usize>,
 }
 
 impl OwnedInstance {
@@ -274,6 +353,7 @@ impl OwnedInstance {
             instance,
             messenger: None,
             abandoned: Cell::new(false),
+            devices: Cell::new(0),
         }
     }
 
@@ -285,12 +365,13 @@ impl OwnedInstance {
     ///
     /// # Panics
     ///
-    /// When a messenger is already owned.
+    /// When a messenger is already owned. The instance is abandoned because a second live
+    /// messenger cannot be accounted for by this owner.
     pub unsafe fn set_messenger(&mut self, messenger: vk::DebugUtilsMessengerEXT) {
-        assert!(
-            self.messenger.is_none(),
-            "the instance already owns a messenger"
-        );
+        if self.messenger.is_some() {
+            self.abandoned.set(true);
+            panic!("the instance already owns a messenger");
+        }
         self.messenger = Some(messenger);
     }
 
@@ -299,9 +380,18 @@ impl OwnedInstance {
         self.abandoned.get()
     }
 
-    /// Abandons the instance: every owner of it leaks its handle from now on.
-    pub(crate) fn abandon(&self) {
-        self.abandoned.set(true);
+    /// Protect every owner until this operation's outcome is known.
+    fn unsettled(&self) -> Unsettled<'_> {
+        Unsettled(Some(&self.abandoned))
+    }
+
+    /// Track a child while its handle is live. Loss of an exact count protects the parent.
+    fn adopt(&self, children: &Cell<usize>) {
+        if let Some(count) = children.get().checked_add(1) {
+            children.set(count);
+        } else {
+            self.abandoned.set(true);
+        }
     }
 }
 
@@ -315,11 +405,16 @@ impl Deref for OwnedInstance {
 
 impl Drop for OwnedInstance {
     fn drop(&mut self) {
-        if self.abandoned() {
+        let table = self.instance.table();
+        if self.abandoned()
+            || self.devices.get() != 0
+            || table.destroy_instance.is_none()
+            || (self.messenger.is_some() && table.destroy_debug_utils_messenger_ext.is_none())
+        {
             return;
         }
         // SAFETY: the instance and its messenger are live (`new`, `set_messenger`), and the
-        // devices created from it borrow it, so they were destroyed first.
+        // adopted devices have all confirmed destruction and both required commands are loaded.
         unsafe {
             if let Some(messenger) = self.messenger {
                 self.instance
