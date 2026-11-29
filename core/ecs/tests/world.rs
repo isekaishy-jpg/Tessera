@@ -109,6 +109,33 @@ fn registry_separates_runtime_and_typed_identity() {
 }
 
 #[test]
+fn typed_lookup_rekeys_colliding_and_overflow_descriptors_on_snapshot() {
+    fn verify<T: Send + Sync + 'static>(source: &World, snapshot: &World) {
+        let id = source.registry().find::<T>().unwrap();
+        let copy = snapshot.registry().find::<T>().unwrap();
+        assert_ne!(id, copy);
+        assert_eq!(
+            snapshot.registry().get(copy).unwrap().rust_type(),
+            Some(TypeId::of::<T>())
+        );
+    }
+    let mut world = World::new();
+    macro_rules! exercise {
+        ($($size:literal),+) => {{
+            $(world.register::<[u8; $size]>();)+
+            let snapshot = world.clone_world().unwrap();
+            $(verify::<[u8; $size]>(&world, &snapshot);)+
+            assert!(snapshot.registry().find::<String>().is_none());
+        }};
+    }
+    // More types than direct slots guarantees collisions and overflow on every compiler build.
+    exercise!(
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32
+    );
+}
+
+#[test]
 fn resources_transfer_ownership() {
     let mut world = World::new();
     let value = Arc::new(42);

@@ -1,9 +1,62 @@
-# Sprint 11 ECS qualification
+# ECS reference qualification
 
-On November 28, 2026, all eight release benchmark targets passed in one sequential run on the
-reference machine. The closest result was the 24-system scheduled frame at 35.188 ms against
-a 35.200 ms limit. The headless playback test also reproduced the scripted state after undo,
-redo and reload across both scheduler modes and both Luau backends.
+## Sprint 12
+
+On November 29, 2026, the eight release benchmark targets ran sequentially on the six-core
+i5-9600K reference host described below. The final run used the original workloads, sample
+counts and limits. All 60 gated measurements passed in one run on the final source.
+The Luau interpreter also completed all four workloads.
+
+| Target | Gates passed | Selected final measurements |
+| --- | ---: | --- |
+| Storage | 23/23 | Typed spawn 0.850 ms per 10k, batch spawn 3.620 ms per 100k |
+| Queries | 4/4 | With 1% disabled, flat 5.494 ms and partitioned 6.292 ms |
+| Schedule | 4/4 | 10k observed inserts 1.159 ms, small game frame 0.252 ms |
+| Relations | 11/11 | Create 300k links 59.016 ms, instantiate 100k prefabs 6.747 ms |
+| Reflection | 5/5 | 100k field reads 8.656 ms, 100k-unit save/load 6.408/27.522 ms |
+| Streaming | 5/5 | 50k-row merge 6.888 ms, LOD bucket update 0.145 ms/frame |
+| History | 4/4 | 300k rollback restore 0.557 ms, 100-row editor undo 10.700 µs |
+| Luau | 4/4 | Native each/list/packed/columns 2.8660/2.1292/0.2595/1.2666 ms |
+
+The table tracks every check that missed at sprint close. All figures are medians in ms.
+
+| Workload | Build 64 | First run after fix | Final run | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| Partitioned random reads, 100k | 5.232 | 3.521 | 3.477 | 3.800 |
+| Partitioned change and find, 10k | 3.678 | 2.965 | 2.925 | 3.600 |
+| Flat serial frame, 24 systems | 37.477 | 36.516 | 34.937 | 36.400 |
+| Partitioned serial frame, 24 systems | 48.657 | 43.745 | 44.323 | 45.600 |
+| Scheduled frame, 24 systems | 37.004 | 34.944 | 35.145 | 35.200 |
+| Large game frame, 82,205 entities | 2.343 | 1.910 | 1.948 | 2.030 |
+| Retire 1k owners and recount | 2.933 | 2.653 | 2.760 | 2.800 |
+
+The first sprint-close run passed 53 of 60 checks. In the partitioned world, the shared
+partition and the position component mapped to the same direct registry slot. Looking up
+100,000 positions took 5.232 ms in that run. In alternating runs, build 64 took 4.457 and
+4.448 ms, while the sprint baseline took 3.040 and 3.090 ms. The registry now checks a second
+inline slot before consulting the full type map. The final run took 3.477 ms against 3.800 ms.
+The inline directory retains its original 32 slots.
+
+After the lookup fix, the first complete run passed 59 of 60 checks. Only the flat serial
+frame exceeded its limit. Both post-fix runs used the same eight executables.
+The scheduled frame finished within 0.055 ms of its limit. Earlier alternating runs on the
+unchanged sprint baseline also exceeded both serial-frame limits and the scheduled-frame limit.
+The final game fixtures produced 57,683 and 82,205 live entities and matched their checksums.
+
+For the sparse-query change, a separate 16,384-entity fixture checked values and change ticks
+at both occupancies. At half occupancy, an expensive callback used six workers and took
+1.026 ms, compared with 1.323 ms on one worker. At full occupancy the medians were 1.345
+and 2.398 ms. A cheap callback at half occupancy took 0.686 ms across workers and 0.149 ms
+on one worker.
+
+For reflection, 256 scalar records with 512 map entries each took 54 µs to transfer
+individually, down from 6,297 µs. A batch with scalar and entity-bearing fields took
+67 µs, down from 6,095 µs. The counting-hasher test observed zero scalar-key hashes
+during the mixed transfer. Shared keys built one schema across registration, snapshot and transfer.
+
+The distributed ECS smoke program reproduced both checksums in all four combinations of
+scheduler and Luau mode. The Vulkan smoke program completed all 12 checks on the GeForce
+GTX 1070 with zero validation messages, including pixel readback and teardown.
 
 ## Reproduce the measurements
 
@@ -23,6 +76,13 @@ cargo bench -p tessera-ecs --bench streaming
 cargo bench -p tessera-ecs --bench history
 cargo bench -p tessera-luau --bench script
 ```
+
+## Sprint 11 reference run
+
+On November 28, 2026, all eight release benchmark targets passed in one sequential run on the
+reference machine. The closest result was the 24-system scheduled frame at 35.188 ms against
+a 35.200 ms limit. The headless playback test also reproduced the scripted state after undo,
+redo and reload across both scheduler modes and both Luau backends.
 
 The tables give medians over the listed observations. The million-row storage working set is
 one live process observation per layout. Earlier script-item qualification observed a flat
@@ -44,7 +104,7 @@ The flat and partitioned serial frames took 35.304 and 44.696 ms, the scheduled 
 Luau medians were 2.8134, 2.1128, 0.2674 and 1.2998 ms in the order shown below. The host
 reported 1.2–2.1% total CPU usage in the two samples immediately before this run.
 
-## Storage and queries
+### Storage and queries
 
 Flat and partitioned worlds use the same million-row mixed population. The partitioned layout
 contains 100 cells. Memory includes the returned entity handles. The query limit at 1% disabled
@@ -72,7 +132,7 @@ is 103% of that layout's measured baseline. The baselines here were 5.508 and 6.
 | Transfer between worlds, 10k | ms | 1.909 | 6.000 | 7 |
 | Storage section unload, 50k | ms | 0.731 | 8.600 | 7 |
 
-## Scheduling and relations
+### Scheduling and relations
 
 The game fixture checks extracted values over 540 measured frames. The small and large scenes
 finished with 57,683 and 82,205 live entities. The hierarchy fixture also reported 0.079 ms for
@@ -99,7 +159,7 @@ the edits alone in its 100-reparent workload.
 | Working-set growth, 100k instances | MiB | 4.875 | 5.300 | 5 |
 | Read inherited values, 100k | ms | 0.091 | 0.190 | 5 |
 
-## Reflection, streaming and history
+### Reflection, streaming and history
 
 The persistence fixtures save and reload complete units and editor scenes. Streaming reports
 worker loading and main-thread publication separately. The LOD fixture also measured 1.031 ms
@@ -129,7 +189,7 @@ frame over eight changed frames.
 | Undo 100 editor rows | µs | 10.800 | 90.000 | 11 |
 | Profiling cost per system per run | ns/system/run | 83.675 | 130.000 | 11 |
 
-## Luau execution
+### Luau execution
 
 Each run updates all three position axes from velocity. Per-entity, list and packed calls
 visit every tenth owner in a 100,000-row world. Whole-column calls update all rows of the
@@ -144,7 +204,7 @@ and velocity. Timings include Rust dispatch and any required copies and writebac
 | Packed selected leaves | 10,000 | 0.2625 | 0.5 | 1.6377 |
 | Whole columns | 100,000 | 1.2900 | 1.35 | 15.2639 |
 
-## Functional checks
+### Functional checks
 
 - Run `cargo test -p tessera-ecs` for generational IDs, storage growth, queries, deterministic
   scheduling, relationships, persistence, streaming and history. Native persistence tests

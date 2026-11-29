@@ -65,6 +65,9 @@ impl fmt::Display for RegistryError {
 
 impl std::error::Error for RegistryError {}
 
+/// Capacity of the inline descriptor directory. Each lookup probes at most two slots.
+const DIRECT_SLOTS: usize = 32;
+
 /// Maps Rust types and script-defined component names to world-local descriptors.
 pub struct Registry {
     /// Origin for all IDs this registry issues.
@@ -73,8 +76,8 @@ pub struct Registry {
     entries: Vec<ComponentInfo>,
     /// Lookup of typed components by Rust identity.
     typed: rustc_hash::FxHashMap<TypeId, ComponentId>,
-    /// Direct lookup for registered types in distinct hash buckets.
-    direct: [Option<(TypeId, ComponentId)>; 32],
+    /// A type can occupy its primary slot or the following slot on a collision.
+    direct: [Option<(TypeId, ComponentId)>; DIRECT_SLOTS],
     /// Lookup of runtime-defined components by explicit name.
     dynamic: HashMap<Arc<str>, ComponentId>,
 }
@@ -144,7 +147,7 @@ impl Registry {
             world,
             entries: Vec::new(),
             typed: Default::default(),
-            direct: [None; 32],
+            direct: [None; DIRECT_SLOTS],
             dynamic: HashMap::new(),
         }
     }
@@ -199,24 +202,33 @@ impl Registry {
     #[inline]
     pub fn find<T: 'static>(&self) -> Option<ComponentId> {
         let ty = TypeId::of::<T>();
-        if let Some((registered, id)) = self.direct[Self::bucket(ty)]
-            && registered == ty
-        {
-            return Some(id);
+        for slot in Self::buckets(ty) {
+            // Entries never move or disappear, so an empty slot also rules out overflow.
+            let (registered, id) = self.direct[slot]?;
+            if registered == ty {
+                return Some(id);
+            }
         }
         self.typed.get(&ty).copied()
     }
 
-    /// Hashing a monomorphized TypeId folds to a constant bucket at the call site.
+    /// Both probe positions fold to constants for a monomorphized type.
     #[inline]
-    fn bucket(ty: TypeId) -> usize {
-        BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(ty) as usize % 32
+    fn buckets(ty: TypeId) -> [usize; 2] {
+        let hash = BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(ty) as usize;
+        let first = hash % DIRECT_SLOTS;
+        [first, (first + 1) % DIRECT_SLOTS]
     }
 
-    /// Install the authoritative mapping and fill the direct slot when available.
+    /// Preserve the authoritative mapping even when both direct slots are occupied.
     fn index_type(&mut self, ty: TypeId, id: ComponentId) {
         self.typed.insert(ty, id);
-        self.direct[Self::bucket(ty)].get_or_insert((ty, id));
+        for slot in Self::buckets(ty) {
+            if self.direct[slot].is_none() {
+                self.direct[slot] = Some((ty, id));
+                break;
+            }
+        }
     }
 
     /// Installed descriptors in their stable registration order.
