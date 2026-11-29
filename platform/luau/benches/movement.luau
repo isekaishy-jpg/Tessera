@@ -32,4 +32,3 @@ local function columns(views, count)
 end
 
 return {each = step, list = list, columns = columns}
-

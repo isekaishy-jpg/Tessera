@@ -1,5 +1,5 @@
 //! Sandboxed Luau modules operating on explicitly selected Tessera entities and columns.
-use std::{rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 pub use mlua::{Error, Result};
 use mlua::{
@@ -70,7 +70,7 @@ pub struct Script {
     /// Per-VM identity used to reject foreign scenes.
     identity: Rc<()>,
     /// First number still available to a newly created scene.
-    next: u64,
+    next: Cell<u64>,
     /// Timer shared by the module and kernel invocation paths.
     watchdog: deadline::Watchdog,
     /// Budget restored on entry to the host API.
@@ -105,14 +105,14 @@ impl Script {
             lua,
             module,
             identity: Rc::new(()),
-            next: 1,
+            next: Cell::new(1),
             watchdog,
             limits,
         })
     }
 
     /// Grant a fixed, ordered selection of live owners in one world.
-    pub fn scene(&mut self, world: &World, entities: &[Entity]) -> Result<Scene> {
+    pub fn scene(&self, world: &World, entities: &[Entity]) -> Result<Scene> {
         Scene::new(self, world, entities)
     }
 

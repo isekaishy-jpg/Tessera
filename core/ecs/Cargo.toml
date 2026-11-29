@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [package.metadata.miri]
+lib = true
 skip = []
 
 [lints]

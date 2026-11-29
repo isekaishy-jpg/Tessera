@@ -74,7 +74,7 @@ fn workload(execution: Execution, mode: &str, limit: f64) -> bool {
     let vel = Field::<Velocity>::new(&world, &world.path_handle(v, "linear").unwrap()).unwrap();
     let rows = world.spawn_batch((0..100_000).map(pair)).unwrap();
     let selected: Vec<_> = rows.iter().step_by(10).copied().collect();
-    let mut script = Script::new(
+    let script = Script::new(
         include_str!("movement.luau"),
         execution,
         ScriptLimits::default(),

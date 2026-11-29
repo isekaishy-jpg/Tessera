@@ -55,6 +55,8 @@ Compile a field with `Field::<T>::new(&world, &handle)?` and a module function w
 `script.kernel("move", &world)?`. A fixed native leaf and a little-endian `Pod` component
 are required. Views expose a Lua-owned `data` buffer and byte `stride`, `offset` and `width`.
 The function receives `(views, count)`. Luau arrays start at one and buffer offsets at zero.
+Keep the kernel when a streamed section changes. Create a new scene on the same script and
+world to update the newly selected owners with that kernel.
 
 - `kernel.packed(&mut world, &scene, &[position.output()?, velocity.input()])?` copies each
   selected leaf in scene order. Source components must exist on all rows. Writable leaves
@@ -79,4 +81,3 @@ Run `cargo bench -p tessera-luau --bench script` for checked movement on 100,000
 The field and packed workloads visit every tenth owner. Whole-column updates cover all owners.
 The benchmark validates all three axes, each untouched owner, each velocity and each pose's
 rotation and scale after the complete sequence of updates.
-

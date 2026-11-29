@@ -54,7 +54,7 @@ fn rejected_selection_preserves_retained_buffers_and_world_ownership() {
             check = function() return function() assert(buffer.readu32(prior,0) == 7) end end,
         }
     "#;
-    let mut s = Script::new(module, Execution::Interpreter, ScriptLimits::default()).unwrap();
+    let s = Script::new(module, Execution::Interpreter, ScriptLimits::default()).unwrap();
     let mut valid = s.scene(&world, &[a]).unwrap();
     let invalid = s.scene(&world, &[b]).unwrap();
     let mut kernel = s.kernel("keep", &world).unwrap();
@@ -95,7 +95,7 @@ fn whole_and_packed_calls_validate_and_track_their_exact_grants() {
     let a = w.spawn((make(), Delta(3))).unwrap();
     let b = w.spawn((make(), Delta(5), Group)).unwrap();
     let c = w.spawn((make(), Delta(7))).unwrap();
-    let mut s = Script::new(
+    let s = Script::new(
         MODULE,
         Execution::NativeIfAvailable,
         ScriptLimits::default(),
@@ -149,6 +149,11 @@ fn whole_and_packed_calls_validate_and_track_their_exact_grants() {
     }
     assert!(w.despawn(a));
     assert!(add.packed(&mut w, &scene, &fields).is_err());
+    assert_eq!(w.get::<Sample>(c).unwrap().value, 24);
+    let replacement = w.spawn((make(), Delta(11))).unwrap();
+    let refreshed = s.scene(&w, &[replacement]).unwrap();
+    add.packed(&mut w, &refreshed, &fields).unwrap();
+    assert_eq!(w.get::<Sample>(replacement).unwrap().value, 21);
     assert_eq!(w.get::<Sample>(c).unwrap().value, 24);
     let foreign = World::new();
     assert!(

@@ -26,7 +26,7 @@ fn run() -> Result<()> {
     carrier::simulate(&mut world, sequential)?;
     let scheduled = State::verify(&world, owners, "scheduled", [22, 0], [None, None])?;
 
-    let mut script = Script::new(
+    let script = Script::new(
         include_str!("calibrate.luau"),
         execution,
         ScriptLimits::default(),

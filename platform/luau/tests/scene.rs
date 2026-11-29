@@ -12,7 +12,7 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
         let a = w.spawn_empty();
         let b = w.spawn_empty();
         let uid = w.uid(a).unwrap();
-        let mut script = Script::new(SOURCE, mode, ScriptLimits::default()).unwrap();
+        let script = Script::new(SOURCE, mode, ScriptLimits::default()).unwrap();
         let mut scene = script.scene(&w, &[a, b]).unwrap();
         assert!(script.scene(&w, &[a, a]).is_err());
         w.begin_undo().unwrap();
@@ -64,7 +64,7 @@ fn module_and_call_limits_leave_the_vm_usable() {
             )
             .is_err()
         );
-        let mut script = Script::new(SOURCE, mode, limits).unwrap();
+        let script = Script::new(SOURCE, mode, limits).unwrap();
         let mut w = World::new();
         let mut scene = script.scene(&w, &[]).unwrap();
         for name in ["time", "memory"] {

@@ -15,6 +15,7 @@ tessera-ecs-derive = { path = "core/ecs-derive" }
 tessera-ecs-smoke = { path = "tests/ecs-smoke" }
 tessera-luau = { path = "platform/luau" }
 tessera-vk = { path = "platform/vk" }
+tessera-vk-smoke = { path = "tests/vk-smoke" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

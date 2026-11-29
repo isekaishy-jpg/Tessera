@@ -28,7 +28,21 @@ The tables give medians over the listed observations. The million-row storage wo
 one live process observation per layout. Earlier script-item qualification observed a flat
 serial frame of 38.495 ms, a partitioned disabled update of 6.674 ms against its 6.576 ms
 run-specific limit, and a 100k field read of 10.388 ms. Each passed in a subsequent isolated
-run. The tables below use the final validation run throughout.
+run. The tables below use the validation run from build 54 throughout.
+
+During sprint-close verification, the flat serial frame measured 36.882 ms against 36.400 ms,
+the scheduled frame measured 37.529 ms against 35.200 ms, and the larger game frame measured
+2.053 ms against 2.030 ms. An immediate separate run also exceeded both million-row frame
+limits. The other six targets passed. The thresholds and workloads stayed the same.
+Another run passed the scheduled million-row frame at 34.833 ms. It exceeded the limits for
+the partitioned serial frame (46.376 ms), the larger game frame (2.033 ms), reflected reads
+(12.503 ms), individual native Luau calls (3.4250 ms) and whole-column calls (1.4365 ms).
+
+The sprint-close run passed all eight targets consecutively with the default bench profile.
+The flat and partitioned serial frames took 35.304 and 44.696 ms, the scheduled frame took
+34.639 ms, and the larger game frame took 1.943 ms. Reflected reads took 8.737 ms. Native
+Luau medians were 2.8134, 2.1128, 0.2674 and 1.2998 ms in the order shown below. The host
+reported 1.2–2.1% total CPU usage in the two samples immediately before this run.
 
 ## Storage and queries
 
@@ -142,8 +156,8 @@ and velocity. Timings include Rust dispatch and any required copies and writebac
   memory limits and execution deadlines. Both configurations execute real Luau.
 - Run `cargo test -p tessera-ecs-smoke` for the cross-process scenario and CLI failure path.
   The two known state checksums and the commands for human playback are in the [smoke guide](README.md).
-- The staged gate runs all nine ECS integration targets under both Miri borrow models with
-  strict provenance. The installed Miri was 0.1.0 from nightly commit `e7815e522`. Miri runs
+- The staged gate runs the ECS library tests and all nine integration targets under both Miri
+  borrow models with strict provenance. Miri 0.1.0 from nightly commit `e7815e522` runs
   the reduced 16-input corruption corpus plus structural validation tests. Native tests cover
   the C++ VM and the smoke executable. Reproduce the ECS portion using the commands below.
 

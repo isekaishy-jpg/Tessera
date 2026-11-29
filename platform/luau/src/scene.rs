@@ -47,8 +47,8 @@ fn index(token: f64, base: u64, len: usize) -> Result<usize> {
 
 impl Scene {
     /// Validate the complete grant before reserving its private range.
-    pub(super) fn new(script: &mut Script, world: &World, entities: &[Entity]) -> Result<Self> {
-        let base = script.next;
+    pub(super) fn new(script: &Script, world: &World, entities: &[Entity]) -> Result<Self> {
+        let base = script.next.get();
         let end = base
             .checked_add(entities.len() as u64)
             .and_then(|v| v.checked_add(2 * GRANTS))
@@ -64,7 +64,7 @@ impl Scene {
             .lua
             .create_sequence_from((0..entities.len()).map(|i| (base + i as u64) as f64))?;
         list.set_readonly(true);
-        script.next = end;
+        script.next.set(end);
         Ok(Self {
             identity: script.identity.clone(),
             world: world.id(),
