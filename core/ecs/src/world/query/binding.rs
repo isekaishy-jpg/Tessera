@@ -1,5 +1,6 @@
 //! Safe binding of distinct table columns and independent stores for one query run.
 
+use super::execution::Rows;
 use super::{QueryAccess, World};
 use crate::auxiliary::{Auxiliary, Membership};
 use crate::column::Changes;
@@ -44,7 +45,7 @@ pub struct Bindings<'w, 'r> {
     /// Row requested by an individual entity lookup, when the caller skips table iteration.
     pub(super) point: Option<(usize, Entity)>,
     /// Candidate rows for parallel auxiliary writes.
-    candidates: Option<&'r [usize]>,
+    candidates: Option<&'r Rows>,
     /// Current change tick.
     now: Tick,
     /// Pinned identities for cross-table projections.
@@ -58,7 +59,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
         world: &'w mut World,
         index: usize,
         access: &QueryAccess,
-        candidates: Option<&'r [usize]>,
+        candidates: Option<&'r Rows>,
     ) -> (Self, &'w [Entity]) {
         let table = &mut world.tables.list[index];
         let mut leases = SmallVec::new();
@@ -216,7 +217,29 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 if let Some(rows) = self.candidates
                     && T::STORAGE == crate::Storage::Sparse =>
             {
-                WriteSource::Sparse(store.sparse_writes(self.entities, rows, self.now), self.now)
+                // Scan physical sparse storage only when it costs at most one table scan.
+                if matches!(rows, Rows::All)
+                    && store
+                        .sparse_slots()
+                        .is_some_and(|slots| slots.len() <= self.entities.len())
+                {
+                    let index = self.index;
+                    let slots = self.ids.slots;
+                    let entries = store.sparse_table(self.entities.len(), self.now, |slot| {
+                        let at = slots.get(slot)?.location;
+                        (at.table as usize == index).then_some(at.row as usize)
+                    });
+                    return Write(WriteSource::Indexed(entries, self.now));
+                }
+                let slots = match rows {
+                    Rows::All => {
+                        store.sparse_writes(self.entities, 0..self.entities.len(), self.now)
+                    }
+                    Rows::Some(rows) => {
+                        store.sparse_writes(self.entities, rows.iter().copied(), self.now)
+                    }
+                };
+                WriteSource::Sparse(slots, self.now)
             }
             Some(Lease::WriteAux(store)) => WriteSource::Aux(store, self.now),
             _ => unreachable!("required write bound on a matching table"),
@@ -297,6 +320,8 @@ pub struct Write<'w, T>(pub(super) WriteSource<'w, T>);
 pub(super) enum WriteSource<'w, T> {
     /// One distinct value and stamp for each logical element of a gathered view.
     Selected(Vec<(&'w mut T, &'w mut Tick)>, Tick),
+    /// Every table row has an index, including rows with no sparse member.
+    Indexed(Vec<Option<(&'w mut T, &'w mut Tick)>>, Tick),
     /// Sparse data lent in table row order for safe, disjoint worker chunks.
     Sparse(Vec<(usize, &'w mut T, &'w mut Tick)>, Tick),
     /// Aligned row and stamp slices.

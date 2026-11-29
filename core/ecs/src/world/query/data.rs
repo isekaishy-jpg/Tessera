@@ -231,6 +231,10 @@ impl<T: Component> QueryData for &mut T {
                 let (value, stamp) = &mut rows[i];
                 Some(Mut::tracked_row(value, stamp, *now))
             }
+            WriteSource::Indexed(rows, now) => {
+                let (value, stamp) = rows[i].as_mut()?;
+                Some(Mut::tracked_row(value, stamp, *now))
+            }
             WriteSource::Sparse(slots, now) => {
                 let index = slots.binary_search_by_key(&i, |entry| entry.0).ok()?;
                 let (_, value, stamp) = &mut slots[index];
@@ -285,6 +289,13 @@ impl<T: Component> QueryData for &mut T {
                 (
                     Write(WriteSource::Sparse(slots, now)),
                     Write(WriteSource::Sparse(right, now)),
+                )
+            }
+            WriteSource::Indexed(mut rows, now) => {
+                let right = rows.split_off(mid);
+                (
+                    Write(WriteSource::Indexed(rows, now)),
+                    Write(WriteSource::Indexed(right, now)),
                 )
             }
             WriteSource::Selected(mut rows, now) => {

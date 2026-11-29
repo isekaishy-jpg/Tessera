@@ -33,7 +33,9 @@ borrow, an optional read, `Has<T>`, a shared value, table data, or a tuple of up
 `each` visits matching rows. `each_in` follows an input list, repeats included, skipping
 foreign and stale handles. `each_slices` supplies contiguous matching ranges for dense terms.
 Taking a mutable slice stamps every row in its range. `par_each` splits disjoint row chunks and
-joins the workers before returning. Writes to a singleton toggle representative run serially.
+joins the workers before returning. Mutable sparse queries can split work whether the planner
+scans table rows or starts with sparse membership. Each worker owns its values and change
+stamps. Writes to a singleton toggle representative run serially.
 Use `world.lookup::<T>()` for repeated component reads under a shared world borrow.
 
 Use `With<T>`, `Without<T>`, `Changed<T>`, `Added<T>` and `Enabled<T>` as filters.

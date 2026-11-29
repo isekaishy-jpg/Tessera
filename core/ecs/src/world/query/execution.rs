@@ -6,8 +6,11 @@ use super::*;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
+/// Smallest table or worker slice worth splitting between two threads.
+const PARALLEL_ROWS: usize = 2048;
+
 /// Selected indices in table order. Dense unfiltered execution avoids allocating an index list.
-enum Rows {
+pub(super) enum Rows {
     /// Every row in the table.
     All,
     /// Only these rows.
@@ -100,7 +103,7 @@ fn parallel<D: QueryData, V: for<'r> Fn(D::Item<'r>) + Sync>(
     workers: usize,
     visit: &V,
 ) {
-    if workers <= 1 || entities.len() < 2048 || !D::divisible(&view) {
+    if workers <= 1 || entities.len() < PARALLEL_ROWS || !D::divisible(&view) {
         each_row::<D>(view, entities, rows, visit);
         return;
     }
@@ -307,7 +310,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     fn visit_tables(
         &mut self,
         w: &mut World,
-        parallel: bool,
+        workers: usize,
         mut visit: impl for<'a> FnMut(D::View<'a>, &'a [Entity], Rows),
     ) -> Result<(), QueryError> {
         self.refresh(w)?;
@@ -323,11 +326,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                     }
                 });
             }
-            let candidates = match &rows {
-                Rows::Some(rows) if parallel => Some(rows.as_slice()),
-                _ => None,
-            };
-            let (mut bindings, entities) = Bindings::new(w, i, &self.access, candidates);
+            let split = workers > 1 && w.tables.list[i].entities.len() >= PARALLEL_ROWS;
+            let (mut bindings, entities) =
+                Bindings::new(w, i, &self.access, split.then_some(&rows));
             let view = D::bind(&self.data, &mut bindings);
             visit(view, entities, rows);
         }
@@ -343,7 +344,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         w: &mut World,
         mut visit: impl for<'r> FnMut(D::Item<'r>),
     ) -> Result<(), QueryError> {
-        self.visit_tables(w, false, |view, entities, rows| {
+        self.visit_tables(w, 1, |view, entities, rows| {
             each_row::<D>(view, entities, rows, &mut visit)
         })
     }
@@ -365,7 +366,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         workers: usize,
         visit: impl for<'r> Fn(D::Item<'r>) + Sync,
     ) -> Result<(), QueryError> {
-        self.visit_tables(w, true, |view, entities, rows| {
+        self.visit_tables(w, workers, |view, entities, rows| {
             parallel::<D, _>(view, entities, rows, workers, &visit)
         })
     }
@@ -382,7 +383,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             }
             return Err(QueryError::NotContiguous);
         }
-        self.visit_tables(w, false, |mut view, entities, rows| {
+        self.visit_tables(w, 1, |mut view, entities, rows| {
             rows.ranges(entities.len(), |range| {
                 if let Some(slice) = D::slice(&mut view, entities, range) {
                     visit(slice);

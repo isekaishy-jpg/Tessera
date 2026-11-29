@@ -91,3 +91,66 @@ fn two_workers_mutate_and_stamp_disjoint_table_halves() {
         assert_eq!(world.changed_tick::<Number>(entity) == Some(now), written);
     }
 }
+
+#[test]
+fn sparse_worker_leases_survive_the_table_scan_cutoff() {
+    use crate::Storage;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    #[derive(Clone)]
+    struct Score(u32);
+    impl Component for Score {
+        const STORAGE: Storage = Storage::Sparse;
+    }
+
+    let mut world = World::new();
+    let entities = world.spawn_batch((0..2048).map(|i| (Number(i),))).unwrap();
+    // Two rows in another table preserve the half-world cutoff while one owns a sparse value.
+    let outside = world.spawn((Score(u32::MAX),)).unwrap();
+    world.spawn_empty();
+    let original = world.tick();
+    let mut query = QueryState::<(&Number, &mut Score)>::new(&mut world).unwrap();
+    let mut oracle = vec![None; entities.len()];
+    let mut filled = 0;
+    for members in [1023, 1024, 1025, 2048] {
+        for slot in filled..members {
+            let row = slot * 37 % entities.len();
+            world.insert(entities[row], Score(row as u32)).unwrap();
+            oracle[row] = Some((row as u32, world.tick()));
+        }
+        filled = members;
+        let now = world.advance_tick();
+        let workers = Mutex::new(Vec::new());
+        let visited = AtomicUsize::new(0);
+        query
+            .par_each_with_workers(&mut world, 2, |(number, mut value)| {
+                visited.fetch_add(1, Ordering::Relaxed);
+                // A known member in each worker half, independent of callback order.
+                if number.0 == 0 || number.0 == 32 * 37 {
+                    workers.lock().unwrap().push(thread::current().id());
+                }
+                if number.0 % 5 != 0 {
+                    value.0 += 1;
+                }
+            })
+            .unwrap();
+        let workers = workers.into_inner().unwrap();
+        assert_eq!(workers.len(), 2);
+        assert_ne!(workers[0], workers[1]);
+        assert_eq!(visited.into_inner(), members);
+        assert_eq!(world.get::<Score>(outside).unwrap().0, u32::MAX);
+        assert_eq!(world.changed_tick::<Score>(outside), Some(original));
+        for (i, &e) in entities.iter().enumerate() {
+            if let Some((v, stamp)) = &mut oracle[i]
+                && i % 5 != 0
+            {
+                *v += 1;
+                *stamp = now;
+            }
+            assert_eq!(world.get::<Score>(e).map(|v| v.0), oracle[i].map(|v| v.0));
+            assert_eq!(world.changed_tick::<Score>(e), oracle[i].map(|v| v.1));
+        }
+    }
+}

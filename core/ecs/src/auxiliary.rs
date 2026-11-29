@@ -16,6 +16,18 @@ pub(crate) struct Sparse {
     changes: Changes,
 }
 
+impl Sparse {
+    /// Disjoint owners, values and stamps in the same physical sparse order.
+    fn write_rows<T: Component>(&mut self, now: Tick) -> (&[u32], &mut [T], &mut [Tick]) {
+        self.changes.latest = now;
+        let stamps = self.changes.written.rows_mut(self.slots.len());
+        let values = (self.values.as_mut() as &mut dyn Any)
+            .downcast_mut::<Vec<T>>()
+            .unwrap();
+        (&self.slots, values, stamps)
+    }
+}
+
 /// Membership bits and a single representative of the zero-sized tag type.
 pub(crate) struct Toggles {
     /// Number of set bits, maintained with each membership change.
@@ -131,27 +143,21 @@ impl Auxiliary {
     pub(crate) fn sparse_writes<T: Component>(
         &mut self,
         entities: &[Entity],
-        candidates: &[usize],
+        candidates: impl Iterator<Item = usize>,
         now: Tick,
     ) -> Vec<(usize, &mut T, &mut Tick)> {
         let Self::Sparse(store) = self else {
             unreachable!("requires sparse storage")
         };
         let mut positions: Vec<_> = candidates
-            .iter()
-            .filter_map(|&row| {
+            .filter_map(|row| {
                 let slot = entities[row].index as usize;
                 Some((store.indices.get(slot)?.checked_sub(1)?, row))
             })
             .collect();
         positions.sort_unstable();
         let mut ordered = Vec::with_capacity(positions.len());
-        store.changes.latest = now;
-        let mut stamps = store.changes.written.rows_mut(store.slots.len());
-        let mut values = (store.values.as_mut() as &mut dyn Any)
-            .downcast_mut::<Vec<T>>()
-            .unwrap()
-            .as_mut_slice();
+        let (_, mut values, mut stamps) = store.write_rows(now);
         let mut start = 0;
         for (at, row) in positions {
             let offset = at - start;
@@ -167,6 +173,27 @@ impl Auxiliary {
         ordered.sort_unstable_by_key(|entry| entry.0);
         ordered
     }
+    /// Bind a whole table by scattering disjoint sparse values into their current table rows.
+    pub(crate) fn sparse_table<T: Component>(
+        &mut self,
+        len: usize,
+        now: Tick,
+        locate: impl Fn(u32) -> Option<usize>,
+    ) -> Vec<Option<(&mut T, &mut Tick)>> {
+        let Self::Sparse(store) = self else {
+            unreachable!("requires sparse storage")
+        };
+        let (slots, values, stamps) = store.write_rows(now);
+        let mut rows = Vec::with_capacity(len);
+        rows.resize_with(len, || None);
+        for ((&slot, value), stamp) in slots.iter().zip(values).zip(stamps) {
+            if let Some(row) = locate(slot) {
+                rows[row] = Some((value, stamp));
+            }
+        }
+        rows
+    }
+
     /// Dense member indices of a sparse set, suitable for driving a required sparse term.
     pub(crate) fn sparse_slots(&self) -> Option<&[u32]> {
         match self {
