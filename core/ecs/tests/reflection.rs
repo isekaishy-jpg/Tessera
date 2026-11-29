@@ -1,4 +1,6 @@
 //! Public field operations and transactional file compatibility.
+#[path = "boundaries/reflect_contracts.rs"]
+mod contracts;
 #[path = "boundaries/runtime_storage.rs"]
 mod runtime_storage;
 use std::collections::{BTreeMap, HashMap};

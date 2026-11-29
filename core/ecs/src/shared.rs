@@ -51,11 +51,14 @@ pub(crate) trait Interned: Any + Send + Sync {
     fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Box<dyn Interned>;
 }
 
+/// Registered reference traversal shared by snapshots and incoming key preparations.
+type KeyMap<T> = Arc<dyn Fn(&mut T, &dyn Fn(crate::Entity) -> crate::Entity) + Send + Sync>;
+
 /// Stable value IDs and a reverse index. IDs can be recycled after all referencing tables retire.
 #[derive(Clone)]
 pub(crate) struct Pool<T> {
     /// Rebind nested entity references for enrolled logical values.
-    remap: Option<crate::EntityRemapper<T>>,
+    remap: Option<KeyMap<T>>,
     /// Index by shared value.
     ids: HashMap<Arc<Shared<T>>, usize>,
     /// Stable slots.
@@ -75,11 +78,13 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Pool<T> {
         }
     }
     /// Enroll the logical value for cross-world identity translation.
-    pub(crate) fn reflect(&mut self)
+    pub(crate) fn reflect(&mut self, refs: crate::reflect::References)
     where
         T: crate::Reflect,
     {
-        self.remap = Some(T::remap);
+        self.remap = refs.contains::<T>().then(|| -> KeyMap<T> {
+            Arc::new(move |value, map| value.remap_with(&refs.bind(map)))
+        });
     }
 
     /// Return the key of an existing value.
@@ -117,20 +122,26 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
         map: &dyn Fn(crate::Entity) -> crate::Entity,
     ) -> PreparedKey {
         let other = other.and_then(|v| (v as &dyn Any).downcast_ref::<Self>());
-        let remap = self.remap.or_else(|| other.and_then(|p| p.remap));
+        let remap = self
+            .remap
+            .as_ref()
+            .or_else(|| other.and_then(|p| p.remap.as_ref()))
+            .cloned();
         let mut value = self.get(key).clone();
-        if let Some(visit) = remap {
+        if let Some(visit) = &remap {
             visit(&mut value.0, map);
         }
         Box::new(move |dest| {
             let dest = (dest as &mut dyn Any).downcast_mut::<Self>().unwrap();
-            dest.remap = dest.remap.or(remap);
+            if dest.remap.is_none() {
+                dest.remap = remap;
+            }
             dest.intern(value)
         })
     }
     fn empty(&self) -> Box<dyn Interned> {
         Box::new(Self {
-            remap: self.remap,
+            remap: self.remap.clone(),
             ..Self::new()
         })
     }
@@ -147,12 +158,12 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
     fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Box<dyn Interned> {
         // Shared values can contain interior mutability. Clone T according to its own semantics.
         let mut copy = Self::new();
-        copy.remap = self.remap;
+        copy.remap.clone_from(&self.remap);
         copy.free = self.free.clone();
         for (id, value) in self.values.iter().enumerate() {
             let cloned = value.as_deref().map(|v| {
                 let mut v = v.clone();
-                if let Some(remap) = self.remap {
+                if let Some(remap) = &self.remap {
                     remap(&mut v.0, map);
                 }
                 Arc::new(v)

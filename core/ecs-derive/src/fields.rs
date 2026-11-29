@@ -1,6 +1,7 @@
 //! Generated expressions shared by struct fields and variant payloads.
+use super::generics::Locals;
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::quote;
 use syn::{Fields, Ident, Member, Type};
 
 /// A compound type's fields in declaration order.
@@ -16,7 +17,7 @@ pub(super) struct Members {
 }
 impl Members {
     /// Parse stable names and reject a collision at its declaration.
-    pub(super) fn new(fields: &Fields) -> syn::Result<Self> {
+    pub(super) fn new(fields: &Fields, locals: &Locals) -> syn::Result<Self> {
         let mut names = Vec::new();
         for (i, f) in fields.iter().enumerate() {
             let name = super::wire_name(&f.attrs)?
@@ -35,16 +36,17 @@ impl Members {
         Ok(Self {
             members: fields.members().collect(),
             vars: (0..names.len())
-                .map(|i| format_ident!("__tessera_field_{i}"))
+                .map(|i| locals.ident(&format!("field_{i}")))
                 .collect(),
             types: fields.iter().map(|f| f.ty.clone()).collect(),
             names,
         })
     }
     /// Field metadata built once during type registration.
-    pub(super) fn schema(&self) -> TokenStream {
+    pub(super) fn schema(&self, locals: &Locals) -> TokenStream {
+        let builder = locals.ident("builder");
         let (t, n) = (&self.types, &self.names);
-        quote!(::std::vec![#(__builder.field::<#t>(#n)),*])
+        quote!(::std::vec![#(#builder.field::<#t>(#n)),*])
     }
     /// Match every field by reference under Rust's ordinary match ergonomics.
     pub(super) fn pattern(&self, ty: &TokenStream) -> TokenStream {
@@ -57,13 +59,16 @@ impl Members {
         ty: &TokenStream,
         root: &TokenStream,
         variant: bool,
+        locals: &Locals,
     ) -> TokenStream {
+        let [input, member, child, node, ordinal, value] =
+            locals.names(["input", "member", "child", "node", "ordinal", "value"]);
         let (m, v, t) = (&self.members, &self.vars, &self.types);
         let idx = 0..v.len();
-        let callback = quote!(|__input,__member,__child| {
-            match __member {
+        let callback = quote!(|#input,#member,#child| {
+            match #member {
                 #(#idx => {
-                    #v = ::core::option::Option::Some(__input.item::<#t>(__child)?);
+                    #v = ::core::option::Option::Some(#input.item::<#t>(#child)?);
                     ::core::result::Result::Ok(())
                 },)*
                 _ => ::core::result::Result::Err(
@@ -72,16 +77,16 @@ impl Members {
             }
         });
         let visit = if variant {
-            quote!(__input.variant_fields(__node,__ordinal,#callback))
+            quote!(#input.variant_fields(#node,#ordinal,#callback))
         } else {
-            quote!(__input.fields(__node,#callback))
+            quote!(#input.fields(#node,#callback))
         };
         quote!({
             #(let mut #v: ::core::option::Option<#t> = ::core::option::Option::None;)*
             #visit?;
             ::core::result::Result::Ok(#ty {
                 #(#m: match #v {
-                    ::core::option::Option::Some(value) => value,
+                    ::core::option::Option::Some(#value) => #value,
                     ::core::option::Option::None => <#t as #root::Reflect>::missing()?,
                 }),*
             })

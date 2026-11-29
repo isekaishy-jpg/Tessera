@@ -114,24 +114,27 @@ impl World {
                 .filter(|id| id.index as usize == previous)
                 .ok_or_else(|| error(format!("reflection name already registered: {name}")));
         }
-        let schema = Schema::of::<T>();
+        let (schema, refs) = Schema::planned::<T>();
         schema.validate()?;
         let id = self.register::<T>();
-        self.remappers
-            .entry(id.index as usize)
-            .or_insert(|values, rows, map| {
-                let values = (values as &mut dyn std::any::Any)
-                    .downcast_mut::<Vec<T>>()
-                    .unwrap();
-                let end = rows.end.min(values.len());
-                for v in &mut values[rows.start..end] {
-                    if let Some(visit) = T::REMAP {
-                        visit(v, map);
-                    } else {
-                        v.remap(map);
+        if T::REMAP.is_some() {
+            self.remappers
+                .entry(id.index as usize)
+                .or_insert_with(|| Arc::new(super::snapshot::remap::<T>));
+        } else if refs.contains::<T>() {
+            self.remappers.entry(id.index as usize).or_insert_with(|| {
+                Arc::new(move |values, rows, map| {
+                    let values = (values as &mut dyn std::any::Any)
+                        .downcast_mut::<Vec<T>>()
+                        .unwrap();
+                    let end = rows.end.min(values.len());
+                    let mapper = refs.bind(map);
+                    for v in &mut values[rows.start..end] {
+                        v.remap_with(&mapper);
                     }
-                }
+                })
             });
+        }
         self.reflection.components.insert(
             id.index as usize,
             Descriptor {

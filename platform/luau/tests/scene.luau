@@ -1,12 +1,14 @@
 --!native
 local savedGet, savedRow, savedField, savedAccess
 local function fields(api)
-    local health = api.component("Health", {{"alive","bool"}, {"max","u64"}, {"hp","u32"}}, "dense")
+    local health = api.component("Health", {{"alive","bool"}, {"max","u64"}, {"hp","u32"}, {"hp.bonus[1]","u32"}}, "dense")
     local shield = api.component("Shield", {{"axis","vec3"},{"rotation","quat"}}, "sparse")
     local hp = api.field("Health","hp")
+    local bonus = api.field("Health",'["hp.bonus[1]"]')
     return function(rows)
         for _,row in rows do
-            api.add(row,health,{alive=true, max="18446744073709551615", hp=30})
+            api.add(row,health,{alive=true, max="18446744073709551615", hp=30, ["hp.bonus[1]"]=5})
+            api.set(row,bonus,api.get(row,bonus)+2)
             api.add(row,shield,{axis=vector.create(1,-2,3),rotation={0,0,0,1}})
             assert(api.get(row,api.field("Health","max")) == "18446744073709551615")
             assert(api.get(row,api.field("Shield","rotation"))[4] == 1)

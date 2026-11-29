@@ -37,6 +37,13 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
             other.read(other.resolve(uid).unwrap(), &leaf),
             Some(Value::U64(u64::MAX))
         );
+        let bonus = other
+            .path_handle(leaf.component(), r#"["hp.bonus[1]"]"#)
+            .unwrap();
+        assert_eq!(
+            other.read(other.resolve(uid).unwrap(), &bonus),
+            Some(Value::U32(7))
+        );
         assert!(script.call("empty", &mut other, &mut scene).is_err());
         let other_vm = Script::new(SOURCE, mode, ScriptLimits::default()).unwrap();
         assert!(other_vm.call("empty", &mut w, &mut scene).is_err());

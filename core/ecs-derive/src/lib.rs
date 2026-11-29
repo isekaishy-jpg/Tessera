@@ -5,6 +5,7 @@ use quote::{format_ident, quote};
 use syn::{DeriveInput, LitStr, parse_macro_input, parse_quote};
 
 mod fields;
+mod generics;
 mod reflection;
 
 /// Resolve the published crate even if a consumer renamed its Cargo dependency.
@@ -73,8 +74,6 @@ fn component_impl(mut input: DeriveInput) -> syn::Result<Tokens> {
     let store = storage.map(|s| quote!(const STORAGE:#root::Storage=#root::Storage::#s;));
     let reflect = reflected.then(|| {
         quote!(
-            const REMAP: ::core::option::Option<#root::EntityRemapper<Self>> =
-                ::core::option::Option::Some(#root::Reflect::remap);
             const REFLECT: ::core::option::Option<#root::reflect::RegisterComponent> =
                 ::core::option::Option::Some(#root::World::reflect::<Self>);
         )

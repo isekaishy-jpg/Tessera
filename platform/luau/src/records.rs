@@ -28,7 +28,7 @@ impl Record {
         for slot in 1..=members.raw_len() {
             let member: Table = members.raw_get(slot)?;
             let field: String = member.raw_get(1)?;
-            if field.is_empty() || field.len() > 256 || field.contains(['.', '[', ']']) {
+            if field.is_empty() || field.len() > 256 {
                 return Err(Error::runtime("invalid field name"));
             }
             let ty: String = member.raw_get(2)?;

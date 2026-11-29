@@ -1,0 +1,207 @@
+//! Generic payloads, wire selectors and selective entity traversal.
+// Exercise legal generic names that previously captured generated names.
+#![allow(non_upper_case_globals)]
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::hash::{BuildHasher, DefaultHasher};
+use tessera_ecs::{Assets, Component, Entity, Handle, Reflect, Schema, Value, World};
+
+#[derive(Reflect)]
+struct Index<K> {
+    selected: K,
+    entries: HashMap<K, u32>,
+}
+#[derive(Reflect)]
+struct AssetList<A> {
+    meshes: Vec<Handle<A>>,
+}
+#[derive(Clone, Reflect)]
+struct Branch<T> {
+    payload: T,
+    children: Vec<Twig<T>>,
+}
+#[derive(Clone, Reflect)]
+struct Twig<T> {
+    parents: Vec<Branch<T>>,
+}
+
+#[test]
+#[allow(clippy::builtin_type_shadow, non_camel_case_types)]
+fn wrapper_fields_and_recursive_generic_payloads_determine_schema_bounds() {
+    #[derive(Reflect)]
+    #[reflect(name = "test.Primitives")]
+    enum Names<usize, bool, str> {
+        First(usize),
+        Second(bool),
+        Third(str),
+    }
+    Schema::of::<Names<u32, f32, String>>().validate().unwrap();
+    trait Data {
+        type Item;
+    }
+    impl Data for u32 {
+        type Item = String;
+    }
+    #[derive(Reflect)]
+    struct Projected<T: Data> {
+        owner: T,
+        values: Vec<T::Item>,
+    }
+    Schema::of::<Projected<u32>>().validate().unwrap();
+    struct Mesh;
+    let meshes = Assets::<Mesh>::default();
+    let list = AssetList {
+        meshes: vec![meshes.get("hero")],
+    };
+    assert_eq!(list.meshes[0].path(), "hero");
+    Schema::of::<AssetList<Mesh>>().validate().unwrap();
+    Schema::of::<Index<u32>>().validate().unwrap();
+    Schema::of::<Branch<u32>>().validate().unwrap();
+}
+
+#[derive(Clone, Component, Reflect)]
+#[component(reflect)]
+#[reflect(name = "test.quoted.Config")]
+struct Config<const rest: usize, const __tessera_field_0: usize> {
+    #[reflect(name = "point.x")]
+    value: [u32; rest],
+    point: Point,
+    state: State<__tessera_field_0>,
+}
+#[derive(Clone, Reflect)]
+struct Point {
+    x: u32,
+}
+#[derive(Clone, Reflect)]
+enum State<const path: usize> {
+    #[reflect(name = "active.λ")]
+    Active {
+        #[reflect(name = "x]\"\\")]
+        value: [u32; path],
+    },
+    Idle,
+}
+
+#[test]
+fn quoted_names_and_const_parameters_survive_access_and_persistence() {
+    type Data = Config<2, 1>;
+    let mut w = World::new();
+    w.persist::<Data>().unwrap();
+    let id = w.reflected_component("test.quoted.Config").unwrap();
+    let row = w
+        .spawn((Data {
+            value: [3, 4],
+            point: Point { x: 8 },
+            state: State::Active { value: [5] },
+        },))
+        .unwrap();
+    let root = w.path_handle(id, r#"["point.x"][1]"#).unwrap();
+    let flat = w.path_handle(id, "point.x").unwrap();
+    assert_eq!(w.read(row, &flat), Some(Value::U32(8)));
+    let path = r#"state["active.λ"]["x]\"\\"][0]"#;
+    let nested = w.path_handle(id, path).unwrap();
+    assert_eq!(w.native_field::<Data>(&root).unwrap().size, 4);
+    w.write(row, &root, Value::U32(13)).unwrap();
+    w.write(row, &nested, Value::U32(15)).unwrap();
+    for invalid in [r#"["state.value""#, r#"state.["active.λ"]"#, r#"["bad\q"]"#] {
+        assert!(w.path_handle(id, invalid).is_err());
+    }
+    let mut dest = World::new();
+    dest.persist::<Data>().unwrap();
+    let id = dest.reflected_component("test.quoted.Config").unwrap();
+    let row = dest.load(&w.save().unwrap()).unwrap()[0];
+    assert_eq!(dest.get::<Data>(row).unwrap().value, [3, 13]);
+    let nested = dest.path_handle(id, path).unwrap();
+    assert_eq!(dest.read(row, &nested), Some(Value::U32(15)));
+    let state = dest.path_handle(id, "state").unwrap();
+    dest.write(row, &state, Value::Enum("Idle")).unwrap();
+    assert_eq!(dest.read(row, &nested), None);
+}
+
+thread_local! { static HASHES: Cell<usize> = const { Cell::new(0) }; }
+#[derive(Clone, Default)]
+struct CountHashes;
+impl BuildHasher for CountHashes {
+    type Hasher = DefaultHasher;
+    fn build_hasher(&self) -> DefaultHasher {
+        HASHES.with(|calls| calls.set(calls.get() + 1));
+        DefaultHasher::new()
+    }
+}
+#[derive(Clone, Component, Reflect)]
+#[component(reflect)]
+struct Maps {
+    numbers: HashMap<u32, u32, CountHashes>,
+    targets: HashMap<u32, Entity, CountHashes>,
+    owners: HashMap<Entity, Vec<Entity>>,
+    recursive: Branch<Entity>,
+}
+#[test]
+fn transfer_skips_scalar_maps_and_updates_values_without_hashing_scalar_keys() {
+    let mut src = World::new();
+    let mut dest = World::new();
+    let owner = src.spawn_empty();
+    let row = src
+        .spawn((Maps {
+            numbers: (0..64).map(|n| (n, n)).collect(),
+            targets: [(7, owner)].into_iter().collect(),
+            owners: [(owner, vec![owner])].into(),
+            recursive: Branch {
+                payload: owner,
+                children: vec![Twig {
+                    parents: vec![Branch {
+                        payload: owner,
+                        children: vec![],
+                    }],
+                }],
+            },
+        },))
+        .unwrap();
+    assert!(HASHES.with(|calls| calls.replace(0)) > 0);
+    let moved = src.move_to(&mut dest, &[owner, row]).unwrap();
+    assert_eq!(HASHES.with(Cell::get), 0);
+    let maps = dest.get::<Maps>(moved[1]).unwrap();
+    assert_eq!(maps.numbers[&63], 63);
+    assert_eq!(maps.targets[&7], moved[0]);
+    assert_eq!(maps.recursive.children[0].parents[0].payload, moved[0]);
+    assert_eq!(maps.owners[&moved[0]], [moved[0]]);
+}
+
+#[test]
+fn shared_keys_reuse_the_registration_plan_in_snapshots_and_transfers() {
+    use tessera_ecs::Shared;
+    use tessera_ecs::reflect::{Decoder, Encoder, Kind, Result, SchemaBuilder};
+    thread_local! { static BUILDS: Cell<usize> = const { Cell::new(0) }; }
+    #[derive(Clone, Hash, PartialEq, Eq)]
+    struct Counted(Entity);
+    impl Reflect for Counted {
+        fn describe(_: &mut SchemaBuilder) -> Kind {
+            BUILDS.with(|n| n.set(n.get() + 1));
+            Kind::Entity
+        }
+        fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+            self.0.encode(out)
+        }
+        fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self> {
+            Entity::decode(input, plan).map(Self)
+        }
+        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
+            self.0 = map(self.0);
+        }
+    }
+    #[derive(Clone, Hash, PartialEq, Eq, Reflect)]
+    struct Key(Counted);
+    let mut src = World::new();
+    src.persist_shared::<Key>().unwrap();
+    let row = src.spawn_empty();
+    src.set_shared(row, Shared(Key(Counted(row)))).unwrap();
+    let uid = src.uid(row).unwrap();
+    let mut dest = World::new();
+    let snapshot = src.clone_world().unwrap();
+    let moved = src.move_to(&mut dest, &[row]).unwrap()[0];
+    for (world, e) in [(&snapshot, snapshot.resolve(uid).unwrap()), (&dest, moved)] {
+        let Shared(Key(Counted(target))) = world.shared::<Key>(e).unwrap();
+        assert_eq!(*target, e);
+    }
+    assert_eq!(BUILDS.with(Cell::get), 1);
+}

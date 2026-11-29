@@ -156,13 +156,20 @@ Derive `Component` and `Reflect` on a cloneable component. Use `#[component(refl
 register its fields on first insertion, or call `world.reflect::<T>()` explicitly. Select a
 storage policy with `#[component(storage = "sparse")]` or `"toggle"`. A stable wire name such
 as `#[reflect(name = "game.Actor")]` survives Rust module renames. The same attribute on a
-field or variant preserves its name across source edits.
+field or variant preserves its name across source edits. A generic field such as `Handle<A>`
+can implement reflection even when its asset type `A` has no reflected schema.
 
 `world.path_handle(id, "stats.hp")` binds a checked path to the component in one world.
 `read(entity, &handle)` borrows its current leaf. `write(entity, &handle, Value::F32(20.0))`
 updates that leaf and records its change tick. Paths support tuple positions, array and list
 indices, named enum payloads and map keys such as `inventory["gem"][1]`. Use an empty path
-for a scalar or the active enum variant. Handles survive row moves and storage compaction.
+for a scalar or the active enum variant. A bracketed JSON string selects a literal wire name,
+including punctuation, as in `["stats.hp"]` or `state["mode.fast"]["speed[0]"]`.
+Handles survive row moves and storage compaction.
+
+Automatic entity remapping follows the registered schema. Scalar-only components keep the
+single-row transfer cache eligible. Maps with scalar keys update entity-bearing values in place.
+An explicit `Component::REMAP` still runs for its component, including scalar-only schemas.
 
 `persist::<T>()` registers a typed component for saving and loading. Register singletons with
 `persist_resource::<T>()` and custom relationships with `persist_relation::<R>()` in both

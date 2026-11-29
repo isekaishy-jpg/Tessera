@@ -1,5 +1,7 @@
 //! Checked collection projections, schema evolution and deterministic map ordering.
-use super::{Decoder, Encoder, Kind, PathStep, Reflect, Result, SchemaBuilder, error};
+use super::{
+    Decoder, Encoder, EntityMapper, Kind, PathStep, Reflect, Result, SchemaBuilder, error,
+};
 use crate::Entity;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash};
@@ -20,8 +22,13 @@ macro_rules! sequence_access {
             self.get_mut(*i).map(|v| v as &mut dyn Reflect)
         }
         fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
-            for item in self {
-                item.remap(map);
+            EntityMapper::apply(self, map);
+        }
+        fn remap_with(&mut self, mapper: &EntityMapper<'_>) {
+            if mapper.contains::<T>() {
+                for item in self {
+                    item.remap_with(mapper);
+                }
             }
         }
     };
@@ -97,7 +104,7 @@ impl<T: Reflect, const N: usize> Reflect for [T; N] {
 
 /// Both map types use canonical encoded key order, independent of the hash seed or comparator.
 macro_rules! map_body {
-    () => {
+    ($take_entries:expr) => {
         fn describe(b: &mut SchemaBuilder) -> Kind {
             Kind::Map(b.node::<K>(), b.node::<V>())
         }
@@ -161,10 +168,22 @@ macro_rules! map_body {
                 .map(|(_, v)| v as &mut dyn Reflect)
         }
         fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
-            for (mut k, mut v) in std::mem::take(self) {
-                k.remap(map);
-                v.remap(map);
-                self.insert(k, v);
+            EntityMapper::apply(self, map);
+        }
+        fn remap_with(&mut self, mapper: &EntityMapper<'_>) {
+            let values = mapper.contains::<V>();
+            if mapper.contains::<K>() {
+                for (mut k, mut v) in ($take_entries)(self) {
+                    k.remap_with(mapper);
+                    if values {
+                        v.remap_with(mapper);
+                    }
+                    self.insert(k, v);
+                }
+            } else if values {
+                for v in self.values_mut() {
+                    v.remap_with(mapper);
+                }
             }
         }
     };
@@ -172,8 +191,8 @@ macro_rules! map_body {
 impl<K: Reflect + Eq + Hash, V: Reflect, S: BuildHasher + Default + Send + Sync + 'static> Reflect
     for HashMap<K, V, S>
 {
-    map_body!();
+    map_body!(|map: &mut Self| map.drain().collect::<Vec<_>>());
 }
 impl<K: Reflect + Ord, V: Reflect> Reflect for BTreeMap<K, V> {
-    map_body!();
+    map_body!(std::mem::take);
 }

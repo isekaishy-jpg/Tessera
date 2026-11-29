@@ -47,7 +47,9 @@ A declaration takes ordered name/type pairs and a storage policy of `dense` or `
 Types are `bool`, `i32`, `u32`, `u64`, `f32`, `f64`, `vec3` and `quat`. Declarations and
 their policies must agree with existing world definitions. Adding a record initializes
 omitted fields to zero and checks all initializers before replacing the value. Subsequent
-field writes use normal change tracking, persistence and editor undo.
+field writes use normal change tracking, persistence and editor undo. To access a literal
+member named `hp.bonus[1]`, initialize it with `["hp.bonus[1]"] = 5` in the table and
+bind it with `api.field("Health", '["hp.bonus[1]"]')`.
 
 ## Update buffers
 

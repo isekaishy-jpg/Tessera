@@ -16,4 +16,4 @@ workspace = true
 proc-macro-crate = "3"
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "3", features = ["full"] }
+syn = { version = "3", features = ["full", "visit"] }

@@ -9,7 +9,9 @@ use std::any::{Any, TypeId};
 /// Adapter for a cloneable resource.
 pub(super) type ResourceCloner = fn(&dyn Any) -> Owned;
 /// Adapter visiting every value of a typed component vector.
-pub(super) type Remapper = fn(&mut dyn Values, std::ops::Range<usize>, &dyn Fn(Entity) -> Entity);
+pub(super) type Remapper = std::sync::Arc<
+    dyn Fn(&mut dyn Values, std::ops::Range<usize>, &dyn Fn(Entity) -> Entity) + Send + Sync,
+>;
 
 /// Apply a component's mapping logic using its real Rust type.
 pub(super) fn remap<T: Component>(

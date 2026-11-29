@@ -1,6 +1,7 @@
 //! Compile field names once. Each lookup still checks current collection bounds and variants.
 use super::{Kind, Result, Schema, error};
 use crate::ComponentId;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 /// A schema-checked step used by generated projections.
@@ -103,15 +104,33 @@ impl FieldHandle {
     }
 }
 
-/// Consume a member name up to the next separator.
-fn name<'a>(path: &mut &'a str) -> Result<&'a str> {
+/// Consume one bracketed JSON string, including escaped quotes and bracket characters.
+fn quoted(path: &mut &str) -> Result<String> {
+    let text = path.strip_prefix('[').ok_or_else(|| error("expected ["))?;
+    let mut strings = serde_json::Deserializer::from_str(text).into_iter::<String>();
+    let key = strings
+        .next()
+        .transpose()
+        .map_err(|e| error(e.to_string()))?
+        .ok_or_else(|| error("missing quoted name"))?;
+    *path = text[strings.byte_offset()..]
+        .strip_prefix(']')
+        .ok_or_else(|| error("missing ]"))?;
+    Ok(key)
+}
+
+/// Bare names borrow the path. Quoted names also represent literal separators.
+fn name<'a>(path: &mut &'a str) -> Result<Cow<'a, str>> {
+    if path.starts_with("[\"") {
+        return quoted(path).map(Cow::Owned);
+    }
     let end = path.find(['.', '[', ']']).unwrap_or(path.len());
     if end == 0 {
         return Err(error("expected a field name"));
     }
     let (head, tail) = path.split_at(end);
     *path = tail;
-    Ok(head)
+    Ok(Cow::Borrowed(head))
 }
 
 impl Schema {
@@ -139,9 +158,12 @@ impl Schema {
                         .iter()
                         .position(|v| v.name == key)
                         .ok_or_else(|| error(format!("unknown variant {key}")))?;
-                    path = path
-                        .strip_prefix('.')
-                        .ok_or_else(|| error("expected enum field"))?;
+                    if !path.starts_with("[\"") {
+                        path = path
+                            .strip_prefix('.')
+                            .filter(|tail| !tail.starts_with('['))
+                            .ok_or_else(|| error("expected enum field"))?;
+                    }
                     let key = name(&mut path)?;
                     let f = variants[v]
                         .fields
@@ -166,23 +188,16 @@ impl Schema {
                     path = tail;
                 }
                 Kind::Map(key_type, child) => {
-                    let rest = path
-                        .strip_prefix('[')
-                        .ok_or_else(|| error("expected map key"))?;
-                    let (key, tail) = if rest.starts_with('"') {
-                        let mut strings =
-                            serde_json::Deserializer::from_str(rest).into_iter::<String>();
-                        let key = strings
-                            .next()
-                            .transpose()
-                            .map_err(|e| error(e.to_string()))?
-                            .ok_or_else(|| error("missing map key"))?;
-                        (key, &rest[strings.byte_offset()..])
+                    let key = if path.starts_with("[\"") {
+                        quoted(&mut path)?
                     } else {
-                        let end = rest.find(']').ok_or_else(|| error("missing ]"))?;
-                        (rest[..end].to_owned(), &rest[end..])
+                        let rest = path
+                            .strip_prefix('[')
+                            .ok_or_else(|| error("expected map key"))?;
+                        let (key, tail) = rest.split_once(']').ok_or_else(|| error("missing ]"))?;
+                        path = tail;
+                        key.to_owned()
                     };
-                    path = tail.strip_prefix(']').ok_or_else(|| error("missing ]"))?;
                     steps.push(PathStep::Key(MapKey::parse(key, &self.nodes[*key_type])?));
                     node = *child;
                 }

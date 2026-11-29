@@ -118,11 +118,16 @@ impl World {
     /// Begin preparing a private world transfer. A section assignment preserves other shared keys.
     pub fn prepare_merge(&self, source: World, partition: Option<Partition>) -> Merge {
         let n = source.len();
-        let mut remappers: FxHashMap<_, _> =
-            source.remappers.iter().map(|(&id, &f)| (id, f)).collect();
-        for (&index, &remap) in &self.remappers {
+        let mut remappers: FxHashMap<_, _> = source
+            .remappers
+            .iter()
+            .map(|(&id, f)| (id, f.clone()))
+            .collect();
+        for (&index, remap) in &self.remappers {
             if let Some(id) = source.registry.matching(self.registry.entry(index)) {
-                remappers.entry(id.index as usize).or_insert(remap);
+                remappers
+                    .entry(id.index as usize)
+                    .or_insert_with(|| remap.clone());
             }
         }
         Merge {

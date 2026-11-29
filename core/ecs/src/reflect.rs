@@ -4,11 +4,14 @@ use std::{any::type_name, fmt};
 
 mod collections;
 mod path;
+mod remap;
 mod runtime;
 mod scalar;
 mod schema;
 mod wire;
 pub use path::{FieldHandle, MapKey, PathStep};
+pub use remap::EntityMapper;
+pub(crate) use remap::References;
 pub(crate) use runtime::{ByteField, ByteLayout};
 pub use runtime::{RuntimeField, RuntimeSchema, RuntimeType};
 pub use scalar::{Quat, Vec3};
@@ -91,6 +94,15 @@ pub struct NativeField {
 ///     renamed: bool,
 /// }
 /// ```
+///
+/// A field that stores its generic payload directly requires that payload to implement `Reflect`.
+///
+/// ```compile_fail
+/// #[derive(tessera_ecs::Reflect)]
+/// struct Payload<T>(T);
+/// struct Opaque;
+/// let _ = tessera_ecs::Schema::of::<Payload<Opaque>>();
+/// ```
 pub trait Reflect: Send + Sync + 'static {
     /// Stable wire name. Use a derive name override when Rust module paths may change.
     fn stable_name() -> &'static str
@@ -144,4 +156,8 @@ pub trait Reflect: Send + Sync + 'static {
     }
     /// Visit logical entity references during world cloning and transfers.
     fn remap(&mut self, _: &dyn Fn(Entity) -> Entity) {}
+    /// Visit the reference-bearing branches selected at registration.
+    fn remap_with(&mut self, mapper: &EntityMapper<'_>) {
+        self.remap(mapper.map);
+    }
 }

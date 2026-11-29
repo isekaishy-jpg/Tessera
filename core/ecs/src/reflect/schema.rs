@@ -105,6 +105,19 @@ impl Schema {
         }
     }
 
+    /// Build the schema and its automatic reference plan from the same type directory.
+    pub(crate) fn planned<T: Reflect>() -> (Self, super::remap::References) {
+        let mut builder = SchemaBuilder::default();
+        builder.node::<T>();
+        let refs = super::remap::References::new(&builder.nodes, builder.ids);
+        (
+            Self {
+                nodes: builder.nodes,
+            },
+            refs,
+        )
+    }
+
     /// Check names, references and finite fixed-size structure before using an external schema.
     pub fn validate(&self) -> Result<()> {
         let n = self.nodes.len();

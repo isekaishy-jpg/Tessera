@@ -6,6 +6,10 @@ use crate::table::{Location, Shape};
 use crate::{Entity, StorageError};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+#[cfg(test)]
+#[path = "../../tests/boundaries/transfer_cache.rs"]
+mod tests;
+
 /// Row layout prepared before either world relinquishes ownership.
 pub(super) struct TransferTable {
     /// Destination table ID.
@@ -162,7 +166,7 @@ impl World {
                 .auxiliary
                 .get_mut(&key)
                 .expect("imported relation list");
-            let remap = dest.remappers[&key];
+            let remap = &dest.remappers[&key];
             for &entity in &moved {
                 if let Some(row) = store.value_row(entity) {
                     remap(store.values_mut(), row..row + 1, &map);
@@ -266,8 +270,8 @@ impl World {
             if let Some(make) = self.tables.constructor(id) {
                 dest.tables.register(key, make);
             }
-            if let Some(&remap) = self.remappers.get(&id) {
-                dest.remappers.insert(key, remap);
+            if let Some(remap) = self.remappers.get(&id) {
+                dest.remappers.insert(key, remap.clone());
             }
         }
         for &id in &aux {

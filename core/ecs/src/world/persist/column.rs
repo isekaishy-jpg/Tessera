@@ -110,11 +110,15 @@ impl<T: Reflect> Pending for Singleton<T> {
 }
 /// Bind a singleton using the same logical value schema as a component.
 pub(super) fn resource<T: Reflect>() -> Codec {
+    let (schema, refs) = Schema::planned::<T>();
+    let resource_map = refs.contains::<T>().then(|| -> super::ResourceMap {
+        Arc::new(move |v, map| v.downcast_mut::<T>().unwrap().remap_with(&refs.bind(map)))
+    });
     Codec {
-        resource_map: Some(|v, map| v.downcast_mut::<T>().unwrap().remap(map)),
+        resource_map,
         ty: TypeId::of::<T>(),
         tag: 3,
-        schema: Arc::new(Schema::of::<T>()),
+        schema: Arc::new(schema),
         save: |w, _, out| match w.resource::<T>() {
             Some(value) => {
                 value.encode(out)?;

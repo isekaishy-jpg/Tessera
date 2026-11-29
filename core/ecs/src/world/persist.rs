@@ -51,7 +51,7 @@ type Save = fn(&World, &[(Uid, Entity)], &mut Encoder<'_>) -> Result<usize>;
 /// Decode a complete component or resource section.
 type Stage = fn(usize, usize, &mut Decoder<'_, '_>) -> Result<Box<dyn Pending>>;
 /// Rebind entity fields in a resource after its owner's explicit clone policy runs.
-type ResourceMap = fn(&mut dyn Any, &dyn Fn(Entity) -> Entity);
+type ResourceMap = Arc<dyn Fn(&mut dyn Any, &dyn Fn(Entity) -> Entity) + Send + Sync>;
 
 /// Registered Rust operations. No Rust type identity is written to the file.
 #[derive(Clone)]
@@ -74,7 +74,7 @@ impl World {
     /// Remap registered singleton references in an independent snapshot.
     pub(super) fn remap_resources(&mut self, map: &dyn Fn(Entity) -> Entity) {
         for codec in self.reflection.codecs.values() {
-            if let Some(visit) = codec.resource_map
+            if let Some(visit) = &codec.resource_map
                 && let Some(resource) = self.resources.get_mut(&codec.ty)
             {
                 visit(resource.as_mut(), map);

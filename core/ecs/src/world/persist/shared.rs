@@ -13,7 +13,7 @@ impl World {
         if self.has_codec::<T>(Role::Shared)? {
             return Ok(());
         }
-        let schema = Arc::new(Schema::of::<T>());
+        let (schema, refs) = Schema::planned::<T>();
         schema.validate()?;
         let id = self.register::<Shared<T>>().index as usize;
         self.reflection.shared.insert(id, T::stable_name().into());
@@ -24,14 +24,14 @@ impl World {
         (pool.as_mut() as &mut dyn Any)
             .downcast_mut::<crate::shared::Pool<T>>()
             .unwrap()
-            .reflect();
+            .reflect(refs);
         self.reflection.codecs.insert(
             (Role::Shared, T::stable_name().into()),
             Codec {
                 resource_map: None,
                 ty: TypeId::of::<T>(),
                 tag: 4,
-                schema,
+                schema: Arc::new(schema),
                 save: save::<T>,
                 stage: stage::<T>,
             },

@@ -92,7 +92,7 @@ impl World {
         if T::REMAP.is_some() {
             self.remappers
                 .entry(id)
-                .or_insert(super::snapshot::remap::<T>);
+                .or_insert_with(|| std::sync::Arc::new(super::snapshot::remap::<T>));
         }
         Ok(id)
     }
