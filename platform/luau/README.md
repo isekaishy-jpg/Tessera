@@ -71,8 +71,22 @@ world to update the newly selected owners with that kernel.
 Buffer writes reach ECS storage only after a successful kernel invocation. Input buffer edits
 are discarded. Each physical group is a separate invocation. Ordinary scalar edits take
 effect immediately. VM buffers are reused for matching shapes and always have the exact
-granted length. Source evaluation and execution have a cooperative wall-clock deadline,
-250 ms by default. The default VM heap limit is 64 MiB.
+granted length.
+
+## Module capabilities and limits
+
+Modules receive scalar conversions, assertions, iteration, protected calls and the
+math, string, table, bit32, utf8, vector and buffer libraries. The os table provides
+only clock, date, difftime and time. Library tables are read-only. Module globals
+are private. The host supplies all source text and grants all ECS access.
+
+Source text is limited to the smaller of 1 MiB and the configured VM heap allowance.
+The default heap allowance is 64 MiB and applies to Luau allocations. Compilation
+uses additional host memory. Compilation and module evaluation share one deadline.
+Each later host invocation receives a fresh deadline, 250 ms by default. The VM
+checks for expiration at cooperative interrupt points. Native operations can delay
+return to the host. An expired call returns an error even inside protected Lua
+calls. Ordinary errors still support pcall and xpcall.
 
 ## Verification
 

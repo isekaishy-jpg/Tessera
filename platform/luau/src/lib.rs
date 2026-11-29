@@ -2,15 +2,13 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 pub use mlua::{Error, Result};
-use mlua::{
-    Function, Lua, Table,
-    chunk::{ChunkMode, Compiler},
-};
+use mlua::{Function, Lua, LuaOptions, Table, chunk::ChunkMode};
 use tessera_ecs::{Entity, World};
 
 mod access;
 mod bulk;
 mod deadline;
+mod environment;
 mod kernel;
 pub use bulk::{Column, Field, PackedField};
 pub use kernel::Kernel;
@@ -78,28 +76,39 @@ pub struct Script {
 }
 
 impl Script {
-    /// Compile text and evaluate a module that returns a table of named functions.
+    /// Compile up to 1 MiB of text and evaluate a module returning a table of named functions.
     pub fn new(source: &str, execution: Execution, limits: ScriptLimits) -> Result<Self> {
         if limits.timeout.is_zero()
             || limits.memory_bytes == 0
-            || source.len() > limits.memory_bytes
+            || source.len() > limits.memory_bytes.min(1 << 20)
         {
             return Err(Error::runtime("invalid script limits or oversized source"));
         }
-        let lua = Lua::new();
+        let lua = Lua::new_with(environment::libraries(), LuaOptions::default())?;
         lua.set_memory_limit(limits.memory_bytes)?;
-        lua.sandbox(true)?;
-        lua.set_compiler(Compiler::new().set_optimization_level(2));
+        let watchdog = deadline::Watchdog::new(&lua)?;
+        let compiler = environment::configure(&lua, &watchdog)?;
         #[cfg(feature = "native")]
         lua.enable_jit(execution == Execution::NativeIfAvailable);
         #[cfg(not(feature = "native"))]
         let _ = execution;
-        let watchdog = deadline::Watchdog::new(&lua)?;
         let module = watchdog.run(limits.timeout, || {
-            lua.load(source)
+            // Module text accepts both a table-valued expression and a statement block.
+            let bytecode = match compiler.compile(format!("return {source}")) {
+                Err(Error::SyntaxError { .. }) => {
+                    watchdog.check()?;
+                    compiler.compile(source)?
+                }
+                compiled => compiled?,
+            };
+            watchdog.check()?;
+            let entry = lua
+                .load(&bytecode)
                 .set_name("scene module")
-                .set_mode(ChunkMode::Text)
-                .eval()
+                .set_mode(ChunkMode::Binary)
+                .into_function()?;
+            watchdog.check()?;
+            entry.call(())
         })?;
         Ok(Self {
             lua,

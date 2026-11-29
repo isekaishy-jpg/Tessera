@@ -1,5 +1,5 @@
 //! Arm Luau's interrupt only when a host invocation reaches its wall-clock deadline.
-use mlua::{Error, Lua, Result, luau::InterruptHandle};
+use mlua::{Error, Function, Lua, MultiValue, Result, Table, Value, luau::InterruptHandle};
 use std::{
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
@@ -23,6 +23,8 @@ enum State {
     Idle,
     /// Interrupt execution when the monotonic clock reaches this instant.
     Running(Instant),
+    /// Cancellation remains visible until the host regains control.
+    Expired,
     /// The owning module has released the timer.
     Closed,
 }
@@ -45,12 +47,19 @@ impl Watchdog {
                         State::Closed => break,
                         State::Idle => guard = wake.wait(guard).unwrap(),
                         State::Running(end) => {
-                            let mut wait = end.saturating_duration_since(Instant::now());
+                            let wait = end.saturating_duration_since(Instant::now());
                             if wait.is_zero() {
-                                alarm.arm();
-                                wait = Duration::from_millis(1);
+                                *guard = State::Expired;
+                                continue;
                             }
                             guard = wake.wait_timeout(guard, wait).unwrap().0;
+                        }
+                        State::Expired => {
+                            alarm.arm();
+                            guard = wake
+                                .wait_timeout(guard, Duration::from_millis(1))
+                                .unwrap()
+                                .0;
                         }
                     }
                 }
@@ -61,6 +70,41 @@ impl Watchdog {
             interrupt,
             worker: Some(worker),
         })
+    }
+
+    /// Check at host-controlled boundaries, including after synchronous compilation.
+    pub fn check(&self) -> Result<()> {
+        check(*self.state.0.lock().unwrap())
+    }
+
+    /// Preserve ordinary protected-call results while propagating host cancellation.
+    pub fn install_protection(&self, lua: &Lua, globals: &Table) -> Result<()> {
+        let guard = |function: Function| {
+            let state = self.state.clone();
+            lua.create_function(move |_, args: MultiValue| {
+                check(*state.0.lock().unwrap())?;
+                let result = function.call::<MultiValue>(args);
+                check(*state.0.lock().unwrap())?;
+                result
+            })
+        };
+        globals.raw_set("pcall", guard(globals.raw_get("pcall")?)?)?;
+        let xpcall: Function = globals.raw_get("xpcall")?;
+        let state = self.state.clone();
+        let dispatch = lua.create_function(move |lua, mut args: MultiValue| {
+            if let Some(Value::Function(handler)) = args.get(1) {
+                let handler = handler.clone();
+                let state = state.clone();
+                args[1] = Value::Function(lua.create_function(move |_, error: Value| {
+                    check(*state.0.lock().unwrap())?;
+                    let result = handler.call::<Value>(error);
+                    check(*state.0.lock().unwrap())?;
+                    result
+                })?);
+            }
+            xpcall.call::<MultiValue>(args)
+        })?;
+        globals.raw_set("xpcall", guard(dispatch)?)
     }
 
     /// Execute under one deadline, also rejecting late results from protected script calls.
@@ -81,6 +125,16 @@ impl Watchdog {
             result
         }
     }
+}
+
+/// Reject elapsed deadlines even if the timer worker has yet to wake.
+fn check(state: State) -> Result<()> {
+    if matches!(state, State::Expired)
+        || matches!(state, State::Running(end) if Instant::now() >= end)
+    {
+        return Err(Error::runtime("script deadline exceeded"));
+    }
+    Ok(())
 }
 
 /// Clears pending interrupts on both ordinary return and unwind.
