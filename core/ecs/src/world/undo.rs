@@ -7,6 +7,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[path = "../../tests/boundaries/undo_capture.rs"]
 mod capture_tests;
 mod image;
+#[cfg(test)]
+#[path = "../../tests/boundaries/undo_retirement.rs"]
+mod retirement_tests;
 use image::Row;
 
 /// A deterministic first-touch sequence with one earlier state for each owner.
@@ -58,10 +61,12 @@ impl Journal {
         *self.pins.entry(owner).or_default() += 1;
         self.active.as_mut().unwrap().insert(owner, before);
     }
-    /// Release held incarnations after an edit leaves both stacks.
-    fn forget(&mut self, step: Step, pool: &mut Pool) {
-        for &(e, _) in &step.rows {
-            self.unpin(e, pool);
+    /// Reconcile all removed steps while their potentially panicking payloads are still held.
+    fn unpin_steps<'a>(&mut self, steps: impl IntoIterator<Item = &'a Step>, pool: &mut Pool) {
+        for step in steps {
+            for &(e, _) in &step.rows {
+                self.unpin(e, pool);
+            }
         }
     }
     /// Recycle a retired slot when no surviving step references its generation.
@@ -120,14 +125,11 @@ impl World {
             .ok_or(HistoryError("no edit is open"))?;
         let n = step.rows.len();
         if n != 0 {
-            for obsolete in std::mem::take(&mut journal.redo) {
-                journal.forget(obsolete, self.pool.exclusive());
-            }
+            let redo = std::mem::take(&mut journal.redo);
             journal.undo.push_back(step);
-            if journal.undo.len() > journal.limit {
-                let old = journal.undo.pop_front().unwrap();
-                journal.forget(old, self.pool.exclusive());
-            }
+            let oldest =
+                (journal.undo.len() > journal.limit).then(|| journal.undo.pop_front().unwrap());
+            journal.unpin_steps(redo.iter().chain(&oldest), self.pool.exclusive());
         }
         Ok(n)
     }
@@ -138,10 +140,11 @@ impl World {
         }
         let j = self.journal.get_or_insert_with(Default::default);
         j.limit = limit;
-        while j.undo.len() + j.redo.len() > limit {
-            let obsolete = j.undo.pop_front().unwrap_or_else(|| j.redo.remove(0));
-            j.forget(obsolete, self.pool.exclusive());
-        }
+        let excess = (j.undo.len() + j.redo.len()).saturating_sub(limit);
+        let from_undo = j.undo.len().min(excess);
+        let mut retired: Vec<_> = j.undo.drain(..from_undo).collect();
+        retired.extend(j.redo.drain(..excess - from_undo));
+        j.unpin_steps(&retired, self.pool.exclusive());
         Ok(())
     }
     /// Discard committed undo and redo steps. An open edit must be ended or canceled first.
@@ -150,14 +153,10 @@ impl World {
             return Err(HistoryError("an edit is still open"));
         }
         if let Some(mut j) = self.journal.take() {
-            let limit = j.limit;
-            for step in std::mem::take(&mut j.undo)
-                .into_iter()
-                .chain(std::mem::take(&mut j.redo))
-            {
-                j.forget(step, self.pool.exclusive());
-            }
-            if limit != 64 {
+            let undo = std::mem::take(&mut j.undo);
+            let redo = std::mem::take(&mut j.redo);
+            j.unpin_steps(undo.iter().chain(&redo), self.pool.exclusive());
+            if j.limit != 64 {
                 self.journal = Some(j);
             }
         }
@@ -191,10 +190,11 @@ impl World {
         let journal = self.journal.as_mut().unwrap();
         let step = journal.active.as_mut().unwrap();
         if step.rows.len() != len {
-            let (owner, _) = step.rows.pop().unwrap();
+            let (owner, retired) = step.rows.pop().unwrap();
             assert_eq!(owner, e);
             step.indices.remove(&e);
             journal.unpin(e, self.pool.exclusive());
+            drop(retired);
         }
     }
 
@@ -314,7 +314,7 @@ impl World {
         match action {
             Action::Undo => journal.redo.push(inverse),
             Action::Redo => journal.undo.push_back(inverse),
-            Action::Cancel => journal.forget(inverse, self.pool.exclusive()),
+            Action::Cancel => journal.unpin_steps([&inverse], self.pool.exclusive()),
         }
         if let Some(notices) = notices {
             notices.publish(self);

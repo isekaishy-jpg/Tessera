@@ -14,8 +14,6 @@ pub(super) struct Row {
     dense: Vec<Owned>,
     /// Occupied sparse values and packed tags.
     auxiliary: Vec<(usize, Owned)>,
-    /// Addition times of enrolled components that stay present across an edit.
-    additions: Vec<(usize, crate::Tick)>,
     /// Name and qualified parent scope.
     name: Option<(Option<Entity>, Arc<str>)>,
     /// Authoritative outgoing topology in registration order.
@@ -41,27 +39,31 @@ impl Row {
             .filter_map(|(&id, s)| Some((id, s.capture(e)?)))
             .collect();
         auxiliary.sort_unstable_by_key(|(id, _)| *id);
-        let additions = table
-            .shape
-            .dense
-            .iter()
-            .zip(&table.columns)
-            .filter_map(|(&id, c)| Some((id, c.changes.added.as_ref()?.at(at.row as usize))))
-            .chain(auxiliary.iter().filter_map(|(id, _)| {
-                let s = &w.auxiliary[id];
-                Some((*id, s.changes().added.as_ref()?.at(s.row(e)?)))
-            }))
-            .collect();
         Some(Self {
             uid: w.uid(e).unwrap(),
             shape: table.shape.clone(),
             dense,
             auxiliary,
-            additions,
             name: w.names.capture(e),
             edges: w.journal_edges(e),
             deferred: w.external.edges.get(&e).cloned().unwrap_or_default(),
         })
+    }
+    /// Save current addition times for cells that survive this structural rebuild.
+    fn live_additions(&self, w: &World, e: Entity, wanted: &Row) -> Vec<(usize, crate::Tick)> {
+        let at = w.live(e).unwrap().location;
+        let table = &w.tables.list[at.table as usize];
+        self.shape
+            .dense
+            .iter()
+            .zip(&table.columns)
+            .filter_map(|(&id, col)| Some((id, col.changes.added.as_ref()?.at(at.row as usize))))
+            .chain(self.auxiliary.iter().filter_map(|(id, _)| {
+                let storage = &w.auxiliary[id];
+                Some((*id, storage.changes().added.as_ref()?.at(storage.row(e)?)))
+            }))
+            .filter(|(id, _)| wanted.owns(*id))
+            .collect()
     }
     /// Exchange the saved values with live cells while preserving their original addition ticks.
     fn exchange(&mut self, w: &mut World, e: Entity) {
@@ -284,12 +286,18 @@ pub(super) fn apply(w: &mut World, step: Step, inverse: &Step, toggles: Vec<Deta
         added: Vec::new(),
     };
     let mut structural = false;
+    let mut additions = Vec::with_capacity(step.rows.len());
     for ((e, wanted), (_, old)) in step.rows.iter().zip(&inverse.rows) {
+        let mut saved = Vec::new();
         if let Some(old) = old
             && !wanted.as_ref().is_some_and(|r| r.in_place(old))
         {
+            if let Some(wanted) = wanted {
+                saved = old.live_additions(w, *e, wanted);
+            }
             w.journal_index(*e, &old.edges, false);
         }
+        additions.push(saved);
     }
     for (((e, wanted), (_, prior)), mut removed) in step.rows.iter().zip(&inverse.rows).zip(toggles)
     {
@@ -324,7 +332,8 @@ pub(super) fn apply(w: &mut World, step: Step, inverse: &Step, toggles: Vec<Deta
         }
     }
     let mut topology = Vec::new();
-    for ((e, row), (_, prior)) in step.rows.into_iter().zip(&inverse.rows) {
+    for (((e, row), (_, prior)), stamps) in step.rows.into_iter().zip(&inverse.rows).zip(additions)
+    {
         let Some(mut row) = row else { continue };
         if prior.as_ref().is_some_and(|p| row.in_place(p)) {
             row.exchange(w, e);
@@ -335,9 +344,9 @@ pub(super) fn apply(w: &mut World, step: Step, inverse: &Step, toggles: Vec<Deta
         }
         let now = w.tick;
         let added = |id| {
-            prior
-                .as_ref()
-                .and_then(|p| p.additions.iter().find(|(k, _)| *k == id))
+            stamps
+                .iter()
+                .find(|(k, _)| *k == id)
                 .map_or(now, |(_, tick)| *tick)
         };
         let table = w.tables.resolve(row.shape.clone(), w.tick);

@@ -114,6 +114,49 @@ struct Notes {
 struct Marked;
 
 #[test]
+fn structural_history_uses_live_dense_and_sparse_addition_times() {
+    let mut w = World::new();
+    w.track_added::<Position>().unwrap();
+    w.track_added::<Notes>().unwrap();
+    let note = || Notes {
+        label: String::new(),
+    };
+    let rows = w
+        .spawn_batch((0..16).map(|i| (Position(i), note())))
+        .unwrap();
+    let dense_tick = w.tick();
+    for group in 1..=4 {
+        w.advance_tick();
+        w.begin_undo().unwrap();
+        for &e in &rows {
+            w.remove::<Notes>(e).unwrap();
+            w.insert(e, note()).unwrap();
+            w.set_shared(e, Shared(Partition(group))).unwrap();
+        }
+        assert_eq!(w.end_undo().unwrap(), rows.len());
+    }
+    let sparse_tick = w.tick();
+    for redo in [false, true] {
+        for _ in 0..4 {
+            w.advance_tick();
+            assert!(if redo { w.redo() } else { w.undo() }.unwrap());
+            for &e in &rows {
+                assert_eq!(w.added_tick::<Position>(e), Some(dense_tick));
+                assert_eq!(w.added_tick::<Notes>(e), Some(sparse_tick));
+            }
+        }
+    }
+    w.begin_undo().unwrap();
+    let revived = w.spawn((Position(5), note())).unwrap();
+    w.end_undo().unwrap();
+    assert!(w.undo().unwrap());
+    let revived_tick = w.advance_tick();
+    assert!(w.redo().unwrap());
+    assert_eq!(w.added_tick::<Position>(revived), Some(revived_tick));
+    assert_eq!(w.added_tick::<Notes>(revived), Some(revived_tick));
+}
+
+#[test]
 fn undo_captures_owned_data_and_membership_once_across_normal_edit_paths() {
     use tessera_ecs::Value;
     let mut w = World::new();
