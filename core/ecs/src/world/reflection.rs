@@ -51,10 +51,10 @@ pub(super) struct Catalogue {
 fn read<'w, T: Component + Reflect>(
     w: &'w World,
     e: Entity,
+    at: crate::table::Location,
     id: usize,
     path: &[PathStep],
 ) -> Option<Value<'w>> {
-    let at = w.live(e)?.location;
     let root = if T::STORAGE == crate::Storage::Dense {
         w.tables
             .values
@@ -387,7 +387,8 @@ impl World {
             return None;
         }
         if let Some(read) = handle.reader {
-            return read(self, e, handle.component.index as usize, &handle.steps);
+            let at = self.live(e)?.location;
+            return read(self, e, at, handle.component.index as usize, &handle.steps);
         }
         handle.byte?.read(self.get_bytes(e, handle.component)?)
     }

@@ -1,5 +1,89 @@
 # ECS reference qualification
 
+## Sprint 13
+
+Build 74 includes all 16 F/Q findings from the full-scope review. All nine implementation
+commits passed the workspace and tool checks, including the configured Stacked Borrows and
+Tree Borrows Miri suites. The distributed ECS smoke produced `d7d9b37f1735eeeb` and
+`16abbb75671041ff` in all four scheduler and Luau configurations. The native Vulkan smoke
+passed under validation.
+
+The UID interleaving fixture kept all 2,048 owners resolvable. After one other world claimed
+an intervening page, the directory held eight live pages in nine slots, with zero overflow
+pages. The prior directory held one compact page and seven overflow pages. In the 2 MiB
+Luau fixture, two kernels processed four successive row groups of 200,000, 200,001, 200,002
+and 200,000. The previous cache failed on the third group. A separately retained script
+buffer stayed readable across eviction, and an unaffordable two-buffer allocation returned
+a memory error before a smaller call succeeded.
+
+On November 30, 2026, the first release benchmark run passed 44 of 60 limits. A subsequent
+comparison ran prebuilt sprint 12 (`17526d4`) and sprint 13 (`f6ebd83`) executables in
+pairs on the reference i5-9600K. Both builds passed the history suite and exceeded limits in
+the other seven suites. The table gives medians from that comparison. Workload sizes, sample
+counts and thresholds were identical for both builds.
+
+| Workload | Sprint 12 (ms) | Sprint 13 (ms) | Limit (ms) |
+| --- | ---: | ---: | ---: |
+| Flat serial frame, 24 systems | 40.933 | 39.719 | 36.400 |
+| Scheduled frame, 24 systems | 37.444 | 37.777 | 35.200 |
+| Retire 1k owners and recount | 3.044 | 3.182 | 2.800 |
+| Read 100k reflected field handles | 10.179 | 13.634 | 9.700 |
+| LOD bucket update per frame | 0.165 | 0.166 | 0.160 |
+| Native Luau per-entity calls | 3.3120 | 3.2205 | 3.0000 |
+| Native Luau whole columns | 1.3493 | 1.4457 | 1.3500 |
+
+In four subsequent alternating field-read runs, the sprint 13 medians ranged from 9.205 to
+13.888 ms, and the sprint 12 medians ranged from 9.397 to 10.332 ms. Both builds crossed
+the 9.700 ms threshold in that comparison.
+
+An intermediate sprint-close run passed 52 of 60 limits. Single-owner relationship cleanup
+took 2.466 ms, and flat and partitioned sparse inserts took 0.748 and 0.773 ms per 10k.
+The compact sparse directory stores one four-byte row index per slot on the reference host.
+With full-column change tracking, the LOD update took 0.142 ms/frame. Native Luau each,
+list, packed and columns took 2.8854, 2.7245, 0.4560 and 1.3278 ms. Storage lookups,
+partition unload, serial frames, scheduled frames and reflected reads still exceeded limits.
+
+With the schedule-owned worker pool, typed family lookup and batched UID retirement, one full
+run passed all 23 storage limits. The flat and partitioned random-read medians were 3.470 and
+3.728 ms against 3.800 ms. Partition unload took 0.087 ms against 0.100 ms. In the same run,
+the partitioned serial frame passed at 44.193 ms. The flat serial frame took 38.377 ms and the
+scheduled frame took 35.656 ms. Two native Luau modes also exceeded their limits, leaving
+56 of 60 checks passing in that run. Later complete runs also varied, including occasional
+storage, relationship and reflection misses.
+
+A later run passed 59 of 60 checks. All seven ECS targets passed together. Native Luau
+columns took 1.435 ms against 1.350 ms. The VM now refreshes large input buffers in
+128 KiB blocks before running the module. Two paired trials measured 1.195 and 1.218 ms,
+compared with 1.316 and 1.341 ms for one copy per buffer. The script, full buffer contents
+and successful writeback were identical.
+
+After that change, one complete run measured native Luau each/list/packed/columns at
+2.581/2.301/0.269/1.111 ms. Storage, relations, reflection, streaming and history also
+passed. The flat and partitioned serial frames took 38.799 and 49.036 ms, the scheduled
+frame took 37.306 ms and the large game frame took 2.120 ms. The corresponding limits are
+36.400, 45.600, 35.200 and 2.030 ms.
+
+The closing build, `0.0.14a build 000075`, passed all 60 limits on the final sprint 13
+source. The eight prebuilt release targets ran once
+each in the order below, with normal process priority, default CPU affinity and unchanged
+workloads, sample counts and thresholds. Host CPU utilization in the three two-second
+intervals immediately before launch was 6.54%, 5.60% and 3.89%. All eight exited successfully.
+
+| Target | Gates passed | Final medians |
+| --- | ---: | --- |
+| Storage | 23/23 | Flat and partitioned 100k lookups 3.386/3.506 ms, partition unload 0.087 ms |
+| Queries | 4/4 | Flat and partitioned 24-system frames 36.166/44.101 ms |
+| Schedule | 4/4 | 24-system frame 34.565 ms, small and large game frames 0.262/2.016 ms |
+| Relations | 11/11 | Retire 1k owners and recount 2.448 ms |
+| Reflection | 5/5 | Read 100k field handles 8.792 ms |
+| Streaming | 5/5 | LOD bucket update 0.135 ms/frame |
+| History | 4/4 | Capture, restore, undo and profiling overhead all passed |
+| Luau | 4/4 | Native each/list/packed/columns 2.3694/2.0168/0.2619/1.1140 ms |
+
+The larger game frame finished 0.014 ms below its 2.030 ms limit and the flat serial frame
+finished 0.234 ms below 36.400 ms. The preceding runs show the sensitivity of these two
+measurements to reference-host conditions.
+
 ## Sprint 12
 
 On November 29, 2026, the eight release benchmark targets ran sequentially on the six-core

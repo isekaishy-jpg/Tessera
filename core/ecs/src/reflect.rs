@@ -68,8 +68,13 @@ impl<T> RegisterComponent<T> {
     }
 }
 /// Typed path read specialized to the registered root component.
-pub(crate) type FieldRead =
-    for<'w> fn(&'w crate::World, Entity, usize, &[PathStep]) -> Option<Value<'w>>;
+pub(crate) type FieldRead = for<'w> fn(
+    &'w crate::World,
+    Entity,
+    crate::table::Location,
+    usize,
+    &[PathStep],
+) -> Option<Value<'w>>;
 /// Tracked projection bound to the registered native root.
 pub(crate) type FieldWrite = fn(&mut crate::World, Entity, usize, &[PathStep], Value<'_>) -> bool;
 

@@ -247,7 +247,12 @@ impl Kernel<'_> {
         }
         let frame = self.prepare(columns.iter().map(|c| c.layout).collect(), count)?;
         for (c, buffer) in columns.iter().zip(&frame.buffers) {
-            buffer.write_bytes(0, c.data.bytes());
+            // The VM reads these bytes immediately. Bounded copies keep large grants on
+            // the cache-friendly copy path used for smaller columns on the reference host.
+            const REFRESH_BYTES: usize = 128 * 1024;
+            for (block, bytes) in c.data.bytes().chunks(REFRESH_BYTES).enumerate() {
+                buffer.write_bytes(block * REFRESH_BYTES, bytes);
+            }
         }
         self.script.watchdog.run(self.script.limits.timeout, || {
             self.function.call::<()>((&frame.views, count))

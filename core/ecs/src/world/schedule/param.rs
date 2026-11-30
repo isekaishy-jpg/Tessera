@@ -99,7 +99,7 @@ pub(super) struct Inputs<'w> {
     /// Selections transferred exactly once to each query parameter in declaration order.
     selections: Vec<Option<Rows>>,
     /// Workers admitted to parallel row iteration within this function.
-    workers: usize,
+    workers: super::Workers<'w>,
     /// Allocation directory pinned by the enclosing batch.
     directory: &'w Directory<'w>,
     /// Origin for additional entity reservations.
@@ -415,6 +415,8 @@ impl<T: Component> SystemParam for RemovedComponents<'static, T> {
 
 /// Persistent scheduled query and its registered parameter ordinal.
 pub struct ScheduledState<D: QueryData, F: QueryFilter> {
+    /// Last whole-table selection. Row-dependent predicates always select anew.
+    membership: Option<Rows>,
     /// World-bound standalone table and access cache.
     state: QueryState<D, F>,
     /// Index into this function's query selections.
@@ -440,6 +442,7 @@ where
         let ordinal = access.queries.len();
         access.queries.push(a.clone());
         Ok(ScheduledState {
+            membership: None,
             state,
             ordinal,
             pending: (w.tick, w.elapsed_ticks),
@@ -450,7 +453,7 @@ where
         w: &World,
         output: &mut Vec<Rows>,
     ) -> Result<(), ScheduleError> {
-        output.push(Arc::new(state.state.selection(w)?));
+        output.push(state.state.selection(w, &mut state.membership)?);
         state.pending = (w.tick, w.elapsed_ticks);
         Ok(())
     }

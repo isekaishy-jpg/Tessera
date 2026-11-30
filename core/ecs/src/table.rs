@@ -46,8 +46,10 @@ pub(crate) struct Table {
     pub(crate) entities: Vec<Entity>,
     /// Column ownership, in the order of shape.dense.
     pub(crate) columns: Vec<Column>,
-    /// Map a component index to a stable column position.
-    positions: Vec<Option<usize>>,
+    /// Positions for the first sixteen descriptors. The sorted shape puts these below sixteen.
+    positions: [u8; 16],
+    /// Direct positions for any higher descriptors in this table.
+    later_positions: Box<[Option<usize>]>,
     /// Single component transitions, indexed by component. Membership determines direction.
     edges: HashMap<usize, u32>,
 }
@@ -65,7 +67,8 @@ impl Clone for Table {
             shape: self.shape.clone(),
             entities: self.entities.clone(),
             columns: self.columns.clone(),
-            positions: self.positions.clone(),
+            positions: self.positions,
+            later_positions: self.later_positions.clone(),
             edges: self.edges.clone(),
         }
     }
@@ -82,7 +85,13 @@ impl Table {
     /// Return a column's position in this table.
     #[inline]
     pub(crate) fn position(&self, id: usize) -> Option<usize> {
-        self.positions.get(id).copied().flatten()
+        if let Some(&pos) = self.positions.get(id) {
+            return (pos != u8::MAX).then_some(usize::from(pos));
+        }
+        self.later_positions
+            .get(id - self.positions.len())
+            .copied()
+            .flatten()
     }
 
     /// Append a new owner after its data have been prepared.
@@ -184,13 +193,20 @@ impl Tables {
         }
         let table = u32::try_from(self.list.len()).expect("exhausted archetypes");
         assert_ne!(table, u32::MAX, "exhausted archetypes");
-        let mut positions = vec![None; shape.dense.last().map_or(0, |id| id + 1)];
+        let mut positions = [u8::MAX; 16];
+        let count = shape.dense.last().map_or(0, |id| id + 1);
+        let mut later_positions =
+            vec![None; count.saturating_sub(positions.len())].into_boxed_slice();
         let columns = shape
             .dense
             .iter()
             .enumerate()
             .map(|(pos, id)| {
-                positions[*id] = Some(pos);
+                if let Some(slot) = positions.get_mut(*id) {
+                    *slot = pos as u8;
+                } else {
+                    later_positions[*id - positions.len()] = Some(pos);
+                }
                 let mut changes = Changes::default();
                 if self.observing.contains(id) {
                     changes.observe_adds(now);
@@ -210,6 +226,7 @@ impl Tables {
             shape,
             columns,
             positions,
+            later_positions,
             entities: Vec::new(),
             edges: HashMap::new(),
         });

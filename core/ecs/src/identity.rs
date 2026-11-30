@@ -189,19 +189,43 @@ impl Identities {
 
     /// Retire a live mapping; release its page as soon as the last owner leaves.
     pub(crate) fn remove(&mut self, uid: Uid) {
-        let key = uid.get() / SIZE as u64;
-        self.len -= 1;
+        self.retire_page(uid.get() / SIZE as u64, 1);
+    }
+
+    /// Group adjacent retired owners by page, including pages from imported scenes.
+    pub(crate) fn remove_batch(&mut self, uids: impl Iterator<Item = Uid>) {
+        let mut pages = uids.map(|uid| uid.get() / SIZE as u64);
+        let Some(mut current) = pages.next() else {
+            return;
+        };
+        let mut count = 1;
+        for page in pages {
+            if page == current {
+                count += 1;
+            } else {
+                self.retire_page(current, count);
+                current = page;
+                count = 1;
+            }
+        }
+        self.retire_page(current, count);
+    }
+
+    /// Release one or more known live mappings and reclaim an emptied page.
+    #[inline]
+    fn retire_page(&mut self, key: u64, count: usize) {
+        self.len -= count;
         let index = key.wrapping_sub(self.first);
         if index < self.pages.len() as u64 {
             let entry = &mut self.pages[index as usize];
             let p = entry.as_mut().unwrap();
-            p.count -= 1;
+            p.count -= count;
             if p.count == 0 {
                 *entry = None;
             }
         } else {
             let page = self.other.get_mut(&key).unwrap();
-            page.count -= 1;
+            page.count -= count;
             if page.count == 0 {
                 self.other.remove(&key);
             }

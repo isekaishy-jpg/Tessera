@@ -153,12 +153,12 @@ impl World {
             pool.reserve_free(table.entities.len());
             count += table.entities.len();
             self.tables.counters.despawns += table.entities.len() as u64;
-            for e in table.entities.drain(..) {
+            let uids = table.entities.drain(..).map(|e| {
                 self.slots.remove(e.index);
-                let uid = self.uids[e.index as usize].take().unwrap();
-                self.identities.remove(uid);
                 pool.recycle(e);
-            }
+                self.uids[e.index as usize].take().unwrap()
+            });
+            self.identities.remove_batch(uids);
         }
         drop(retired);
         count

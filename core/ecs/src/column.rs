@@ -180,6 +180,10 @@ pub(crate) struct Stamps {
 }
 
 impl Stamps {
+    /// A tick known to apply to every live row, without scanning the column.
+    pub(crate) fn uniform(&self) -> Option<Tick> {
+        self.rows.is_empty().then_some(self.base)
+    }
     /// Append one uniform timestamp range without materializing a uniform column.
     fn append(&mut self, len: usize, count: usize, tick: Tick) {
         if len == 0 {
@@ -356,12 +360,8 @@ impl Changes {
 pub struct Mut<'a, T: ?Sized> {
     /// Borrowed value.
     value: &'a mut T,
-    /// Tracker consumed on the first write.
-    changes: Option<Tracking<'a>>,
-    /// Existing row.
-    row: usize,
-    /// Number of rows eligible for timestamps.
-    len: usize,
+    /// State needed to publish a mutable dereference.
+    changes: Tracking<'a>,
     /// Tick used for the write.
     now: Tick,
 }
@@ -369,9 +369,18 @@ pub struct Mut<'a, T: ?Sized> {
 /// A scalar lookup can defer stamp allocation. A query borrows an already disjoint stamp.
 enum Tracking<'a> {
     /// Entire tracker under an exclusive world borrow.
-    Column(&'a mut Changes),
+    Column {
+        /// Column metadata and conservative last-write bound.
+        changes: &'a mut Changes,
+        /// Physical row to stamp.
+        row: usize,
+        /// Number of initialized values.
+        len: usize,
+    },
     /// One row whose column upper bound has already been advanced.
     Row(&'a mut Tick),
+    /// A scalar write has already materialized and updated its column.
+    Marked,
 }
 
 impl<'a, T: ?Sized> Mut<'a, T> {
@@ -396,9 +405,7 @@ impl<'a, T: ?Sized> Mut<'a, T> {
     ) -> Self {
         Self {
             value,
-            changes: Some(Tracking::Column(changes)),
-            row,
-            len,
+            changes: Tracking::Column { changes, row, len },
             now,
         }
     }
@@ -407,9 +414,7 @@ impl<'a, T: ?Sized> Mut<'a, T> {
     pub(crate) fn tracked_row(value: &'a mut T, stamp: &'a mut Tick, now: Tick) -> Self {
         Self {
             value,
-            changes: Some(Tracking::Row(stamp)),
-            row: 0,
-            len: 0,
+            changes: Tracking::Row(stamp),
             now,
         }
     }
@@ -425,13 +430,14 @@ impl<T: ?Sized> Deref for Mut<'_, T> {
 impl<T: ?Sized> DerefMut for Mut<'_, T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut T {
-        match self.changes.take() {
-            Some(Tracking::Column(changes)) => {
-                changes.written.set(self.row, self.len, self.now);
+        match &mut self.changes {
+            Tracking::Column { changes, row, len } => {
+                changes.written.set(*row, *len, self.now);
                 changes.latest = self.now;
+                self.changes = Tracking::Marked;
             }
-            Some(Tracking::Row(stamp)) => *stamp = self.now,
-            None => {}
+            Tracking::Row(stamp) => **stamp = self.now,
+            Tracking::Marked => {}
         }
         self.value
     }

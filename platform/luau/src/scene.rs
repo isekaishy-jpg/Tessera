@@ -11,6 +11,28 @@ const GRANTS: u64 = 1024;
 /// Largest integer through which all prior integers are representable in a Luau number.
 pub(super) const MAX_TOKEN: u64 = (1 << 53) - 1;
 
+/// Invoke the scoped callback once per granted row under the host's protected call.
+///
+/// # Safety
+/// The private caller supplies a function, first token and count in argument slots 1–3.
+/// The validated token range fits exactly in a Luau number.
+unsafe extern "C-unwind" fn call_rows(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int {
+    use mlua::ffi;
+    // SAFETY: the VM owns this call frame. Each call consumes the two temporary slots.
+    // Only numbers and the state pointer remain live if a guest or host callback raises.
+    unsafe {
+        let mut token = ffi::lua_tonumber(state, 2);
+        let end = token + ffi::lua_tonumber(state, 3);
+        while token < end {
+            ffi::lua_pushvalue(state, 1);
+            ffi::lua_pushnumber(state, token);
+            ffi::lua_call(state, 1, 0);
+            token += 1.0;
+        }
+    }
+    0
+}
+
 /// Reusable ordered selection in one VM and world. Rows retain their original generations.
 pub struct Scene {
     /// Originating VM.
@@ -36,10 +58,11 @@ pub struct Scene {
 /// Bounds-check a Luau number before lossless conversion to a selection-relative index.
 #[inline]
 fn index(token: f64, base: u64, len: usize) -> Result<usize> {
-    let relative = token - base as f64;
-    let slot = relative as usize;
-    if relative == slot as f64 && slot < len {
-        Ok(slot)
+    // All issued bases fit in 53 bits. A negative relative index fails the unsigned bound.
+    let relative = token - (base as i64) as f64;
+    let slot = relative as i64;
+    if (slot as u64) < len as u64 && slot as f64 == relative {
+        Ok(slot as usize)
     } else {
         Err(Error::runtime("invalid scene capability"))
     }
@@ -226,10 +249,9 @@ impl Scene {
             let base = context.borrow().0.base;
             let len = context.borrow().0.entities.len();
             if each {
-                for i in 0..len {
-                    callback.call::<()>((base + i as u64) as f64)?;
-                }
-                Ok(())
+                // SAFETY: this function stays host-private and receives only validated arguments.
+                let driver = unsafe { script.lua.create_c_function(call_rows)? };
+                driver.call((callback, base as f64, len as f64))
             } else {
                 let list = context.borrow().0.list.clone();
                 callback.call(list)

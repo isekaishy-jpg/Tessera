@@ -40,7 +40,7 @@ impl GraphMove {
             }
         }
         let mut scoped_names = FxHashSet::default();
-        let mut targets = Vec::new();
+        let mut targets = smallvec::SmallVec::new();
         for &e in entities {
             if !w.contains(e) {
                 return Err(StorageError::MissingEntity(e));
@@ -204,7 +204,7 @@ impl World {
             }
         };
         copy.names = self.names.snapshot(map);
-        let mut targets = Vec::new();
+        let mut targets = smallvec::SmallVec::new();
         for kind in &self.graph.kinds {
             let ops = kind.ops;
             let k = (ops.install)(copy);

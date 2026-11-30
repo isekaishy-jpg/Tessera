@@ -5,15 +5,43 @@ use crate::world::{Batch, Detached};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
+/// Membership of a cut, with no allocation for a single despawn.
+#[derive(Default)]
+pub(super) struct Cut {
+    /// The first live root is usually the entire cut.
+    first: Option<Entity>,
+    /// Other roots, reached descendants, and transferred endpoints.
+    others: FxHashSet<Entity>,
+}
+
+impl Cut {
+    /// Add an endpoint once, including when ownership cycles revisit the root.
+    fn insert(&mut self, entity: Entity) -> bool {
+        match self.first {
+            None => {
+                self.first = Some(entity);
+                true
+            }
+            Some(first) => first != entity && self.others.insert(entity),
+        }
+    }
+
+    /// Whether an edge crosses into the cut.
+    #[inline]
+    pub(super) fn contains(&self, entity: &Entity) -> bool {
+        self.first.as_ref() == Some(entity) || self.others.contains(entity)
+    }
+}
+
 /// Complete source-world obligations for a destruction or transfer, before either world changes.
 #[derive(Default)]
 pub(super) struct RetirementPlan {
     /// Stable traversal order used for row removal and its notifications.
-    rows: Vec<Entity>,
+    rows: SmallVec<[Entity; 1]>,
     /// Unique owners that will disappear from this world.
-    retiring: FxHashSet<Entity>,
+    retiring: Cut,
     /// Each surviving forward component affected by the cut, in first-change order.
-    survivors: Vec<(usize, Entity)>,
+    survivors: SmallVec<[(usize, Entity); 4]>,
     /// Fallible toggle snapshots for retirement hooks.
     toggles: FxHashMap<Entity, Detached>,
 }
@@ -94,8 +122,8 @@ impl World {
         retained: impl Fn(Entity) -> bool,
     ) -> RetirementPlan {
         let mut pending: SmallVec<[Entity; 4]> = roots.into_iter().collect();
-        let mut retiring = FxHashSet::default();
-        let mut rows = Vec::new();
+        let mut retiring = Cut::default();
+        let mut rows = SmallVec::new();
         while let Some(e) = pending.pop() {
             if !retained(e) || !self.contains(e) || !retiring.insert(e) {
                 continue;
@@ -110,9 +138,14 @@ impl World {
 
         // Capture all affected forward owners before the first journalled structural edit.
         let mut seen = FxHashSet::default();
-        let mut survivors = Vec::new();
+        let mut survivors = SmallVec::new();
+        // A single target's reverse index already contains each source once per kind.
+        let unique = rows.len() == 1 && boundary.is_empty();
         let mut affected = |kind, source| {
-            if retained(source) && !retiring.contains(&source) && seen.insert((kind, source)) {
+            if retained(source)
+                && !retiring.contains(&source)
+                && (unique || seen.insert((kind, source)))
+            {
                 survivors.push((kind, source));
             }
         };
@@ -164,7 +197,7 @@ impl World {
                 kind.incoming.remove(kind.ops.exclusive, target, source);
             }
         }
-        let mut outgoing = Vec::new();
+        let mut outgoing = SmallVec::new();
         for &e in &rows {
             for k in 0..self.graph.kinds.len() {
                 let ops = self.graph.kinds[k].ops;
@@ -185,7 +218,9 @@ impl World {
         }
 
         // Every affected survivor loses all retired or transferred targets in one edit.
-        retiring.extend(boundary.iter().map(|edge| edge.2));
+        for &(_, _, target) in boundary {
+            retiring.insert(target);
+        }
         let mut retired = Retirement::default();
         for (k, source) in survivors {
             let kind = &mut self.graph.kinds[k];

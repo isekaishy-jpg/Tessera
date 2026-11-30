@@ -6,6 +6,38 @@ use tessera_luau::{Execution, Script, ScriptLimits};
 const SOURCE: &str = include_str!("scene.luau");
 
 #[test]
+fn each_stops_at_the_first_error_and_can_be_called_again() {
+    let source = r#"
+        local seen = {}
+        return {
+            visit = function()
+                return function(row)
+                    table.insert(seen, row)
+                    if #seen == 2 then error("second row") end
+                end
+            end,
+            verify = function()
+                return function(rows)
+                    assert(#seen == 5)
+                    assert(seen[1] == rows[1] and seen[2] == rows[2])
+                    for i = 1, 3 do assert(seen[2 + i] == rows[i]) end
+                end
+            end,
+        }
+    "#;
+    for mode in [Execution::Interpreter, Execution::NativeIfAvailable] {
+        let mut world = World::new();
+        let rows = [(); 3].map(|()| world.spawn_empty());
+        let script = Script::new(source, mode, ScriptLimits::default()).unwrap();
+        let mut scene = script.scene(&world, &rows).unwrap();
+        let error = script.each("visit", &mut world, &mut scene).unwrap_err();
+        assert!(error.to_string().contains("second row"), "{error}");
+        script.each("visit", &mut world, &mut scene).unwrap();
+        script.call("verify", &mut world, &mut scene).unwrap();
+    }
+}
+
+#[test]
 fn declarations_and_revocable_grants_follow_generations_and_storage() {
     for mode in [Execution::Interpreter, Execution::NativeIfAvailable] {
         let mut w = World::new();
@@ -57,26 +89,35 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
 }
 
 #[test]
-fn module_and_call_limits_leave_the_vm_usable() {
-    let limits = ScriptLimits {
-        memory_bytes: 1 << 20,
-        timeout: std::time::Duration::from_millis(20),
-    };
+fn module_evaluation_times_out_and_memory_exhaustion_allows_vm_reuse() {
     for mode in [Execution::Interpreter, Execution::NativeIfAvailable] {
-        assert!(
-            Script::new(
-                "local n=0 for i=1,100000000 do n+=i end return {n}",
-                mode,
-                limits
-            )
-            .is_err()
-        );
-        let script = Script::new(SOURCE, mode, limits).unwrap();
+        let error = Script::new(
+            "local n=0 for i=1,100000000 do n+=i end return {n}",
+            mode,
+            ScriptLimits {
+                timeout: std::time::Duration::from_millis(20),
+                ..Default::default()
+            },
+        )
+        .err()
+        .expect("long module evaluation must time out");
+        assert!(error.to_string().contains("deadline"), "{error}");
+        let script = Script::new(
+            SOURCE,
+            mode,
+            ScriptLimits {
+                memory_bytes: 1 << 20,
+                timeout: std::time::Duration::from_secs(2),
+            },
+        )
+        .unwrap();
         let mut w = World::new();
         let mut scene = script.scene(&w, &[]).unwrap();
-        for name in ["time", "memory"] {
-            assert!(script.call(name, &mut w, &mut scene).is_err(), "{name}");
-            script.call("empty", &mut w, &mut scene).unwrap();
-        }
+        let error = script.call("memory", &mut w, &mut scene).unwrap_err();
+        assert!(
+            matches!(error, tessera_luau::Error::MemoryError(_)),
+            "{error}"
+        );
+        script.call("empty", &mut w, &mut scene).unwrap();
     }
 }

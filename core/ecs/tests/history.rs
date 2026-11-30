@@ -401,7 +401,8 @@ fn stats_count_live_cells_and_shared_keys_across_physical_tables() {
         (
             1,
             1,
-            size_of::<Notes>() + size_of::<u32>() + 2 * size_of::<usize>()
+            // One owner and two reverse-directory slots, each stored as a u32.
+            size_of::<Notes>() + 3 * size_of::<u32>()
         )
     );
     assert_eq!(stats.counters.spawns, 3);

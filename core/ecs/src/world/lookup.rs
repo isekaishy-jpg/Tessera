@@ -15,13 +15,31 @@ pub struct Lookup<'w, T: Component> {
 }
 
 impl World {
+    /// Resolve a dense family after its inline hint missed or identified a different type.
+    #[inline(never)]
+    fn registered_family<T: Component>(&self) -> Option<&Vec<Vec<T>>> {
+        let id = self.registry.find::<T>()?;
+        self.tables.values.typed::<T>(id.index as usize)
+    }
+
     /// Resolve a component once for repeated entity reads. Unregistered types yield no values.
+    #[inline]
     pub fn lookup<T: Component>(&self) -> Lookup<'_, T> {
-        let id = self.registry.find::<T>().map(|id| id.index as usize);
+        let (columns, auxiliary) = if T::STORAGE == Storage::Dense {
+            let family = self
+                .tables
+                .values
+                .hinted::<T>()
+                .or_else(|| self.registered_family::<T>());
+            (family.map(Vec::as_slice), None)
+        } else {
+            let id = self.registry.find::<T>().map(|id| id.index as usize);
+            (None, id.and_then(|id| self.auxiliary.get(&id)))
+        };
         Lookup {
             world: self,
-            columns: id.and_then(|id| self.tables.values.typed::<T>(id).map(Vec::as_slice)),
-            auxiliary: id.and_then(|id| self.auxiliary.get(&id)),
+            columns,
+            auxiliary,
         }
     }
 }

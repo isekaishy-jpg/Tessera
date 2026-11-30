@@ -218,17 +218,30 @@ macro_rules! stamp {
                 Ok(id)
             }
             fn table(p: &usize, w: &World, t: usize, last: Tick) -> Match {
-                if presence::<T>(*p, w, t) == Match::None {
-                    return Match::None;
+                if T::STORAGE != Storage::Dense {
+                    return presence::<T>(*p, w, t).and(Match::Rows);
                 }
-                if !$added && T::STORAGE == Storage::Dense {
-                    let tab = &w.tables.list[t];
-                    let col = &tab.columns[tab.position(*p).unwrap()];
-                    if !col.changes.latest.is_newer_than(last, w.tick) {
+                let table = &w.tables.list[t];
+                let Some(pos) = table.position(*p) else {
+                    return Match::None;
+                };
+                let changes = &table.columns[pos].changes;
+                let stamps = if $added {
+                    let Some(added) = &changes.added else {
+                        return Match::None;
+                    };
+                    added
+                } else {
+                    if !changes.latest.is_newer_than(last, w.tick) {
                         return Match::None;
                     }
+                    &changes.written
+                };
+                match stamps.uniform() {
+                    Some(tick) if tick.is_newer_than(last, w.tick) => Match::All,
+                    Some(_) => Match::None,
+                    None => Match::Rows,
                 }
-                Match::Rows
             }
             fn rows<'a>(
                 p: &'a usize,

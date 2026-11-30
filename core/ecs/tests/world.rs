@@ -110,21 +110,32 @@ fn registry_separates_runtime_and_typed_identity() {
 
 #[test]
 fn typed_lookup_rekeys_colliding_and_overflow_descriptors_on_snapshot() {
-    fn verify<T: Send + Sync + 'static>(source: &World, snapshot: &World) {
-        let id = source.registry().find::<T>().unwrap();
-        let copy = snapshot.registry().find::<T>().unwrap();
+    #[derive(Clone)]
+    struct Payload<const N: u8>(u8);
+    impl<const N: u8> tessera_ecs::Component for Payload<N> {}
+    fn verify<const N: u8>(source: &World, snapshot: &World, uid: tessera_ecs::Uid) {
+        let id = source.registry().find::<Payload<N>>().unwrap();
+        let copy = snapshot.registry().find::<Payload<N>>().unwrap();
         assert_ne!(id, copy);
         assert_eq!(
             snapshot.registry().get(copy).unwrap().rust_type(),
-            Some(TypeId::of::<T>())
+            Some(TypeId::of::<Payload<N>>())
         );
+        for world in [source, snapshot] {
+            let entity = world.resolve(uid).unwrap();
+            assert_eq!(world.get::<Payload<N>>(entity).unwrap().0, N);
+        }
     }
     let mut world = World::new();
     macro_rules! exercise {
         ($($size:literal),+) => {{
-            $(world.register::<[u8; $size]>();)+
+            let uids = [$({
+                let e = world.spawn((Payload::<$size>($size),)).unwrap();
+                world.uid(e).unwrap()
+            }),+];
             let snapshot = world.clone_world().unwrap();
-            $(verify::<[u8; $size]>(&world, &snapshot);)+
+            let mut uids = uids.into_iter();
+            $(verify::<$size>(&world, &snapshot, uids.next().unwrap());)+
             assert!(snapshot.registry().find::<String>().is_none());
         }};
     }

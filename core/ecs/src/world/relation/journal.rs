@@ -4,7 +4,7 @@ impl World {
     /// Collect authoritative outgoing edges in relation registration order.
     pub(in crate::world) fn journal_edges(&self, owner: Entity) -> Vec<(usize, Entity)> {
         let mut edges = Vec::new();
-        let mut targets = Vec::new();
+        let mut targets = smallvec::SmallVec::new();
         for (i, kind) in self.graph.kinds.iter().enumerate() {
             targets.clear();
             (kind.ops.outgoing)(self, owner, &mut targets);
@@ -28,9 +28,9 @@ impl World {
 
     /// Look up endpoints of one live source for prospective graph validation.
     pub(in crate::world) fn journal_targets(&self, kind: usize, source: Entity) -> Vec<Entity> {
-        let mut endpoints = Vec::new();
+        let mut endpoints = smallvec::SmallVec::new();
         (self.graph.kinds[kind].ops.outgoing)(self, source, &mut endpoints);
-        endpoints
+        endpoints.into_vec()
     }
 
     /// Change reverse indices after validating the complete set of new endpoints.

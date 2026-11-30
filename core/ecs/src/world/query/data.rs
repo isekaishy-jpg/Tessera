@@ -11,12 +11,19 @@ use std::ops::{Deref, DerefMut, Range};
 pub struct SliceMut<'a, T> {
     /// Component values in the matching run.
     values: &'a mut [T],
-    /// Per-row ticks corresponding to the exposed values.
-    stamps: &'a mut [Tick],
+    /// Change metadata owned by precisely this range.
+    stamps: SliceStamps<'a>,
     /// Whether mutable slice access has already marked this range.
     marked: bool,
     /// Current world clock.
     now: Tick,
+}
+/// A standalone full-table loan has exclusive access to its compressed stamp representation.
+enum SliceStamps<'a> {
+    /// Partial or scheduled loan with independently writable row stamps.
+    Rows(&'a mut [Tick]),
+    /// All rows may be recorded as one tick without writing a separate stamp per row.
+    Whole(&'a mut crate::column::Stamps),
 }
 impl<T> Deref for SliceMut<'_, T> {
     type Target = [T];
@@ -27,7 +34,10 @@ impl<T> Deref for SliceMut<'_, T> {
 impl<T> DerefMut for SliceMut<'_, T> {
     fn deref_mut(&mut self) -> &mut [T] {
         if !self.marked {
-            self.stamps.fill(self.now);
+            match &mut self.stamps {
+                SliceStamps::Rows(rows) => rows.fill(self.now),
+                SliceStamps::Whole(column) => column.fill(self.now),
+            }
             self.marked = true;
         }
         self.values
@@ -55,6 +65,17 @@ pub trait QueryData: sealed::Term {
     /// Whether the projection can expose slices.
     #[doc(hidden)]
     const SLICES: bool;
+    /// A shared world borrow can supply this projection directly from its table directories.
+    #[doc(hidden)]
+    const SHARED_SLICES: bool = false;
+    /// Bind immutable families once, then borrow each matched table by index.
+    #[doc(hidden)]
+    fn shared_slices<'w>(
+        _: &Self::Plan,
+        _: &'w World,
+    ) -> impl Fn(usize) -> Option<Self::Slice<'w>> {
+        |_| None
+    }
     /// Validate and resolve component access.
     #[doc(hidden)]
     fn plan(w: &mut World, a: &mut QueryAccess) -> Result<Self::Plan, QueryError>;
@@ -129,6 +150,11 @@ impl<T: Component> QueryData for &T {
     type Item<'a> = &'a T;
     type Slice<'a> = &'a [T];
     const SLICES: bool = matches!(T::STORAGE, Storage::Dense);
+    const SHARED_SLICES: bool = Self::SLICES;
+    fn shared_slices<'w>(id: &usize, w: &'w World) -> impl Fn(usize) -> Option<&'w [T]> {
+        let family = w.tables.values.typed::<T>(*id);
+        move |table| family?.get(table).map(Vec::as_slice)
+    }
     fn plan(w: &mut World, a: &mut QueryAccess) -> Result<usize, QueryError> {
         a.value::<T>(w, false, true)
     }
@@ -241,6 +267,10 @@ impl<T: Component> QueryData for &mut T {
                 Some(Mut::tracked_row(value, stamp, *now))
             }
             WriteSource::Dense(s, t, now) => Some(Mut::tracked_row(&mut s[i], &mut t[i], *now)),
+            WriteSource::Column(s, changes, now) => {
+                let len = s.len();
+                Some(Mut::new(&mut s[i], changes, i, len, *now))
+            }
             WriteSource::Aux(store, now) => store.get_mut(e, *now),
         }
     }
@@ -249,23 +279,38 @@ impl<T: Component> QueryData for &mut T {
         _: &'a [Entity],
         r: Range<usize>,
     ) -> Option<SliceMut<'a, T>> {
-        let WriteSource::Dense(s, t, now) = &mut v.0 else {
-            return None;
+        let (values, stamps, now) = match &mut v.0 {
+            WriteSource::Dense(s, ticks, now) => {
+                (&mut s[r.clone()], SliceStamps::Rows(&mut ticks[r]), *now)
+            }
+            WriteSource::Column(s, changes, now) => {
+                let stamps = if r == (0..s.len()) {
+                    SliceStamps::Whole(&mut changes.written)
+                } else {
+                    SliceStamps::Rows(&mut changes.written.rows_mut(s.len())[r.clone()])
+                };
+                (&mut s[r], stamps, *now)
+            }
+            _ => return None,
         };
         Some(SliceMut {
-            values: &mut s[r.clone()],
-            stamps: &mut t[r],
+            values,
+            stamps,
             marked: false,
-            now: *now,
+            now,
         })
     }
     #[inline]
     fn dense_iter<'a>(slice: Self::Slice<'a>, _: usize) -> impl Iterator<Item = Self::Item<'a>> {
         let now = slice.now;
+        let ticks = match slice.stamps {
+            SliceStamps::Rows(rows) => rows,
+            SliceStamps::Whole(column) => column.rows_mut(slice.values.len()),
+        };
         slice
             .values
             .iter_mut()
-            .zip(slice.stamps)
+            .zip(ticks)
             .map(move |(v, t)| Mut::tracked_row(v, t, now))
     }
     fn divisible(v: &Write<'_, T>) -> bool {
@@ -273,6 +318,10 @@ impl<T: Component> QueryData for &mut T {
     }
     fn split(v: Self::View<'_>, mid: usize) -> (Self::View<'_>, Self::View<'_>) {
         match v.0 {
+            WriteSource::Column(s, changes, now) => {
+                let ticks = changes.written.rows_mut(s.len());
+                Self::split(Write(WriteSource::Dense(s, ticks, now)), mid)
+            }
             WriteSource::Dense(s, t, now) => {
                 let (a, b) = s.split_at_mut(mid);
                 let (x, y) = t.split_at_mut(mid);
@@ -317,6 +366,10 @@ impl QueryData for Entity {
     type Item<'a> = Entity;
     type Slice<'a> = &'a [Entity];
     const SLICES: bool = true;
+    const SHARED_SLICES: bool = true;
+    fn shared_slices<'w>(_: &(), w: &'w World) -> impl Fn(usize) -> Option<&'w [Entity]> {
+        move |table| Some(w.tables.list[table].entities.as_slice())
+    }
     fn plan(_: &mut World, _: &mut QueryAccess) -> Result<(), QueryError> {
         Ok(())
     }
@@ -474,6 +527,13 @@ macro_rules! tuple {
             type Item<'a> = ($($ty::Item<'a>,)+);
             type Slice<'a> = ($($ty::Slice<'a>,)+);
             const SLICES: bool = $($ty::SLICES)&&+;
+            const SHARED_SLICES: bool = $($ty::SHARED_SLICES)&&+;
+
+            fn shared_slices<'w>(plan: &Self::Plan, world: &'w World)
+                -> impl Fn(usize) -> Option<Self::Slice<'w>> {
+                let families = ($($ty::shared_slices(&plan.$pos, world),)+);
+                move |table| Some(($((families.$pos)(table)?,)+))
+            }
 
             fn plan(world: &mut World, access: &mut QueryAccess) -> Result<Self::Plan, QueryError> {
                 Ok(($($ty::plan(world, access)?,)+))

@@ -183,16 +183,7 @@ impl World {
     /// Borrow a value on a live entity.
     #[inline]
     pub fn get<T: Component>(&self, entity: Entity) -> Option<&T> {
-        let at = self.live(entity)?.location;
-        let id = self.registry.find::<T>()?.index as usize;
-        if T::STORAGE != Storage::Dense {
-            return self.auxiliary.get(&id)?.get(entity);
-        }
-        self.tables
-            .values
-            .typed::<T>(id)?
-            .get(at.table as usize)?
-            .get(at.row as usize)
+        self.lookup::<T>().get(entity)
     }
 
     /// Borrow a value exclusively. Only a mutable dereference marks it changed.

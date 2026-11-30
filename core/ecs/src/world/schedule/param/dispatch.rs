@@ -89,7 +89,7 @@ impl Plan {
 pub(in crate::world::schedule) fn run_batch(
     systems: &mut [&mut Registered],
     world: &mut World,
-    worker_limit: usize,
+    workers: super::super::Workers<'_>,
     estimates: &[usize],
     profile: bool,
 ) -> Result<Vec<Option<std::time::Duration>>, ScheduleError> {
@@ -159,7 +159,7 @@ pub(in crate::world::schedule) fn run_batch(
         removed: &world.removed,
         removal_epoch: world.removal_epoch,
     };
-    dispatch(systems, plan, grants, services, worker_limit, profile)
+    dispatch(systems, plan, grants, services, workers, profile)
 }
 
 /// Run data-only batches against a single pinned directory. No structural publication,
@@ -169,7 +169,7 @@ pub(in crate::world::schedule) fn run_pinned(
     batches: &[Vec<usize>],
     work: &[usize],
     world: &mut World,
-    workers: usize,
+    workers: super::super::Workers<'_>,
     mut timings: Option<&mut [SystemTiming]>,
 ) -> Result<(), ScheduleError> {
     let mut functions: Vec<_> = runners
@@ -246,13 +246,14 @@ fn dispatch<'w>(
     plan: Plan,
     grants: Vec<Vec<(TypeId, ResourceLoan<'w>)>>,
     context: Services<'w>,
-    worker_limit: usize,
+    workers: super::super::Workers<'w>,
     profile: bool,
 ) -> Result<Vec<Option<Duration>>, ScheduleError> {
     let Plan {
         selections,
         weights,
     } = plan;
+    let worker_limit = workers.limit;
     // Reserve-capable systems share a worker so entity allocation follows publication order.
     let mut reservation_work = 0usize;
     let mut independent = 0;
@@ -273,7 +274,7 @@ fn dispatch<'w>(
                     .iter()
                     .copied()
                     .fold(0usize, usize::saturating_add)
-                    .div_ceil(65_536),
+                    .div_ceil(super::super::ROWS_PER_WORKER),
             )
         {
             let Some(i) = (0..systems.len()).max_by_key(|&i| weights[i] / budgets[i]) else {
@@ -284,20 +285,23 @@ fn dispatch<'w>(
     } else {
         budgets.fill(worker_limit);
     }
-    let inputs = grants.into_iter().zip(selections).zip(budgets).map(
-        |((resources, selections), workers)| Inputs {
-            workers,
-            selections: selections.into_iter().map(Some).collect(),
-            directory: context.directory,
-            resources,
-            id: context.id,
-            allocator: context.allocator,
-            world: context.world,
-            events: context.events,
-            removed: context.removed,
-            removal_epoch: context.removal_epoch,
-        },
-    );
+    let inputs =
+        grants
+            .into_iter()
+            .zip(selections)
+            .zip(budgets)
+            .map(|((resources, selections), budget)| Inputs {
+                workers: workers.share(budget),
+                selections: selections.into_iter().map(Some).collect(),
+                directory: context.directory,
+                resources,
+                id: context.id,
+                allocator: context.allocator,
+                world: context.world,
+                events: context.events,
+                removed: context.removed,
+                removal_epoch: context.removal_epoch,
+            });
     let run = |system: &mut Registered, inputs: Inputs<'_>| {
         let start = profile.then(std::time::Instant::now);
         system.run(inputs)?;
@@ -308,9 +312,9 @@ fn dispatch<'w>(
         return tasks.map(|(s, inputs)| run(s, inputs)).collect();
     }
     let count = tasks.len();
-    let workers = count.min(worker_limit);
-    let mut groups: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
-    let mut loads = vec![0usize; workers];
+    let group_count = count.min(worker_limit);
+    let mut groups: Vec<Vec<_>> = (0..group_count).map(|_| Vec::new()).collect();
+    let mut loads = vec![0usize; group_count];
     let mut ranked = Vec::with_capacity(count);
     for (index, (system, input)) in tasks.enumerate() {
         if system.access.commands || system.access.world {
@@ -322,7 +326,7 @@ fn dispatch<'w>(
     }
     ranked.sort_by_key(|(index, _)| std::cmp::Reverse(weights[*index]));
     for (index, (system, input)) in ranked {
-        let group = (0..workers)
+        let group = (0..group_count)
             .min_by_key(|&i| (loads[i], groups[i].len()))
             .unwrap();
         loads[group] = loads[group].saturating_add(weights[index]);
@@ -333,25 +337,19 @@ fn dispatch<'w>(
             .map(|(i, system, input)| Ok((i, run(system, input)?)))
             .collect::<Result<Vec<_>, ScheduleError>>()
     };
-    std::thread::scope(|scope| {
-        let mut groups = groups.into_iter();
-        let first = groups.next().unwrap();
-        let handles: Vec<_> = groups
-            .filter(|g| !g.is_empty())
-            .map(|g| scope.spawn(move || run_group(g)))
-            .collect();
-        let mut times = vec![None; count];
-        for (i, time) in run_group(first)? {
+    let mut groups: Vec<_> = groups
+        .into_iter()
+        .filter(|g| !g.is_empty())
+        .map(|g| (g, Ok(Vec::new())))
+        .collect();
+    workers.groups(&mut groups, &|(jobs, result)| {
+        *result = run_group(std::mem::take(jobs));
+    });
+    let mut times = vec![None; count];
+    for (_, group) in groups {
+        for (i, time) in group? {
             times[i] = time;
         }
-        for handle in handles {
-            let result = handle
-                .join()
-                .unwrap_or_else(|p| std::panic::resume_unwind(p));
-            for (i, time) in result? {
-                times[i] = time;
-            }
-        }
-        Ok(times)
-    })
+    }
+    Ok(times)
 }

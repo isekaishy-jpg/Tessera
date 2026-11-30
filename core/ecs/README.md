@@ -35,7 +35,9 @@ foreign and stale handles. `each_slices` supplies contiguous matching ranges for
 Taking a mutable slice stamps every row in its range. `par_each` splits disjoint row chunks and
 joins the workers before returning. Mutable sparse queries can split work whether the planner
 scans table rows or starts with sparse membership. Each worker owns its values and change
-stamps. Writes to a singleton toggle representative run serially.
+stamps. A standalone `QueryState` visits mutable `Toggle` values serially because it uses
+one representative. The scheduler can run systems with disjoint mutable toggle grants in
+parallel. The tag occupies zero data bytes and each granted entity owns its change stamp.
 Use `world.lookup::<T>()` for repeated component reads under a shared world borrow.
 
 Use `With<T>`, `Without<T>`, `Changed<T>`, `Added<T>` and `Enabled<T>` as filters.
@@ -82,6 +84,8 @@ original machine may retry. A replacement machine of the same state type may abo
 A batch that observes `Changed` or `Added` advances the tick again before its commands publish.
 The reader sees later writes on its next successful run. Events still rotate once per outer frame.
 Use `set_workers` to cap parallelism and `set_work` to estimate work beyond the first query.
+Each schedule starts background workers on demand and reuses them across frames. Changing
+the worker cap or dropping the schedule joins its background threads.
 `run_sequential` uses the same publication boundaries on one thread. A command-created handle
 can be referenced immediately and becomes live during playback. Commands apply in system order
 after the batch. An interruption drops pending payloads. Earlier published mutations persist.

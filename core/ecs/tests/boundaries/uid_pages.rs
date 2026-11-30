@@ -79,6 +79,18 @@ fn trim_selects_the_same_dense_range_for_different_import_orders() {
         assert_eq!((ids.first, ids.pages.len(), ids.other.len()), (100, 2, 4));
         for key in keys {
             assert_eq!(ids.slot(uid(key, 4)), Some(key as u32));
+            ids.insert(uid(key, 5), key as u32 + 1);
         }
+        ids.remove_batch(
+            [50, 100, 201, 52, 200, 101]
+                .into_iter()
+                .map(|key| uid(key, 4)),
+        );
+        assert_eq!(ids.len, keys.len());
+        for key in keys {
+            assert_eq!(ids.slot(uid(key, 5)), Some(key as u32 + 1));
+        }
+        ids.remove_batch(keys.into_iter().map(|key| uid(key, 5)));
+        assert!(ids.other.is_empty() && ids.pages.iter().all(Option::is_none));
     }
 }

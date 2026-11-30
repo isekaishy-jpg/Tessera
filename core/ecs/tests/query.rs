@@ -170,10 +170,22 @@ fn slices_and_parallel_guards_stamp_only_written_rows() {
     })
     .unwrap();
     assert_eq!(w.changed_tick::<Position>(rows[4999]), Some(tick));
+    w.advance_tick();
     let mut checked = 0;
     q.each_slices(&mut w, |(ps, _)| checked += ps.len())
         .unwrap();
     assert_eq!(checked, 5000);
+    assert!(
+        rows.iter()
+            .all(|&e| w.changed_tick::<Position>(e) == Some(tick))
+    );
+    w.insert(rows[2], Glow).unwrap();
+    let mut selected = QueryState::<&mut Position, Enabled<Glow>>::new(&mut w).unwrap();
+    selected
+        .each_slices(&mut w, |mut values| values[0].0 += 1)
+        .unwrap();
+    assert_eq!(w.changed_tick::<Position>(rows[2]), Some(w.tick()));
+    assert_eq!(w.changed_tick::<Position>(rows[3]), Some(tick));
 }
 
 #[test]
@@ -256,6 +268,44 @@ fn sparse_parallel_writes_follow_slots_across_archetypes_and_worker_splits() {
         .unwrap();
     assert_eq!(sum.load(Ordering::Relaxed), 23 + 1902);
     assert_eq!(w.get::<Weight>(rows[72]).unwrap().0, 0);
+}
+
+#[test]
+fn scheduled_sparse_writes_follow_contiguous_table_rows_in_storage_independent_order() {
+    let mut world = World::new();
+    let rows = world.spawn_batch((0..8).map(|i| (Position(i),))).unwrap();
+    for i in [6, 2, 5, 1, 3] {
+        world.insert(rows[i], Effect(i as i32)).unwrap();
+    }
+    let mut schedule = Schedule::new();
+    schedule
+        .add(
+            &mut world,
+            "update",
+            |mut query: Query<'_, (&Position, &mut Effect)>| {
+                query.each(|(position, mut effect)| {
+                    assert_eq!(effect.0, position.0);
+                    if position.0 % 2 == 0 {
+                        effect.0 += 10;
+                    }
+                });
+            },
+        )
+        .unwrap();
+    let before = world.tick();
+    schedule.run(&mut world).unwrap();
+    for (i, entity) in rows.into_iter().enumerate() {
+        let active = matches!(i, 1..=3 | 5..=6);
+        let changed = active && i % 2 == 0;
+        assert_eq!(
+            world.get::<Effect>(entity).map(|value| value.0),
+            active.then_some(i as i32 + if changed { 10 } else { 0 })
+        );
+        assert_eq!(
+            world.changed_tick::<Effect>(entity),
+            active.then_some(if changed { world.tick() } else { before })
+        );
+    }
 }
 
 #[test]

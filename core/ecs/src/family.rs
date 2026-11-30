@@ -1,6 +1,7 @@
 //! Component-major directory of typed table vectors.
 
 use crate::column::Values;
+use crate::registry::{DIRECT_SLOTS, type_bucket};
 use std::any::{Any, TypeId};
 
 /// All archetype columns for one component, type-erased at the directory boundary.
@@ -96,77 +97,96 @@ impl Entry {
 
 /// Owns a family at its world-local registry index, with holes for other storage policies.
 #[derive(Default)]
-pub(crate) struct Families(Vec<Option<Entry>>);
+pub(crate) struct Families {
+    /// Owned families at their stable world-local descriptor indices.
+    entries: Vec<Option<Entry>>,
+    /// Candidate descriptor per concrete family type hash. Entry::typed verifies every hit.
+    hints: [u32; DIRECT_SLOTS],
+}
 
 impl Clone for Families {
     fn clone(&self) -> Self {
-        Self(
-            self.0
+        Self {
+            entries: self
+                .entries
                 .iter()
                 .map(|f| f.as_ref().map(|f| Entry::new(f.inner.duplicate())))
                 .collect(),
-        )
+            hints: self.hints,
+        }
     }
 }
 
 impl Families {
     /// Borrow two distinct families without traversing the full component catalogue.
     pub(crate) fn pair_mut(&mut self, a: usize, b: usize) -> (&mut Entry, &mut Entry) {
-        let [first, second] = self.0.get_disjoint_mut([a, b]).unwrap();
+        let [first, second] = self.entries.get_disjoint_mut([a, b]).unwrap();
         (first.as_mut().unwrap(), second.as_mut().unwrap())
     }
     /// Borrow distinct families once while binding a table query.
     pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut Entry)> {
-        self.0
+        self.entries
             .iter_mut()
             .enumerate()
             .filter_map(|(id, entry)| Some((id, entry.as_mut()?)))
     }
     /// Borrow the tagged family for a dense query component.
     pub(crate) fn existing(&self, id: usize) -> Option<&Entry> {
-        self.0.get(id)?.as_ref()
+        self.entries.get(id)?.as_ref()
     }
 
     /// Borrow a family previously installed for a dense query component.
     #[inline]
     pub(crate) fn entry(&self, id: usize) -> &Entry {
-        self.0[id].as_ref().unwrap()
+        self.entries[id].as_ref().unwrap()
     }
     /// Exclusively borrow the tagged family for a writable query component.
     #[inline]
     pub(crate) fn entry_mut(&mut self, id: usize) -> &mut Entry {
-        self.0[id].as_mut().unwrap()
+        self.entries[id].as_mut().unwrap()
     }
     /// Install one family's typed storage.
     pub(crate) fn register(&mut self, id: usize, make: fn() -> Box<dyn Family>) {
-        if self.0.len() <= id {
-            self.0.resize_with(id + 1, || None);
+        if self.entries.len() <= id {
+            self.entries.resize_with(id + 1, || None);
         }
-        self.0[id].get_or_insert_with(|| Entry::new(make()));
+        self.entries[id].get_or_insert_with(|| {
+            let entry = Entry::new(make());
+            self.hints[type_bucket(entry.ty)] =
+                u32::try_from(id).expect("component descriptor index");
+            entry
+        });
     }
     /// Immutable erased family.
     #[inline]
     pub(crate) fn get(&self, id: usize) -> &dyn Family {
-        self.0[id].as_ref().unwrap().inner.as_ref()
+        self.entries[id].as_ref().unwrap().inner.as_ref()
     }
     /// Exclusive erased family.
     #[inline]
     pub(crate) fn get_mut(&mut self, id: usize) -> &mut dyn Family {
-        self.0[id].as_mut().unwrap().write()
+        self.entries[id].as_mut().unwrap().write()
     }
     /// Borrow the compact array of vector headers for a known Rust type.
     #[inline]
     pub(crate) fn typed<T: 'static>(&self, id: usize) -> Option<&Vec<Vec<T>>> {
-        self.0.get(id)?.as_ref()?.typed()
+        self.entries.get(id)?.as_ref()?.typed()
     }
+    /// Try the indexed family before consulting the registry on a collision or a miss.
+    #[inline]
+    pub(crate) fn hinted<T: 'static>(&self) -> Option<&Vec<Vec<T>>> {
+        let id = self.hints[type_bucket(TypeId::of::<Vec<Vec<T>>>())];
+        self.typed::<T>(id as usize)
+    }
+
     /// Borrow one typed vector for a registered nonempty shape.
     #[inline]
     pub(crate) fn typed_mut<T: 'static>(&mut self, id: usize, table: usize) -> &mut Vec<T> {
-        &mut self.0[id].as_mut().unwrap().typed_mut::<T>()[table]
+        &mut self.entries[id].as_mut().unwrap().typed_mut::<T>()[table]
     }
     /// Drop empty table headers and align remaining table indices.
     pub(crate) fn compact(&mut self, keep: &[bool]) {
-        for f in self.0.iter_mut().flatten() {
+        for f in self.entries.iter_mut().flatten() {
             f.inner.compact(keep);
         }
     }

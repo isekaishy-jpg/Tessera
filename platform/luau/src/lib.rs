@@ -139,7 +139,7 @@ impl Script {
         })
     }
 
-    /// Prepare a callback once, then enter the VM separately for every granted row in order.
+    /// Prepare a callback once and invoke it for every granted row in order.
     pub fn each(&self, name: &str, world: &mut World, scene: &mut Scene) -> Result<()> {
         self.watchdog.run(self.limits.timeout, || {
             scene.invoke(self, name, world, true)

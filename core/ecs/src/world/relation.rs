@@ -210,9 +210,9 @@ struct Ops {
     /// Deletion behavior.
     cleanup: Cleanup,
     /// Copy outgoing endpoints for one source before changing its row.
-    outgoing: fn(&World, Entity, &mut Vec<Entity>),
+    outgoing: fn(&World, Entity, &mut smallvec::SmallVec<[Entity; 3]>),
     /// Remove all retiring targets from one surviving source.
-    strip_retired: fn(&mut World, Entity, &rustc_hash::FxHashSet<Entity>, &mut Notices),
+    strip_retired: fn(&mut World, Entity, &lifecycle::Cut, &mut Notices),
     /// Strip an outgoing edge whose old reverse index lives in another world.
     strip: fn(&mut World, Entity, Entity, &mut Notices),
 }
@@ -517,7 +517,7 @@ impl World {
     fn strip_retired<R: Relation>(
         &mut self,
         source: Entity,
-        removed: &rustc_hash::FxHashSet<Entity>,
+        removed: &lifecycle::Cut,
         changes: &mut Notices,
     ) {
         if R::EXCLUSIVE {

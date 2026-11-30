@@ -4,10 +4,14 @@ use crate::column::{BufferPtr, Changes, Mut, Owned, Values};
 use crate::{Component, Entity, Storage, Tick};
 use std::any::Any;
 
+#[cfg(test)]
+#[path = "../tests/boundaries/sparse.rs"]
+mod tests;
+
 /// Sparse component values and their reverse mapping.
 pub(crate) struct Sparse {
-    /// Dense position plus one, indexed by the world slot.
-    indices: Vec<usize>,
+    /// Dense row indexed by world slot. Vacant entries lie outside the live row range.
+    indices: Vec<u32>,
     /// Slot at each dense index, used to repair swap-removal.
     slots: Vec<u32>,
     /// One typed value per dense index.
@@ -17,6 +21,33 @@ pub(crate) struct Sparse {
 }
 
 impl Sparse {
+    /// Resolve a row using the number of occupied slots. At a population of 2^32
+    /// every possible slot is occupied, including the one at row u32::MAX.
+    #[inline]
+    fn position(indices: &[u32], len: usize, slot: usize) -> Option<usize> {
+        let row = *indices.get(slot)? as usize;
+        (row < len).then_some(row)
+    }
+
+    /// Associate a previously absent slot with the next packed row.
+    fn push_slot(&mut self, slot: u32) {
+        let index = slot as usize;
+        if self.indices.len() <= index {
+            self.indices.resize(index + 1, u32::MAX);
+        }
+        self.indices[index] = self.slots.len() as u32;
+        self.slots.push(slot);
+    }
+
+    /// Apply the same swap removal to membership as to the value and stamp vectors.
+    fn remove_slot(&mut self, row: usize) {
+        let removed = self.slots.swap_remove(row);
+        self.indices[removed as usize] = u32::MAX;
+        if let Some(&moved) = self.slots.get(row) {
+            self.indices[moved as usize] = row as u32;
+        }
+    }
+
     /// Disjoint owners, values and stamps in the same physical sparse order.
     fn write_rows<T: Component>(&mut self, now: Tick) -> (&[u32], &mut [T], &mut [Tick]) {
         self.changes.latest = now;
@@ -51,8 +82,8 @@ pub(crate) enum Auxiliary {
 /// Immutable membership index retained for one batch with structural writes deferred.
 #[derive(Clone, Copy)]
 pub(crate) enum Membership<'w> {
-    /// Value position plus one for each entity slot.
-    Sparse(&'w [usize]),
+    /// Dense row for each entity slot and the number of occupied rows.
+    Sparse(&'w [u32], usize),
     /// Per-entity bits with one shared zero-sized representative.
     Toggle(&'w [u64]),
 }
@@ -62,8 +93,8 @@ impl Membership<'_> {
     pub(crate) fn positions(self, entity: Entity) -> Option<(usize, usize)> {
         let slot = entity.index as usize;
         match self {
-            Self::Sparse(indices) => {
-                let row = indices.get(slot)?.checked_sub(1)?;
+            Self::Sparse(indices, len) => {
+                let row = Sparse::position(indices, len, slot)?;
                 Some((row, row))
             }
             Self::Toggle(bits) => {
@@ -90,7 +121,7 @@ impl Auxiliary {
         match self {
             Self::Sparse(s) => (
                 s.slots.len(),
-                s.slots.len() * (size + size_of::<u32>()) + s.indices.len() * size_of::<usize>(),
+                s.slots.len() * (size + size_of::<u32>()) + s.indices.len() * size_of::<u32>(),
             ),
             Self::Toggle(t) => (t.members, t.bits.len() * size_of::<u64>()),
         }
@@ -98,14 +129,17 @@ impl Auxiliary {
     /// Borrow membership separately from values and row stamps.
     pub(crate) fn membership(&self) -> Membership<'_> {
         match self {
-            Self::Sparse(s) => Membership::Sparse(&s.indices),
+            Self::Sparse(s) => Membership::Sparse(&s.indices, s.slots.len()),
             Self::Toggle(t) => Membership::Toggle(&t.bits),
         }
     }
     /// Project immutable storage without an exclusive world borrow.
     pub(crate) fn read_buffer(&self) -> AuxBuffer<'_> {
         let (members, values) = match self {
-            Self::Sparse(s) => (Membership::Sparse(&s.indices), s.values.read_buffer()),
+            Self::Sparse(s) => (
+                Membership::Sparse(&s.indices, s.slots.len()),
+                s.values.read_buffer(),
+            ),
             Self::Toggle(t) => (Membership::Toggle(&t.bits), t.value.read_buffer()),
         };
         AuxBuffer {
@@ -119,7 +153,7 @@ impl Auxiliary {
     pub(crate) fn write_buffer(&mut self, now: Tick) -> AuxBuffer<'_> {
         let (members, values, changes, len) = match self {
             Self::Sparse(s) => (
-                Membership::Sparse(&s.indices),
+                Membership::Sparse(&s.indices, s.slots.len()),
                 s.values.write_buffer(),
                 &mut s.changes,
                 s.slots.len(),
@@ -152,7 +186,10 @@ impl Auxiliary {
         let mut positions: Vec<_> = candidates
             .filter_map(|row| {
                 let slot = entities[row].index as usize;
-                Some((store.indices.get(slot)?.checked_sub(1)?, row))
+                Some((
+                    Sparse::position(&store.indices, store.slots.len(), slot)?,
+                    row,
+                ))
             })
             .collect();
         positions.sort_unstable();
@@ -214,11 +251,7 @@ impl Auxiliary {
         let row = self.row(entity)?;
         match self {
             Self::Sparse(s) => {
-                s.indices[entity.index as usize] = 0;
-                s.slots.swap_remove(row);
-                if let Some(&swapped) = s.slots.get(row) {
-                    s.indices[swapped as usize] = row + 1;
-                }
+                s.remove_slot(row);
                 s.changes.take(row);
                 Some(
                     (s.values.as_mut() as &mut dyn Any)
@@ -281,19 +314,11 @@ impl Auxiliary {
         let index = new.index as usize;
         match (self, target) {
             (Self::Sparse(src), Self::Sparse(dst)) => {
-                if dst.indices.len() <= index {
-                    dst.indices.resize(index + 1, 0);
-                }
                 let len = dst.slots.len();
                 src.values.transfer(row, dst.values.as_mut());
                 src.changes.take(row);
-                src.indices[old.index as usize] = 0;
-                src.slots.swap_remove(row);
-                if let Some(&swapped) = src.slots.get(row) {
-                    src.indices[swapped as usize] = row + 1;
-                }
-                dst.slots.push(new.index);
-                dst.indices[index] = len + 1;
+                src.remove_slot(row);
+                dst.push_slot(new.index);
                 dst.changes.push(len, now, now, now);
             }
             (Self::Toggle(src), Self::Toggle(dst)) => {
@@ -365,7 +390,7 @@ impl Auxiliary {
     pub(crate) fn row(&self, entity: Entity) -> Option<usize> {
         let index = entity.index as usize;
         match self {
-            Self::Sparse(s) => s.indices.get(index)?.checked_sub(1),
+            Self::Sparse(s) => Sparse::position(&s.indices, s.slots.len(), index),
             Self::Toggle(t) => {
                 (t.bits.get(index / 64)? & (1 << (index % 64)) != 0).then_some(index)
             }
@@ -416,22 +441,20 @@ impl Auxiliary {
     /// Add or replace, returning the old value after indices are consistent.
     pub(crate) fn insert<T: 'static>(&mut self, entity: Entity, value: T, now: Tick) -> Option<T> {
         let index = entity.index as usize;
-        if let Some(mut existing) = self.get_mut::<T>(entity, now) {
-            return Some(std::mem::replace(&mut *existing, value));
-        }
         match self {
             Self::Sparse(s) => {
-                if s.indices.len() <= index {
-                    s.indices.resize(index + 1, 0);
-                }
                 let len = s.slots.len();
-                (s.values.as_mut() as &mut dyn Any)
+                let values = (s.values.as_mut() as &mut dyn Any)
                     .downcast_mut::<Vec<T>>()
-                    .unwrap()
-                    .push(value);
+                    .unwrap();
+                if let Some(row) = Sparse::position(&s.indices, len, index) {
+                    s.changes.latest = now;
+                    s.changes.written.set(row, len, now);
+                    return Some(std::mem::replace(&mut values[row], value));
+                }
+                values.push(value);
                 s.changes.push(len, now, now, now);
-                s.indices[index] = len + 1;
-                s.slots.push(entity.index);
+                s.push_slot(entity.index);
             }
             Self::Toggle(t) => {
                 if t.bits.len() <= index / 64 {
@@ -440,13 +463,18 @@ impl Auxiliary {
                 let values = (t.value.as_mut() as &mut dyn Any)
                     .downcast_mut::<Vec<T>>()
                     .unwrap();
+                let word = index / 64;
+                let mask = 1 << (index % 64);
+                t.changes.latest = now;
+                t.changes.written.set(index, t.bits.len() * 64, now);
+                if t.bits[word] & mask != 0 {
+                    return Some(std::mem::replace(&mut values[0], value));
+                }
                 if values.is_empty() {
                     values.push(value);
                 }
-                t.bits[index / 64] |= 1 << (index % 64);
+                t.bits[word] |= mask;
                 t.members += 1;
-                t.changes.latest = now;
-                t.changes.written.set(index, t.bits.len() * 64, now);
                 if let Some(s) = &mut t.changes.added {
                     s.set(index, t.bits.len() * 64, now);
                 }
@@ -469,14 +497,10 @@ impl Auxiliary {
         let index = entity.index as usize;
         match self {
             Self::Sparse(s) => {
-                if s.indices.len() <= index {
-                    s.indices.resize(index + 1, 0);
-                }
                 let len = s.slots.len();
                 s.values.push_owned(value);
                 s.changes.push(len, now, added, now);
-                s.indices[index] = len + 1;
-                s.slots.push(entity.index);
+                s.push_slot(entity.index);
             }
             Self::Toggle(t) => {
                 if t.bits.len() <= index / 64 {
@@ -507,11 +531,7 @@ impl Auxiliary {
         let row = self.row(entity)?;
         match self {
             Self::Sparse(s) => {
-                s.indices[entity.index as usize] = 0;
-                s.slots.swap_remove(row);
-                if let Some(&moved) = s.slots.get(row) {
-                    s.indices[moved as usize] = row + 1;
-                }
+                s.remove_slot(row);
                 s.changes.take(row);
                 Some(s.values.take(row))
             }

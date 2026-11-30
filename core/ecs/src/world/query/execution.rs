@@ -169,7 +169,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             if !F::INCLUDE && self.excluded.iter().any(|&id| table.position(id).is_some()) {
                 continue;
             }
-            if D::matches(&self.data, &table.shape.dense, &table.shape.shared) {
+            if D::matches(&self.data, &table.shape.dense, &table.shape.shared)
+                && (!F::TABLE_ONLY || F::table(&self.filter, w, i, self.last) == Match::All)
+            {
                 self.tables.push(i);
             }
         }
@@ -220,7 +222,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         if entities.is_empty() {
             return None;
         }
-        let class = F::table(&self.filter, w, i, self.last);
+        let class = self.table_match(w, i);
         if class == Match::None {
             return None;
         }
@@ -247,8 +249,23 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     pub(in crate::world) fn selection(
         &mut self,
         world: &World,
-    ) -> Result<super::system::Selection, QueryError> {
+        previous: &mut Option<std::sync::Arc<super::system::Selection>>,
+    ) -> Result<std::sync::Arc<super::system::Selection>, QueryError> {
         self.refresh(world)?;
+        if F::TABLE_ONLY
+            && D::SLICES
+            && self
+                .access
+                .required
+                .iter()
+                .all(|id| !world.auxiliary.contains_key(id))
+        {
+            return Ok(super::system::Selection::whole_tables(
+                previous,
+                world,
+                &self.tables,
+            ));
+        }
         let mut selected = super::system::Selection::new(self.tables.len());
         let mut candidates = self.candidates(world);
         let driver = candidates.as_ref().map(|c| c.component);
@@ -265,7 +282,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 if entities.is_empty() {
                     continue;
                 }
-                let class = F::table(&self.filter, world, table, self.last);
+                let class = self.table_match(world, table);
                 if class == Match::None {
                     continue;
                 }
@@ -296,7 +313,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             }
             rows.ranges(entities.len(), |range| selected.push(table, range));
         }
-        Ok(selected)
+        Ok(std::sync::Arc::new(selected))
     }
 
     /// Advance a successfully published scheduled invocation's independent cursor.
@@ -305,9 +322,40 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         self.last_elapsed = elapsed;
     }
 
+    /// Signature predicates were already checked when the table entered this query's cache.
+    #[inline]
+    fn table_match(&self, w: &World, table: usize) -> Match {
+        if F::TABLE_ONLY {
+            Match::All
+        } else {
+            F::table(&self.filter, w, table, self.last)
+        }
+    }
+
+    /// Visit read-only table projections without rebuilding per-table leases.
+    #[inline]
+    fn visit_shared(
+        &mut self,
+        w: &World,
+        mut visit: impl for<'a> FnMut(D::Slice<'a>, usize),
+    ) -> Result<(), QueryError> {
+        self.refresh(w)?;
+        {
+            let slice = D::shared_slices(&self.data, w);
+            for &table in &self.tables {
+                let len = w.tables.list[table].entities.len();
+                if len != 0 {
+                    visit(slice(table).expect("matched dense families"), len);
+                }
+            }
+        }
+        self.observed(w.tick, w.elapsed_ticks);
+        Ok(())
+    }
+
     /// Apply table predicates and row-level filters before binding mutable fetches.
     #[inline(always)]
-    fn visit_tables(
+    fn visit_tables<const SLICES: bool>(
         &mut self,
         w: &mut World,
         workers: usize,
@@ -329,6 +377,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let split = workers > 1 && w.tables.list[i].entities.len() >= PARALLEL_ROWS;
             let (mut bindings, entities) =
                 Bindings::new(w, i, &self.access, split.then_some(&rows));
+            bindings.whole_slice = SLICES && matches!(rows, Rows::All);
             let view = D::bind(&self.data, &mut bindings);
             visit(view, entities, rows);
         }
@@ -344,7 +393,12 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         w: &mut World,
         mut visit: impl for<'r> FnMut(D::Item<'r>),
     ) -> Result<(), QueryError> {
-        self.visit_tables(w, 1, |view, entities, rows| {
+        if D::SHARED_SLICES && F::TABLE_ONLY {
+            return self.visit_shared(w, |slice, len| {
+                D::dense_iter(slice, len).for_each(&mut visit)
+            });
+        }
+        self.visit_tables::<false>(w, 1, |view, entities, rows| {
             each_row::<D>(view, entities, rows, &mut visit)
         })
     }
@@ -366,7 +420,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         workers: usize,
         visit: impl for<'r> Fn(D::Item<'r>) + Sync,
     ) -> Result<(), QueryError> {
-        self.visit_tables(w, workers, |view, entities, rows| {
+        self.visit_tables::<false>(w, workers, |view, entities, rows| {
             parallel::<D, _>(view, entities, rows, workers, &visit)
         })
     }
@@ -377,13 +431,16 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         w: &mut World,
         mut visit: impl for<'r> FnMut(D::Slice<'r>),
     ) -> Result<(), QueryError> {
+        if D::SHARED_SLICES && F::TABLE_ONLY {
+            return self.visit_shared(w, |slice, _| visit(slice));
+        }
         if !D::SLICES {
             if self.world != w.id {
                 return Err(QueryError::ForeignWorld);
             }
             return Err(QueryError::NotContiguous);
         }
-        self.visit_tables(w, 1, |mut view, entities, rows| {
+        self.visit_tables::<true>(w, 1, |mut view, entities, rows| {
             rows.ranges(entities.len(), |range| {
                 if let Some(slice) = D::slice(&mut view, entities, range) {
                     visit(slice);

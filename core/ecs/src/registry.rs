@@ -66,7 +66,13 @@ impl fmt::Display for RegistryError {
 impl std::error::Error for RegistryError {}
 
 /// Capacity of the inline descriptor directory. Each lookup probes at most two slots.
-const DIRECT_SLOTS: usize = 32;
+pub(crate) const DIRECT_SLOTS: usize = 32;
+
+/// First inline directory bucket for a type. Typed lookups fold this hash to a constant.
+#[inline]
+pub(crate) fn type_bucket(ty: TypeId) -> usize {
+    BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(ty) as usize % DIRECT_SLOTS
+}
 
 /// Maps Rust types and script-defined component names to world-local descriptors.
 pub struct Registry {
@@ -215,8 +221,7 @@ impl Registry {
     /// Both probe positions fold to constants for a monomorphized type.
     #[inline]
     fn buckets(ty: TypeId) -> [usize; 2] {
-        let hash = BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(ty) as usize;
-        let first = hash % DIRECT_SLOTS;
+        let first = type_bucket(ty);
         [first, (first + 1) % DIRECT_SLOTS]
     }
 

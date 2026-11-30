@@ -44,6 +44,8 @@ pub struct Bindings<'w, 'r> {
     entities: &'w [Entity],
     /// Row requested by an individual entity lookup, when the caller skips table iteration.
     pub(super) point: Option<(usize, Entity)>,
+    /// The caller will lend this entire table as one contiguous slice.
+    pub(super) whole_slice: bool,
     /// Candidate rows for parallel auxiliary writes.
     candidates: Option<&'r Rows>,
     /// Current change tick.
@@ -141,6 +143,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 data: &table.data,
                 entities: rows,
                 point: None,
+                whole_slice: false,
                 candidates,
                 now: world.tick,
                 ids: crate::world::slots::IdView {
@@ -207,6 +210,9 @@ impl<'w, 'r> Bindings<'w, 'r> {
             Some(Lease::Write(v, changes)) => {
                 changes.latest = self.now;
                 let values = &mut v.typed_mut::<T>()[self.index];
+                if self.whole_slice {
+                    return Write(WriteSource::Column(values, changes, self.now));
+                }
                 WriteSource::Dense(
                     values,
                     changes.written.rows_mut(self.entities.len()),
@@ -326,6 +332,8 @@ pub(super) enum WriteSource<'w, T> {
     Sparse(Vec<(usize, &'w mut T, &'w mut Tick)>, Tick),
     /// Aligned row and stamp slices.
     Dense(&'w mut [T], &'w mut [Tick], Tick),
+    /// Exclusive standalone column whose uniform stamp can be updated in one operation.
+    Column(&'w mut [T], &'w mut Changes, Tick),
     /// An independent store capable of yielding one exclusive row at a time.
     Aux(&'w mut Auxiliary, Tick),
 }

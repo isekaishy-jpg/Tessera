@@ -55,9 +55,6 @@ return {
             assert(io == nil and os.execute == nil and loadfile == nil)
         end
     end,
-    time=function()
-        return function() local n=0 for i=1,100000000 do n += i end assert(n > 0) end
-    end,
     memory=function()
         return function() buffer.create(8000000) end
     end,

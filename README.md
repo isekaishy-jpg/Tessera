@@ -10,6 +10,9 @@ The [ECS](core/ecs/README.md) supports scheduling, streamed scenes, prefabs, per
 editor undo. The [Luau bridge](platform/luau/README.md) runs scripts against selected entities.
 The [headless ECS smoke test](tests/ecs-smoke/README.md) exercises them together.
 
+`core/ecs` owns portable world data and its persistence format. `platform/luau` owns the VM
+and the host interface that grants access to selected world data.
+
 ## Layout
 
 One Cargo workspace. Each layer folder holds crates one level deep (`<layer>/<crate>/`), except the nested role crates (see Rules), and a `README.md` with its rules. A crate depends only on its own layer and the layers below it in this table:
@@ -30,11 +33,18 @@ Outside the chain:
 - `thirdparty/`: pinned third-party sources with their records; its own workspace, never a member.
 - `tools/`: internal tools (`wg`, `vkgen`), not tracked.
 
+Cargo dependencies follow the workspace lockfile. For example, `platform/luau` builds the
+Luau source supplied by its pinned `mlua` dependency. Source imported directly into
+`thirdparty/` carries its own version, licence and local patch record.
+
 Rules:
 - A feature's editor and pipeline halves are nested role crates (`modules/<feature>/authoring`, `modules/<feature>/pipeline`) and count as `authoring/` and `pipeline/`.
 - `apps/player` never reaches `authoring/`, `pipeline/` or a role crate. `apps/editor` and `apps/studio` never depend on each other.
 - `unsafe` only in `core/`, `platform/` and in `tests/` crates that drive their unsafe APIs; crates in `servers/` and above use `#![forbid(unsafe_code)]`.
 - No tool checks these rules yet; a wg layer check is planned.
+
+The workspace manifest sets the lint levels for local builds. WG runs Clippy with
+`-D warnings` at the commit gate.
 
 Adding a crate:
 - Folder `<layer>/<name>/`, package `tessera-<name>`, library `tessera_<name>`. Folder names are unique across layers, except a role crate's: its folder is its role (`modules/<feature>/authoring`), its package `tessera-<feature>-<role>` and its library `tessera_<feature>_<role>`.

@@ -11,6 +11,7 @@ mod control;
 pub(super) mod events;
 mod graph;
 mod param;
+mod workers;
 pub use commands::Commands;
 pub use control::{FixedStep, RunFlags, State, StateMachine, StepCount, in_state};
 pub use events::Signals;
@@ -19,6 +20,7 @@ pub use param::{
     EventReader, EventWriter, FrameAlloc, IntoSystem, Local, RemovedComponents, Res, ResMut,
     WorldRef,
 };
+pub(in crate::world) use workers::{ROWS_PER_WORKER, Workers};
 
 /// Registration, ordering, parameter acquisition or publication failed.
 #[derive(Debug, Eq, PartialEq)]
@@ -141,6 +143,8 @@ pub struct Schedule {
     work: Vec<usize>,
     /// Worker cap resolved once per schedule.
     workers: Option<std::num::NonZeroUsize>,
+    /// Background workers reused across this schedule's parallel invocations.
+    pool: std::sync::OnceLock<workers::Pool>,
     /// Explicit memberships used for inherited predicates.
     parents: std::collections::HashMap<String, Vec<String>>,
     /// System and set predicates in registration order.
@@ -213,6 +217,9 @@ impl Schedule {
 
     /// Set the maximum threads used by a batch, counting the calling thread.
     pub fn set_workers(&mut self, limit: std::num::NonZeroUsize) {
+        if self.workers != Some(limit) {
+            self.pool.take();
+        }
         self.workers = Some(limit);
     }
 
@@ -401,6 +408,7 @@ impl Schedule {
         } else {
             1
         };
+        let workers = Workers::frame(&mut self.pool, workers, self.systems.len(), world.len());
         let batches = self.batches.as_ref().unwrap();
         if batches.len() > 1
             && self.rules.is_empty()

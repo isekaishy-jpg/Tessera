@@ -6,6 +6,7 @@ use crate::auxiliary::{AuxBuffer, Auxiliary};
 use crate::column::BufferPtr;
 use crate::shared::{Data, Interned};
 use crate::table::{Shape, Tables};
+use crate::world::schedule::{ROWS_PER_WORKER, Workers};
 use crate::{Component, Entity, Tick, World};
 use crate::{Shared, TableData};
 use rustc_hash::FxHashMap;
@@ -17,7 +18,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 
 /// Only rows already admitted by both the data projection and its filter.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Selection {
     /// Ordered by table and disjoint row range within that table.
     ranges: Vec<(usize, Range<usize>)>,
@@ -26,6 +27,29 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Reuse a whole-table selection only while its table IDs and live lengths still agree.
+    pub(super) fn whole_tables(
+        previous: &mut Option<std::sync::Arc<Self>>,
+        world: &World,
+        tables: &[usize],
+    ) -> std::sync::Arc<Self> {
+        let ranges = || {
+            tables.iter().filter_map(|&table| {
+                let len = world.tables.list[table].entities.len();
+                (len != 0).then_some((table, 0..len))
+            })
+        };
+        let cached = previous.get_or_insert_with(|| std::sync::Arc::new(Self::new(tables.len())));
+        if cached.ranges.iter().cloned().ne(ranges()) {
+            let selection = std::sync::Arc::make_mut(cached);
+            selection.len = 0;
+            selection.ranges.clear();
+            for (table, range) in ranges() {
+                selection.push(table, range);
+            }
+        }
+        cached.clone()
+    }
     /// Capture mutable grants before the directory lends any table to workers.
     pub(in crate::world) fn capture_edits(&self, w: &mut World, access: &QueryAccess) {
         if access.has_writes() {
@@ -155,10 +179,11 @@ impl Demand {
                 tables[*table] = true;
             }
         }
+        let last = selection.ranges.last().unwrap().0;
+        if self.tables.len() <= last {
+            self.tables.resize(last + 1, false);
+        }
         for (t, _) in &selection.ranges {
-            if self.tables.len() <= *t {
-                self.tables.resize(t + 1, false);
-            }
             self.tables[*t] = true;
         }
     }
@@ -319,7 +344,7 @@ impl<'w> Directory<'w> {
         &self,
         state: &QueryState<D, F>,
         selection: &Selection,
-        workers: usize,
+        workers: Workers<'w>,
     ) -> Query<'w, D, F> {
         let mut segments = Vec::with_capacity(selection.ranges.len().min(self.tables.len()));
         for group in selection.ranges.chunk_by(|a, b| a.0 == b.0) {
@@ -350,7 +375,11 @@ impl<'w> Directory<'w> {
                 let points = group.iter().flat_map(|(_, range)| range.clone()).collect();
                 bind(0..table.entities.len(), Some(points));
             } else {
-                let width = if workers > 1 { 16_384 } else { usize::MAX };
+                let width = if workers.limit > 1 {
+                    16_384
+                } else {
+                    usize::MAX
+                };
                 for (_, range) in group {
                     for start in range.clone().step_by(width) {
                         bind(start..start.saturating_add(width).min(range.end), None);
@@ -604,23 +633,23 @@ impl<'w> Region<'w> {
                 }
             }
             Self::Auxiliary(aux, entities) => {
+                // A scheduled writer is a required term. Selection already removed holes,
+                // so each admitted row can index its value and stamp directly.
                 let entries = entities
                     .iter()
-                    .enumerate()
-                    .filter_map(|(row, &e)| {
-                        let (at, stamp) = aux.members.positions(e)?;
+                    .map(|&e| {
+                        let (at, stamp) = aux.members.positions(e).expect("selected writer");
                         // SAFETY: sparse slots map one-to-one to values. Toggle values occupy zero
                         // bytes. Stamps are distinct by slot and each selected entity is unique.
-                        let (value, tick) = unsafe {
+                        unsafe {
                             (
                                 &mut aux.values.slice_mut::<T>(at, 1)[0],
                                 &mut aux.stamps.unwrap().slice_mut::<Tick>(stamp, 1)[0],
                             )
-                        };
-                        Some((row, value, tick))
+                        }
                     })
                     .collect();
-                WriteSource::Sparse(entries, now)
+                WriteSource::Selected(entries, now)
             }
         }
     }
@@ -649,7 +678,7 @@ pub struct Query<'w, D: QueryData, F: QueryFilter = ()> {
     /// Consecutive lookups commonly resolve actors in one table and eligibility range.
     last_segment: usize,
     /// Share of the current batch worker budget for row-parallel invocations.
-    workers: usize,
+    workers: Workers<'w>,
     /// Stable identity and slot locations until publication.
     ids: crate::world::slots::IdView<'w>,
     /// Type-level filter resolved during preparation.
@@ -688,10 +717,13 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     fn parallel<V: for<'a> Fn(D::Item<'a>) + Sync>(
         segments: &mut [Segment<'_, D>],
         rows: usize,
-        workers: usize,
+        budget: Workers<'_>,
         visit: &V,
     ) {
-        let workers = workers.min(rows.div_ceil(65_536)).min(segments.len());
+        let workers = budget
+            .limit
+            .min(rows.div_ceil(ROWS_PER_WORKER))
+            .min(segments.len());
         if workers < 2 {
             Self::visit(segments, visit);
             return;
@@ -706,10 +738,17 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
             mid += 1;
         }
         let (left, right) = segments.split_at_mut(mid);
-        std::thread::scope(|scope| {
-            scope.spawn(|| Self::parallel(right, rows - left_rows, workers - left_workers, visit));
-            Self::parallel(left, left_rows, left_workers, visit);
-        });
+        budget.join(
+            || Self::parallel(left, left_rows, budget.share(left_workers), visit),
+            || {
+                Self::parallel(
+                    right,
+                    rows - left_rows,
+                    budget.share(workers - left_workers),
+                    visit,
+                )
+            },
+        );
     }
 
     /// Traverse typed slices directly so the row callback can inline inside the dense loop.
