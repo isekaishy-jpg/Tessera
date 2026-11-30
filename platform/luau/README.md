@@ -1,9 +1,10 @@
 # Tessera Luau
 
 `tessera-luau` runs one sandboxed Luau VM per module. Building the vendored Luau runtime
-requires a C++ compiler. The default `native` feature enables native code generation on
-supported hosts for scripts annotated with `--!native`. Use `Execution::Interpreter` to run
+requires a C++ compiler. The default `native` feature lets `Execution::NativeIfAvailable`
+request native code generation on supported hosts. Use `Execution::Interpreter` to run
 a module interpreted, or build with `--no-default-features` to omit the native backend.
+Module table expressions and statement blocks both honor leading Luau compiler directives.
 
 ## Update a scene
 
@@ -37,6 +38,8 @@ enum names. Entity references must be inside the selection. Unsigned 64-bit valu
 on writes. Integer assignments check range and reject fractions.
 
 ## Declare a component
+
+Initializer keys for `api.add` must be strings matching the declared field names.
 
 ```luau
 local shield = api.component("Shield", {{"hp", "u32"}, {"active", "bool"}}, "sparse")
@@ -85,10 +88,15 @@ are private. The host supplies all source text and grants all ECS access.
 Source text is limited to the smaller of 1 MiB and the configured VM heap allowance.
 The default heap allowance is 64 MiB and applies to Luau allocations. Compilation
 uses additional host memory. Compilation and module evaluation share one deadline.
-Each later host invocation receives a fresh deadline, 250 ms by default. The VM
-checks for expiration at cooperative interrupt points. Native operations can delay
-return to the host. An expired call returns an error even inside protected Lua
-calls. Ordinary errors still support pcall and xpcall.
+Each `Script` owns one VM and one sleeping watchdog thread, joined when the script drops.
+An outer call starts a deadline, 250 ms by default. Nested calls inherit the earlier
+of their own deadline and the active deadline. Expiration remains visible until the
+outer call exits, including inside protected Lua calls. Ordinary errors support
+`pcall` and `xpcall`.
+
+The VM checks for expiration at cooperative interrupt points. Synchronous native work
+can delay the return to the host. Kernel calls time the script function. Preparing
+views, gathering values and publishing the result are outside that interval.
 
 ## Verification
 

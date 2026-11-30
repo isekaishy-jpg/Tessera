@@ -59,6 +59,33 @@ pub(super) fn libraries() -> StdLib {
         | StdLib::OS
 }
 
+/// Insert the expression return after leading comments so compiler directives keep their scope.
+pub(super) fn expression(source: &str) -> String {
+    let mut body = source;
+    loop {
+        body = body.trim_start_matches([' ', '\t', '\r', '\n', '\x0b', '\x0c']);
+        let Some(comment) = body.strip_prefix("--") else {
+            break;
+        };
+        if let Some(bracket) = comment.strip_prefix('[') {
+            let rest = bracket.trim_start_matches('=');
+            if let Some(content) = rest.strip_prefix('[') {
+                let equals = &bracket[..bracket.len() - rest.len()];
+                let close = format!("]{equals}]");
+                let Some((_, tail)) = content.split_once(&close) else {
+                    break;
+                };
+                body = tail;
+                continue;
+            }
+        }
+        let end = comment.find(['\r', '\n']).unwrap_or(comment.len());
+        body = &comment[end..];
+    }
+    let header = &source[..source.len() - body.len()];
+    format!("{header}return {body}")
+}
+
 /// Prune the original tables because primitive values can share their library's methods.
 pub(super) fn configure(lua: &Lua, watchdog: &Watchdog) -> Result<Compiler> {
     let globals = lua.globals();

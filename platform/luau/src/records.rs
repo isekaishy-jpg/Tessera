@@ -72,11 +72,15 @@ impl Record {
         let RuntimeType::Struct(fields) = &self.schema.root else {
             unreachable!()
         };
-        for pair in table.pairs::<String, Value>() {
+        for pair in table.pairs::<Value, Value>() {
             let (name, value) = pair?;
+            let Value::String(name) = name else {
+                return Err(Error::runtime("initializer field name must be a string"));
+            };
+            let name = name.to_str()?;
             let field = fields
                 .iter()
-                .find(|f| f.name == name)
+                .find(|f| f.name == name.as_ref())
                 .ok_or_else(|| Error::runtime("unknown initializer field"))?;
             let out = &mut bytes[field.offset..];
             use super::values::{axes, exact, number, unsigned64};

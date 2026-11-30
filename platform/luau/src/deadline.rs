@@ -6,6 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+#[path = "../tests/boundaries/deadline.rs"]
+mod tests;
+
 /// One sleeping watchdog per VM, shared across module evaluation and all later calls.
 pub(super) struct Watchdog {
     /// Locked state serializes timer expiration, disarming, and the next invocation.
@@ -112,39 +116,65 @@ impl Watchdog {
         let end = Instant::now()
             .checked_add(timeout)
             .ok_or_else(|| Error::runtime("invalid timeout"))?;
-        {
-            *self.state.0.lock().unwrap() = State::Running(end);
+        let _scope = {
+            let mut state = self.state.0.lock().unwrap();
+            check(*state)?;
+            let parent = *state;
+            let end = match parent {
+                State::Running(active) => end.min(active),
+                State::Idle => end,
+                State::Expired | State::Closed => return Err(Error::runtime("inactive watchdog")),
+            };
+            *state = State::Running(end);
             self.state.1.notify_one();
-        }
-        let reset = Reset(self);
+            Scope {
+                watchdog: self,
+                parent,
+            }
+        };
         let result = action();
-        drop(reset);
-        if Instant::now() >= end {
-            Err(Error::runtime("script deadline exceeded"))
-        } else {
-            result
-        }
+        self.check()?;
+        result
     }
 }
 
 /// Reject elapsed deadlines even if the timer worker has yet to wake.
 fn check(state: State) -> Result<()> {
-    if matches!(state, State::Expired)
-        || matches!(state, State::Running(end) if Instant::now() >= end)
-    {
+    if state.expired() {
         return Err(Error::runtime("script deadline exceeded"));
     }
     Ok(())
 }
 
-/// Clears pending interrupts on both ordinary return and unwind.
-struct Reset<'a>(&'a Watchdog);
-impl Drop for Reset<'_> {
+impl State {
+    /// Include deadlines reached before the worker's next wakeup.
+    fn expired(self) -> bool {
+        matches!(self, State::Expired)
+            || matches!(self, State::Running(end) if Instant::now() >= end)
+    }
+}
+
+/// The Rust call stack owns the deadlines suspended by nested execution.
+struct Scope<'a> {
+    /// VM whose effective deadline is protected by this guard.
+    watchdog: &'a Watchdog,
+    /// State to resume when this invocation finishes or unwinds.
+    parent: State,
+}
+
+impl Drop for Scope<'_> {
     fn drop(&mut self) {
-        let mut state = self.0.state.0.lock().unwrap();
-        *state = State::Idle;
-        self.0.interrupt.disarm();
-        self.0.state.1.notify_one();
+        let mut state = self.watchdog.state.0.lock().unwrap();
+        *state = if matches!(self.parent, State::Idle) {
+            self.watchdog.interrupt.disarm();
+            State::Idle
+        } else if state.expired() {
+            self.watchdog.interrupt.arm();
+            State::Expired
+        } else {
+            self.parent
+        };
+        self.watchdog.state.1.notify_one();
     }
 }
 

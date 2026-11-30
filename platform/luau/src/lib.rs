@@ -94,7 +94,7 @@ impl Script {
         let _ = execution;
         let module = watchdog.run(limits.timeout, || {
             // Module text accepts both a table-valued expression and a statement block.
-            let bytecode = match compiler.compile(format!("return {source}")) {
+            let bytecode = match compiler.compile(environment::expression(source)) {
                 Err(Error::SyntaxError { .. }) => {
                     watchdog.check()?;
                     compiler.compile(source)?
