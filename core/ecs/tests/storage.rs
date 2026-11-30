@@ -27,6 +27,74 @@ impl Component for Hidden {
 }
 
 #[test]
+fn reflection_registration_is_tied_to_the_stored_component() {
+    use tessera_ecs::reflect::RegisterComponent;
+
+    #[derive(Clone, Reflect)]
+    struct Weight(u32);
+    impl Component for Weight {
+        const REFLECT: Option<RegisterComponent<Self>> = Some(RegisterComponent::AUTO);
+    }
+    #[derive(Clone, Component, Reflect)]
+    #[component(reflect)]
+    struct Speed(u32);
+
+    let mut world = World::new();
+    let pair = world.spawn((Weight(3), Speed(4))).unwrap();
+    assert_eq!(world.get::<Weight>(pair).unwrap().0, 3);
+    assert_eq!(world.get::<Speed>(pair).unwrap().0, 4);
+    assert_eq!(
+        world.reflected_component(Weight::stable_name()),
+        world.registry().find::<Weight>()
+    );
+    assert_eq!(
+        world.reflected_component(Speed::stable_name()),
+        world.registry().find::<Speed>()
+    );
+
+    let mut other = World::new();
+    let existing = other.spawn((Position(1),)).unwrap();
+    assert!(other.insert(existing, Weight(7)).unwrap().is_none());
+    assert_eq!(other.insert(existing, Weight(9)).unwrap().unwrap().0, 7);
+    assert_eq!(other.get::<Weight>(existing).unwrap().0, 9);
+    assert_eq!(other.get::<Position>(existing), Some(&Position(1)));
+}
+
+#[test]
+fn configured_shared_groups_survive_reflection_enrollment() {
+    #[derive(Clone, Component, Reflect)]
+    #[component(reflect)]
+    struct Tint(u32);
+
+    for observed in [false, true] {
+        let mut world = World::new();
+        if observed {
+            world.observe::<Tint>(On::Add, |world, row| {
+                assert!(world.shared::<u16>(row).is_some());
+                assert_eq!(world.shared::<u8>(row).unwrap().0, 7);
+            });
+        }
+        let mut writer = world.dynamic_spawner();
+        writer.group(Shared(3u16));
+        writer.group(Shared(7u8));
+        let tint = writer.key::<Tint>().unwrap();
+        let mut rows = Vec::new();
+        for i in 0..3 {
+            if i == 2 {
+                writer.group(Shared(8u16));
+            }
+            writer.write(tint, Tint(i)).unwrap();
+            rows.push(writer.spawn());
+        }
+        for (i, (row, expected)) in rows.into_iter().zip([3, 3, 8]).enumerate() {
+            assert_eq!(world.shared::<u16>(row).unwrap().0, expected);
+            assert_eq!(world.shared::<u8>(row).unwrap().0, 7);
+            assert_eq!(world.get::<Tint>(row).unwrap().0, i as u32);
+        }
+    }
+}
+
+#[test]
 fn mixed_tuples_publish_their_own_values_and_prefab_markers_before_notification() {
     let mut world = World::new();
     world.insert_resource(Vec::<(Entity, i32, bool, bool)>::new());

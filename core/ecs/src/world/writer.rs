@@ -73,8 +73,6 @@ pub struct DynamicSpawner<'a> {
     origin: crate::entity::WorldId,
     /// Compaction by an observer invalidates cached table and shared key indices.
     revision: u64,
-    /// Owned shared group values for reinterning after a callback compacts the world.
-    regroup: Vec<(usize, GroupResolver)>,
     /// One reusable typed cell per registered descriptor.
     slots: Vec<Option<Box<dyn Pending>>>,
     /// Pending descriptors in insertion order.
@@ -83,14 +81,22 @@ pub struct DynamicSpawner<'a> {
     mask: u64,
     /// Whether every dense descriptor in the current bundle fits in mask.
     small: bool,
-    /// Shared grouping for subsequently spawned rows.
-    group: Vec<(usize, usize)>,
+    /// Configured shared values in descriptor order, with their current world-local keys.
+    group: Vec<Group>,
     /// Tables for observed small signatures in this grouping.
     shapes: rustc_hash::FxHashMap<u64, u32>,
 }
 
-/// Restore an owned shared grouping value after its old table was retired.
+/// Rebind a shared value after table compaction or world replacement.
 type GroupResolver = Box<dyn Fn(&mut World) -> (usize, usize) + Send + Sync>;
+
+/// A grouping request survives invalidation of its cached indices.
+struct Group {
+    /// Current descriptor and interned key.
+    pair: (usize, usize),
+    /// Owns the value used to rebuild the key.
+    bind: GroupResolver,
+}
 
 impl World {
     /// Prepare a reusable variable-shape spawn stream.
@@ -98,7 +104,6 @@ impl World {
         DynamicSpawner {
             origin: self.id,
             revision: self.table_revision,
-            regroup: Vec::new(),
             world: self,
             slots: Vec::new(),
             active: Vec::new(),
@@ -194,24 +199,23 @@ impl DynamicSpawner<'_> {
     /// Set or replace a shared key for subsequent spawns.
     pub fn group<T: Clone + Send + Sync + Hash + Eq + 'static>(&mut self, value: Shared<T>) {
         self.refresh_group();
-        let pinned = (!self.world.observers.is_empty()).then(|| value.clone());
-        let (id, key) = self.world.intern_shared(value);
-        match self.group.binary_search_by_key(&id, |&(c, _)| c) {
-            Ok(p) if self.group[p].1 == key => return,
-            Ok(p) => self.group[p].1 = key,
-            Err(p) => self.group.insert(p, (id, key)),
+        let pair = self.world.intern_shared(value.clone());
+        let position = self.group.binary_search_by_key(&pair.0, |g| g.pair.0);
+        if position.is_ok_and(|p| self.group[p].pair == pair) {
+            return;
         }
-        if let Some(value) = pinned {
-            self.regroup.retain(|(old, _)| *old != id);
-            self.regroup.push((
-                id,
-                Box::new(move |world| world.intern_shared(value.clone())),
-            ));
-        }
+        let group = Group {
+            pair,
+            bind: Box::new(move |world| world.intern_shared(value.clone())),
+        };
         self.shapes.clear();
+        match position {
+            Ok(p) => drop(std::mem::replace(&mut self.group[p], group)),
+            Err(p) => self.group.insert(p, group),
+        }
     }
 
-    /// Rebuild just the grouping keys and table cache when an observer compacted the world.
+    /// Rebuild grouping keys and cached tables after a revision change or world replacement.
     #[inline]
     fn refresh_group(&mut self) {
         let replaced = self.origin != self.world.id;
@@ -220,13 +224,10 @@ impl DynamicSpawner<'_> {
                 self.clear();
                 self.slots.clear();
             }
-            self.group.clear();
-            for (id, bind) in &mut self.regroup {
-                let pair = bind(self.world);
-                *id = pair.0;
-                self.group.push(pair);
+            for group in &mut self.group {
+                group.pair = (group.bind)(self.world);
             }
-            self.group.sort_unstable();
+            self.group.sort_unstable_by_key(|g| g.pair.0);
             self.shapes.clear();
             self.revision = self.world.table_revision;
             self.origin = self.world.id;
@@ -260,7 +261,7 @@ impl DynamicSpawner<'_> {
                     .copied()
                     .filter(|&id| self.slots[id].as_ref().unwrap().dense())
                     .collect(),
-                shared: self.group.clone(),
+                shared: self.group.iter().map(|g| g.pair).collect(),
             };
             shape.dense.sort_unstable();
             let t = self.world.tables.resolve(shape, self.world.tick);

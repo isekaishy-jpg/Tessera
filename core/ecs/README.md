@@ -159,6 +159,11 @@ as `#[reflect(name = "game.Actor")]` survives Rust module renames. The same attr
 field or variant preserves its name across source edits. A generic field such as `Handle<A>`
 can implement reflection even when its asset type `A` has no reflected schema.
 
+A handwritten `Component` implementation can opt into the same enrollment by declaring
+`const REFLECT: Option<reflect::RegisterComponent<Self>> = Some(reflect::RegisterComponent::AUTO);`
+with `use tessera_ecs::reflect;`. The descriptor registers the component's own type in the
+world receiving the value.
+
 `world.path_handle(id, "stats.hp")` binds a checked path to the component in one world.
 `read(entity, &handle)` borrows its current leaf. `write(entity, &handle, Value::F32(20.0))`
 updates that leaf and records its change tick. Paths support tuple positions, array and list

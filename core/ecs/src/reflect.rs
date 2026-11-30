@@ -33,8 +33,39 @@ impl std::error::Error for ReflectError {}
 /// Result of a checked reflective operation.
 pub type Result<T> = std::result::Result<T, ReflectError>;
 
-/// A component derive's optional installer for world-bound reflection operations.
-pub type RegisterComponent = fn(&mut crate::World) -> Result<crate::ComponentId>;
+/// Enrolls the declared component's own reflection schema during storage preparation.
+///
+/// ```compile_fail
+/// use tessera_ecs::{Component, Reflect, reflect::RegisterComponent};
+/// #[derive(Clone, Component, Reflect)]
+/// struct Velocity(f32);
+/// #[derive(Clone)]
+/// struct Distance(f32);
+/// impl Component for Distance {
+///     const REFLECT: Option<RegisterComponent<Self>> = Some(RegisterComponent::<Velocity>::AUTO);
+/// }
+/// ```
+pub struct RegisterComponent<T> {
+    /// Only the typed constructor below supplies this operation.
+    install: fn(&mut crate::World) -> Result<crate::ComponentId>,
+    /// Invariance ties the stored operation to its exact component type.
+    marker: std::marker::PhantomData<fn(T) -> T>,
+}
+
+impl<T: crate::Component + Reflect> RegisterComponent<T> {
+    /// Use the same enrollment as an explicit call to `World::reflect::<T>()`.
+    pub const AUTO: Self = Self {
+        install: crate::World::reflect::<T>,
+        marker: std::marker::PhantomData,
+    };
+}
+
+impl<T> RegisterComponent<T> {
+    /// Install this component's schema in the world that owns its descriptor.
+    pub(crate) fn install(self, world: &mut crate::World) -> Result<crate::ComponentId> {
+        (self.install)(world)
+    }
+}
 /// Typed path read specialized to the registered root component.
 pub(crate) type FieldRead =
     for<'w> fn(&'w crate::World, Entity, usize, &[PathStep]) -> Option<Value<'w>>;

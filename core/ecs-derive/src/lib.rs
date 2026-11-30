@@ -74,8 +74,8 @@ fn component_impl(mut input: DeriveInput) -> syn::Result<Tokens> {
     let store = storage.map(|s| quote!(const STORAGE:#root::Storage=#root::Storage::#s;));
     let reflect = reflected.then(|| {
         quote!(
-            const REFLECT: ::core::option::Option<#root::reflect::RegisterComponent> =
-                ::core::option::Option::Some(#root::World::reflect::<Self>);
+            const REFLECT: ::core::option::Option<#root::reflect::RegisterComponent<Self>> =
+                ::core::option::Option::Some(#root::reflect::RegisterComponent::AUTO);
         )
     });
     Ok(quote!(impl #ig #root::Component for #name #tg #wc {#store #reflect}))

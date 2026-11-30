@@ -43,7 +43,7 @@ pub trait Component: Clone + Send + Sync + 'static {
     const REMAP: Option<EntityRemapper<Self>> = None;
 
     /// Optional field-schema installer for reflective Rust components.
-    const REFLECT: Option<crate::reflect::RegisterComponent> = None;
+    const REFLECT: Option<crate::reflect::RegisterComponent<Self>> = None;
 }
 
 /// Errors detected before applying a structural change.

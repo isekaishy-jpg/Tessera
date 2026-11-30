@@ -78,10 +78,12 @@ impl World {
     pub(super) fn prepare<T: Component>(&mut self) -> Result<usize, StorageError> {
         Self::validate_storage::<T>()?;
         let id = self.register::<T>().index as usize;
-        if let Some(install) = T::REFLECT
+        if let Some(registration) = T::REFLECT
             && !self.reflection.components.contains_key(&id)
         {
-            install(self).map_err(StorageError::Reflection)?;
+            registration
+                .install(self)
+                .map_err(StorageError::Reflection)?;
         }
         match T::STORAGE {
             Storage::Dense => self.tables.register(id, factory::<T>),
