@@ -45,10 +45,9 @@ pub(crate) fn check_code(code: vk::Result) -> Result<vk::Result> {
 /// Why a library could not be loaded (`system_library`, `Entry::load`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadError {
-    /// The system could not load the library from the system directory; `code` is the OS error
-    /// (`GetLastError`).
+    /// The system library could not be loaded or its origin could not be verified.
     Library {
-        /// OS error code.
+        /// Windows error code, including `ERROR_INVALID_DATA` for a different module path.
         code: u32,
     },
     /// The Vulkan library does not export `vkGetInstanceProcAddr`.

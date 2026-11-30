@@ -1,7 +1,6 @@
 //! Loading system libraries and looking commands up by any of their names. [`system_library`]
-//! is the one library-loading policy: bare file names only, loaded from the system directory
-//! (System32 on Windows, dependencies included), never from the program's directory, the working
-//! directory or `PATH`, and never freed. Other platforms are an extension point.
+//! accepts bare file names and verifies the loaded Windows module against the requested entry
+//! in the system directory. Accepted modules stay loaded for the life of the process.
 
 use crate::result::{LoadError, Result};
 use crate::vk;
@@ -56,84 +55,31 @@ fn bare(file: &str) -> bool {
 }
 
 #[cfg(windows)]
-mod os {
-    //! The kernel32 calls the policy uses.
+mod windows;
+#[cfg(windows)]
+use windows::load;
 
-    use core::ffi::{c_char, c_void};
-
-    /// `LOAD_LIBRARY_SEARCH_SYSTEM32`: search the system directory only, for the library and its
-    /// dependencies.
-    pub(super) const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        /// `LoadLibraryExW`.
-        #[link_name = "LoadLibraryExW"]
-        pub(super) fn load_library_ex_w(
-            name: *const u16,
-            file: *mut c_void,
-            flags: u32,
-        ) -> *mut c_void;
-        /// `GetProcAddress`.
-        #[link_name = "GetProcAddress"]
-        pub(super) fn get_proc_address(
-            module: *mut c_void,
-            name: *const c_char,
-        ) -> Option<crate::vk::PfnVoidFunction>;
-        /// `GetLastError`.
-        #[link_name = "GetLastError"]
-        pub(super) fn get_last_error() -> u32;
-    }
-}
-
-/// Loads library `file`, a bare file name, from the system directory: `LoadLibraryExW` with
-/// `LOAD_LIBRARY_SEARCH_SYSTEM32` searches System32 alone, for the library and its
-/// dependencies. A failure is an error, never a wider search. The library is never freed.
+/// Loads a bare library name by its absolute system-directory path. On Windows the returned
+/// module's file must resolve to that same entry. The system-directory search flag restricts
+/// directory searches for dependencies. Windows also applies its module reuse and redirection
+/// rules to dependencies. Accepted libraries stay loaded for the life of the process.
 ///
 /// # Errors
 ///
 /// [`LoadError::Name`] when `file` is not a bare file name (refused before anything is loaded);
-/// [`LoadError::Library`] with the OS error when the system cannot load it (126,
-/// `ERROR_MOD_NOT_FOUND`, when System32 has no such file); [`LoadError::Unsupported`] on
-/// platforms without a loader.
+/// [`LoadError::Library`] if loading or path verification fails, including error 126 for a
+/// missing module and error 13 for a different resolved file. Platforms without a loader
+/// return [`LoadError::Unsupported`].
 ///
 /// # Safety
 ///
-/// Loading a library runs its initialisation code.
+/// Loading may run library and dependency initialisation code before the handle is verified.
 pub unsafe fn system_library(file: &str) -> Result<Library, LoadError> {
     if !bare(file) {
         return Err(LoadError::Name);
     }
     // SAFETY: `file` is a bare file name; the caller accepts its initialisation code running.
     unsafe { load(file) }
-}
-
-/// [`system_library`] after the name check.
-///
-/// # Safety
-///
-/// As [`system_library`].
-#[cfg(windows)]
-unsafe fn load(file: &str) -> Result<Library, LoadError> {
-    let name: Vec<u16> = file.encode_utf16().chain([0]).collect();
-    // SAFETY: `name` is a NUL-terminated UTF-16 string, the reserved file handle is null, and
-    // the flag is a documented search flag; the caller accepts the initialisation code running.
-    let module = unsafe {
-        os::load_library_ex_w(
-            name.as_ptr(),
-            core::ptr::null_mut(),
-            os::LOAD_LIBRARY_SEARCH_SYSTEM32,
-        )
-    };
-    match NonNull::new(module) {
-        Some(module) => Ok(Library { module }),
-        None => {
-            // SAFETY: `GetLastError` has no preconditions; no other call ran since the failing
-            // one.
-            let code = unsafe { os::get_last_error() };
-            Err(LoadError::Library { code })
-        }
-    }
 }
 
 /// No loader for this platform yet.
@@ -154,7 +100,7 @@ impl Library {
         {
             // SAFETY: `module` is a loaded library that is never freed, and `name` is
             // NUL-terminated.
-            unsafe { os::get_proc_address(self.module.as_ptr(), name.as_ptr()) }
+            unsafe { windows::get_proc_address(self.module.as_ptr(), name.as_ptr()) }
         }
         #[cfg(not(windows))]
         {

@@ -16,9 +16,9 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Loads the system's Vulkan library (`vulkan-1.dll`, from the system directory alone:
-    /// [`system_library`](crate::system_library)) and the global commands. The library stays
-    /// loaded for the life of the process.
+    /// Loads the global commands from the verified system-directory entry for `vulkan-1.dll`
+    /// through [`system_library`](crate::system_library). The module stays loaded for the life
+    /// of the process.
     ///
     /// # Errors
     ///
