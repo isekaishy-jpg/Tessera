@@ -159,6 +159,13 @@ as `#[reflect(name = "game.Actor")]` survives Rust module renames. The same attr
 field or variant preserves its name across source edits. A generic field such as `Handle<A>`
 can implement reflection even when its asset type `A` has no reflected schema.
 
+Implicit field and enum variant names omit Rust's `r#` escape. Explicit
+`#[reflect(name = "...")]` strings are used verbatim. Older saved schemas with an implicit
+raw variant name still load. An exact declared variant name takes precedence during decoding.
+Generic maps infer the key bounds needed for reflection, including in recursive types. For
+custom type aliases, a type-level `#[reflect(bound = "K: tessera_ecs::Reflect + Ord")]`
+replaces inferred field predicates. The type's declared where clause still applies.
+
 A handwritten `Component` implementation can opt into the same enrollment by declaring
 `const REFLECT: Option<reflect::RegisterComponent<Self>> = Some(reflect::RegisterComponent::AUTO);`
 with `use tessera_ecs::reflect;`. The descriptor registers the component's own type in the

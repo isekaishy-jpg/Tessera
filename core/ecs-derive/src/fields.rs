@@ -23,10 +23,9 @@ impl Members {
             let name = super::wire_name(&f.attrs)?
                 .map(|n| n.value())
                 .unwrap_or_else(|| {
-                    f.ident.as_ref().map_or_else(
-                        || i.to_string(),
-                        |id| id.to_string().trim_start_matches("r#").to_owned(),
-                    )
+                    f.ident
+                        .as_ref()
+                        .map_or_else(|| i.to_string(), super::implicit_name)
                 });
             if names.contains(&name) {
                 return Err(syn::Error::new_spanned(f, "duplicate field name"));

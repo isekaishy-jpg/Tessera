@@ -15,6 +15,7 @@ pub(crate) use remap::References;
 pub(crate) use runtime::{ByteField, ByteLayout};
 pub use runtime::{RuntimeField, RuntimeSchema, RuntimeType};
 pub use scalar::{Quat, Vec3};
+pub(crate) use schema::VariantAliases;
 pub use schema::{Field, Kind, Schema, SchemaBuilder, Variant};
 pub(crate) use wire::DecodePlan;
 pub use wire::{Decoder, Encoder};
@@ -135,6 +136,14 @@ pub struct NativeField {
 /// let _ = tessera_ecs::Schema::of::<Payload<Opaque>>();
 /// ```
 pub trait Reflect: Send + Sync + 'static {
+    /// Former wire spellings of this type's variants and their current ordinals.
+    /// Used only during decoding when the saved name has no exact match.
+    fn legacy_variant_names() -> &'static [(&'static str, usize)]
+    where
+        Self: Sized,
+    {
+        &[]
+    }
     /// Stable wire name. Use a derive name override when Rust module paths may change.
     fn stable_name() -> &'static str
     where

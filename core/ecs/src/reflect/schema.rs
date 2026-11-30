@@ -71,7 +71,12 @@ pub struct SchemaBuilder {
     ids: HashMap<TypeId, usize>,
     /// Descriptions under construction.
     nodes: Vec<Kind>,
+    /// Compatibility names on the local type, kept out of the serialized schema.
+    aliases: VariantAliases,
 }
+
+/// Former variant spellings declared by the type at each target schema node.
+pub(crate) type VariantAliases = HashMap<usize, &'static [(&'static str, usize)]>;
 impl SchemaBuilder {
     /// Intern a concrete type before descending into any recursive child.
     pub fn node<T: Reflect>(&mut self) -> usize {
@@ -81,6 +86,10 @@ impl SchemaBuilder {
         }
         let id = self.nodes.len();
         self.ids.insert(ty, id);
+        let aliases = T::legacy_variant_names();
+        if !aliases.is_empty() {
+            self.aliases.insert(id, aliases);
+        }
         self.nodes.push(Kind::Bool);
         self.nodes[id] = T::describe(self);
         id
@@ -106,7 +115,7 @@ impl Schema {
     }
 
     /// Build the schema and its automatic reference plan from the same type directory.
-    pub(crate) fn planned<T: Reflect>() -> (Self, super::remap::References) {
+    pub(crate) fn planned<T: Reflect>() -> (Self, super::remap::References, VariantAliases) {
         let mut builder = SchemaBuilder::default();
         builder.node::<T>();
         let refs = super::remap::References::new(&builder.nodes, builder.ids);
@@ -115,6 +124,7 @@ impl Schema {
                 nodes: builder.nodes,
             },
             refs,
+            builder.aliases,
         )
     }
 

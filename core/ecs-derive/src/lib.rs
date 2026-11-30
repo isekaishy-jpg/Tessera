@@ -92,11 +92,29 @@ pub fn reflect(tokens: TokenStream) -> TokenStream {
 
 /// Optional stable wire name for a type, member or variant.
 fn wire_name(attrs: &[syn::Attribute]) -> syn::Result<Option<LitStr>> {
+    Ok(reflect_options(attrs, false)?.0)
+}
+
+/// Default wire spelling of a named member, independent of Rust keyword escaping.
+fn implicit_name(id: &syn::Ident) -> String {
+    id.to_string().trim_start_matches("r#").to_owned()
+}
+
+/// Parse the wire name and, at type scope, an override for inferred where predicates.
+fn reflect_options(
+    attrs: &[syn::Attribute],
+    type_scope: bool,
+) -> syn::Result<(Option<LitStr>, Option<LitStr>)> {
     let mut name = None;
+    let mut bounds = None;
     for a in attrs.iter().filter(|a| a.path().is_ident("reflect")) {
         a.parse_nested_meta(|m| {
+            if type_scope && m.path.is_ident("bound") && bounds.is_none() {
+                bounds = Some(m.value()?.parse()?);
+                return Ok(());
+            }
             if !m.path.is_ident("name") || name.is_some() {
-                return Err(m.error("expected name once"));
+                return Err(m.error("unknown or repeated reflect attribute"));
             }
             let lit: LitStr = m.value()?.parse()?;
             if lit.value().is_empty() {
@@ -106,5 +124,5 @@ fn wire_name(attrs: &[syn::Attribute]) -> syn::Result<Option<LitStr>> {
             Ok(())
         })?;
     }
-    Ok(name)
+    Ok((name, bounds))
 }

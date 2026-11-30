@@ -34,10 +34,10 @@ struct Methods {
 pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let root = ecs()?;
     let locals = Locals::new(&input.generics);
-    generics::add_bounds(&mut input, &root);
+    let (wire, bounds) = super::reflect_options(&input.attrs, true)?;
+    generics::add_bounds(&mut input, &root, bounds.as_ref())?;
     let name = &input.ident;
-    let stable = wire_name(&input.attrs)?
-        .map(|s| quote!(fn stable_name()->&'static ::core::primitive::str {#s}));
+    let stable = wire.map(|s| quote!(fn stable_name()->&'static ::core::primitive::str {#s}));
     let [builder, out, source, node, step, map] =
         locals.names(["builder", "out", "input", "node", "step", "map"]);
     let (ig, tg, wc) = input.generics.split_for_impl();
@@ -155,6 +155,7 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         return Err(syn::Error::new_spanned(data.enum_token, "empty enum"));
     }
     let mut names = Vec::new();
+    let mut legacy = Vec::new();
     let mut schemas = Vec::new();
     let mut enc = Vec::new();
     let mut dec = Vec::new();
@@ -165,7 +166,16 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
     let mut defaults = None;
     for (i, v) in data.variants.iter().enumerate() {
         let ident = &v.ident;
-        let name = wire_name(&v.attrs)?.map_or_else(|| ident.to_string(), |s| s.value());
+        let name = if let Some(explicit) = wire_name(&v.attrs)? {
+            explicit.value()
+        } else {
+            let wire = super::implicit_name(ident);
+            let previous = ident.to_string();
+            if wire != previous {
+                legacy.push(quote!((#previous, #i)));
+            }
+            wire
+        };
         if names.contains(&name) {
             return Err(syn::Error::new_spanned(ident, "duplicate variant name"));
         }
@@ -199,6 +209,15 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         }
     }
     let access = quote!(match(self,#step){#(#access,)* _=>::core::option::Option::None});
+    let aliases = (!legacy.is_empty()).then(|| {
+        quote!(
+            fn legacy_variant_names() -> &'static [
+                (&'static ::core::primitive::str, ::core::primitive::usize)
+            ] {
+                &[#(#legacy),*]
+            }
+        )
+    });
     Ok(Methods {
         native: quote!(),
         schema: quote!(#root::reflect::Kind::Enum(::std::vec![#(#schemas),*])),
@@ -214,6 +233,7 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         write: access,
         remap: quote!(match self{#(#moving),*}),
         leaf: quote!(
+            #aliases
             fn leaf(&self)->::core::option::Option<#root::Value<'_>>{match self{#(#leaves),*}}
             fn assign(&mut self,#value:#root::Value<'_>)->::core::primitive::bool{
                 let #root::Value::Enum(#key)=#value else{return false};

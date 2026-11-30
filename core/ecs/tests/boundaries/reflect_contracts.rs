@@ -26,6 +26,102 @@ struct Twig<T> {
 }
 
 #[test]
+fn nested_maps_and_recursive_keys_supply_independent_bounds() {
+    use std::collections::BTreeMap;
+    use std::hash::BuildHasherDefault;
+
+    #[derive(Reflect)]
+    struct Nested<K> {
+        selected: K,
+        entries: Vec<HashMap<K, Vec<u32>>>,
+    }
+    #[derive(Reflect)]
+    struct Trie<K> {
+        children: BTreeMap<K, Self>,
+    }
+    #[derive(Reflect)]
+    struct Hashed<K, S> {
+        children: Vec<HashMap<K, Self, S>>,
+    }
+    #[derive(Reflect)]
+    struct Tree<T> {
+        datum: T,
+        links: Vec<BTreeMap<u32, Link<T>>>,
+    }
+    #[derive(Reflect)]
+    struct Link<T> {
+        parents: Vec<Tree<T>>,
+    }
+    type Edges<K, V> = BTreeMap<K, V>;
+    #[derive(Reflect)]
+    #[reflect(bound = "K: Reflect + Ord")]
+    struct Aliased<K> {
+        children: Edges<K, Self>,
+    }
+    for schema in [
+        Schema::of::<Nested<u32>>(),
+        Schema::of::<Trie<String>>(),
+        Schema::of::<Hashed<u32, BuildHasherDefault<DefaultHasher>>>(),
+        Schema::of::<Tree<u32>>(),
+        Schema::of::<Aliased<u32>>(),
+    ] {
+        schema.validate().unwrap();
+    }
+}
+
+#[test]
+#[allow(non_camel_case_types)]
+fn raw_variant_names_load_old_scenes_and_preserve_explicit_labels() {
+    #[derive(Clone, Component, Reflect)]
+    #[reflect(name = "test.raw")]
+    enum Legacy {
+        #[reflect(name = "r#type")]
+        Old { r#match: u32 },
+    }
+    #[derive(Clone, Component, Reflect)]
+    #[reflect(name = "test.raw")]
+    enum Current {
+        r#type {
+            r#match: u32,
+        },
+        #[reflect(name = "r#kept")]
+        Kept,
+    }
+    #[derive(Clone, Component, Reflect)]
+    #[reflect(name = "test.raw")]
+    enum Exact {
+        r#type,
+        #[reflect(name = "r#type")]
+        Explicit {
+            r#match: u32,
+        },
+    }
+    let mut old = World::new();
+    old.persist::<Legacy>().unwrap();
+    let e = old.spawn((Legacy::Old { r#match: 37 },)).unwrap();
+    let bytes = old.save_scene(&[e]).unwrap();
+
+    let mut world = World::new();
+    world.persist::<Current>().unwrap();
+    let e = world.load(&bytes).unwrap()[0];
+    let id = world.reflected_component("test.raw").unwrap();
+    let field = world.path_handle(id, "type.match").unwrap();
+    assert_eq!(world.read(e, &field), Some(Value::U32(37)));
+    let variant = world.path_handle(id, "").unwrap();
+    assert_eq!(world.read(e, &variant), Some(Value::Enum("type")));
+    world.write(e, &variant, Value::Enum("r#kept")).unwrap();
+    assert_eq!(world.read(e, &variant), Some(Value::Enum("r#kept")));
+
+    let mut exact = World::new();
+    exact.persist::<Exact>().unwrap();
+    let e = exact.load(&bytes).unwrap()[0];
+    assert!(matches!(
+        exact.get::<Exact>(e),
+        Some(Exact::Explicit { r#match: 37 })
+    ));
+}
+
+#[test]
 #[allow(clippy::builtin_type_shadow, non_camel_case_types)]
 fn wrapper_fields_and_recursive_generic_payloads_determine_schema_bounds() {
     #[derive(Reflect)]

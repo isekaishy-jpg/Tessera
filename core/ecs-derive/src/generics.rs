@@ -67,11 +67,11 @@ fn flat_arguments(ty: &Type) -> bool {
     })
 }
 
-/// Associated types have their own obligations even if the owning parameter is reflected.
+/// An associated type can need more than a separately reflected direct payload.
 struct Projection<'a> {
     /// Type parameters declared by this derive input.
     parameters: &'a HashSet<Ident>,
-    /// A qualified associated type or a path rooted at a type parameter was seen.
+    /// The complete independent field must satisfy Reflect.
     found: bool,
 }
 
@@ -86,15 +86,85 @@ impl<'ast> syn::visit::Visit<'ast> for Projection<'_> {
     }
 }
 
+/// Standard reflected maps impose key constraints beyond reflection.
+fn is_map(id: &Ident) -> bool {
+    id == "HashMap" || id == "BTreeMap"
+}
+
+/// Collect key and hasher constraints without making a recursive map value an impl prerequisite.
+struct ContainerBounds<'a> {
+    /// Explicit self recursion also requires reflection on independent sibling types.
+    recursive: bool,
+    /// Name of the item whose implementation supplies the recursive edge.
+    item: &'a Ident,
+    /// Type variables from this declaration.
+    params: &'a HashSet<Ident>,
+    /// Resolved crate exporting Reflect.
+    root: &'a TokenStream,
+    /// Predicates collected for the generated implementation.
+    clause: &'a mut syn::WhereClause,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for ContainerBounds<'_> {
+    fn visit_type(&mut self, ty: &'ast Type) {
+        let tokens = ty.to_token_stream();
+        let root = self.root;
+        if self.recursive && !mentions(tokens.clone(), &|id| id == "Self" || id == self.item) {
+            if mentions(tokens, &|id| self.params.contains(id)) {
+                self.clause
+                    .predicates
+                    .push(parse_quote!(#ty: #root::Reflect));
+            }
+            return;
+        }
+        if let Type::Path(path) = ty
+            && let Some(last) = path.path.segments.last()
+        {
+            if last.ident == "Self" || last.ident == *self.item {
+                return;
+            }
+            if is_map(&last.ident)
+                && let PathArguments::AngleBracketed(args) = &last.arguments
+            {
+                let mut types = args.args.iter().filter_map(|a| match a {
+                    GenericArgument::Type(t) => Some(t),
+                    _ => None,
+                });
+                if let (Some(key), Some(value)) = (types.next(), types.next()) {
+                    let extra = if last.ident == "HashMap" {
+                        parse_quote!(#key: ::core::cmp::Eq + ::core::hash::Hash)
+                    } else {
+                        parse_quote!(#key: ::core::cmp::Ord)
+                    };
+                    self.clause.predicates.push(extra);
+                    self.visit_type(key);
+                    self.visit_type(value);
+                    if let Some(hasher) = types.next() {
+                        self.clause.predicates.push(parse_quote!(#hasher:
+                            ::core::hash::BuildHasher + ::core::default::Default
+                            + ::core::marker::Send + ::core::marker::Sync + 'static));
+                    }
+                    return;
+                }
+            }
+        }
+        syn::visit::visit_type(self, ty);
+    }
+}
+
 /// Infer reflection on generic fields. A recursive field uses the impl we are defining.
-pub(super) fn add_bounds(input: &mut DeriveInput, root: &TokenStream) {
+pub(super) fn add_bounds(
+    input: &mut DeriveInput,
+    root: &TokenStream,
+    explicit: Option<&syn::LitStr>,
+) -> syn::Result<()> {
     let params: HashSet<_> = input
         .generics
         .type_params()
         .map(|p| p.ident.clone())
         .collect();
-    if params.is_empty() && input.generics.lifetimes().next().is_none() {
-        return;
+    if params.is_empty() && input.generics.lifetimes().next().is_none() && explicit.is_none() {
+        return Ok(());
     }
     let fields: Vec<_> = match &input.data {
         Data::Struct(data) => data.fields.iter().map(|f| &f.ty).collect(),
@@ -104,7 +174,7 @@ pub(super) fn add_bounds(input: &mut DeriveInput, root: &TokenStream) {
             .flat_map(|v| &v.fields)
             .map(|f| &f.ty)
             .collect(),
-        Data::Union(_) => return,
+        Data::Union(_) => return Ok(()),
     };
     let direct: HashSet<_> = fields
         .iter()
@@ -119,11 +189,17 @@ pub(super) fn add_bounds(input: &mut DeriveInput, root: &TokenStream) {
     bounds
         .predicates
         .push(parse_quote!(Self: ::core::marker::Send + ::core::marker::Sync + 'static));
+    if let Some(explicit) = explicit {
+        let predicates = explicit.parse_with(
+            syn::punctuated::Punctuated::<syn::WherePredicate, syn::Token![,]>::parse_terminated,
+        )?;
+        bounds.predicates.extend(predicates);
+        return Ok(());
+    }
     for ty in fields {
         let tokens = ty.to_token_stream();
-        if !mentions(tokens.clone(), &|id| params.contains(id))
-            || mentions(tokens.clone(), &|id| id == "Self" || id == item)
-        {
+        let recursive = mentions(tokens.clone(), &|id| id == "Self" || id == item);
+        if !recursive && !mentions(tokens.clone(), &|id| params.contains(id)) {
             continue;
         }
         // A direct payload already has to implement Reflect. Using an indirect recursive
@@ -134,12 +210,23 @@ pub(super) fn add_bounds(input: &mut DeriveInput, root: &TokenStream) {
             found: false,
         };
         syn::visit::Visit::visit_type(&mut projection, ty);
-        if plain
-            || projection.found
-            || flat_arguments(ty)
-            || mentions(tokens, &|id| params.contains(id) && !direct.contains(id))
+        if !recursive
+            && (plain
+                || projection.found
+                || flat_arguments(ty)
+                || mentions(tokens, &|id| params.contains(id) && !direct.contains(id)))
         {
             bounds.predicates.push(parse_quote!(#ty: #root::Reflect));
+        } else {
+            let mut visitor = ContainerBounds {
+                recursive,
+                item,
+                params: &params,
+                root,
+                clause: bounds,
+            };
+            syn::visit::Visit::visit_type(&mut visitor, ty);
         }
     }
+    Ok(())
 }

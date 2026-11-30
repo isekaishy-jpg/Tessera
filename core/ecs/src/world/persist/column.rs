@@ -42,7 +42,10 @@ impl<T: Component> Pending for Column<T> {
 }
 
 /// Bind the generic functions for one stored type.
-pub(super) fn component<T: Reflect + Component>(schema: Arc<Schema>) -> Codec {
+pub(super) fn component<T: Reflect + Component>(
+    schema: Arc<Schema>,
+    aliases: crate::reflect::VariantAliases,
+) -> Codec {
     let tag = match T::STORAGE {
         Storage::Dense => 0,
         Storage::Sparse => 1,
@@ -53,6 +56,7 @@ pub(super) fn component<T: Reflect + Component>(schema: Arc<Schema>) -> Codec {
         ty: TypeId::of::<T>(),
         tag,
         schema,
+        aliases,
         save: save_column::<T>,
         stage: stage_column::<T>,
     }
@@ -110,7 +114,7 @@ impl<T: Reflect> Pending for Singleton<T> {
 }
 /// Bind a singleton using the same logical value schema as a component.
 pub(super) fn resource<T: Reflect>() -> Codec {
-    let (schema, refs) = Schema::planned::<T>();
+    let (schema, refs, aliases) = Schema::planned::<T>();
     let resource_map = refs.contains::<T>().then(|| -> super::ResourceMap {
         Arc::new(move |v, map| v.downcast_mut::<T>().unwrap().remap_with(&refs.bind(map)))
     });
@@ -119,6 +123,7 @@ pub(super) fn resource<T: Reflect>() -> Codec {
         ty: TypeId::of::<T>(),
         tag: 3,
         schema: Arc::new(schema),
+        aliases,
         save: |w, _, out| match w.resource::<T>() {
             Some(value) => {
                 value.encode(out)?;

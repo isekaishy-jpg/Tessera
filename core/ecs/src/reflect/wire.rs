@@ -1,5 +1,5 @@
 //! Schema matching and checked little-endian values.
-use super::{Field, Kind, Reflect, Result, Schema, error};
+use super::{Field, Kind, Reflect, Result, Schema, Variant, VariantAliases, error};
 use crate::{Entity, Uid};
 use std::collections::HashMap;
 
@@ -35,20 +35,54 @@ pub(crate) struct DecodePlan {
 }
 impl DecodePlan {
     /// Validate source and destination before compiling an evolution plan.
-    pub(crate) fn new(source: Schema, target: &Schema) -> Result<Self> {
+    pub(crate) fn new(source: Schema, target: &Schema, aliases: &VariantAliases) -> Result<Self> {
         source.validate()?;
         target.validate()?;
         let mut nodes = Vec::new();
         let mut known = HashMap::new();
-        build(&source, target, 0, 0, &mut nodes, &mut known, 0)?;
+        let target = Target {
+            schema: target,
+            aliases,
+        };
+        build(&source, &target, 0, 0, &mut nodes, &mut known, 0)?;
         Ok(Self { source, nodes })
+    }
+}
+
+/// Registered schema and the read aliases supplied by its Rust types.
+struct Target<'a> {
+    /// Canonical local wire names.
+    schema: &'a Schema,
+    /// Former names indexed by target schema node.
+    aliases: &'a VariantAliases,
+}
+
+impl Target<'_> {
+    /// Prefer exact names on both sides before consulting local read aliases.
+    fn variant(
+        &self,
+        node: usize,
+        name: &str,
+        source: &[Variant],
+        local: &[Variant],
+    ) -> Option<usize> {
+        if let Some(i) = local.iter().position(|v| v.name == name) {
+            return Some(i);
+        }
+        let (_, i) = self
+            .aliases
+            .get(&node)?
+            .iter()
+            .find(|(old, _)| *old == name)?;
+        let target = local.get(*i)?;
+        (!source.iter().any(|v| v.name == target.name)).then_some(*i)
     }
 }
 
 /// Bind a source/target pair once, including back references through variable-size containers.
 fn build(
     src: &Schema,
-    dst: &Schema,
+    dst: &Target<'_>,
     s: usize,
     d: usize,
     nodes: &mut Vec<Mapping>,
@@ -78,15 +112,13 @@ fn build(
             })
             .collect()
     };
-    let value = match (&src.nodes[s], &dst.nodes[d]) {
+    let value = match (&src.nodes[s], &dst.schema.nodes[d]) {
         (Kind::Struct(a), Kind::Struct(b)) => Mapping::Struct(fields(a, b)?),
         (Kind::Enum(a), Kind::Enum(b)) => Mapping::Enum(
             a.iter()
                 .map(|v| {
-                    b.iter()
-                        .enumerate()
-                        .find(|(_, t)| t.name == v.name)
-                        .map(|(index, t)| Ok((index, fields(&v.fields, &t.fields)?)))
+                    dst.variant(d, &v.name, a, b)
+                        .map(|index| Ok((index, fields(&v.fields, &b[index].fields)?)))
                         .transpose()
                 })
                 .collect::<Result<_>>()?,

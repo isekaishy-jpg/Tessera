@@ -13,7 +13,7 @@ impl World {
         if self.has_codec::<T>(Role::Shared)? {
             return Ok(());
         }
-        let (schema, refs) = Schema::planned::<T>();
+        let (schema, refs, aliases) = Schema::planned::<T>();
         schema.validate()?;
         let id = self.register::<Shared<T>>().index as usize;
         self.reflection.shared.insert(id, T::stable_name().into());
@@ -32,6 +32,7 @@ impl World {
                 ty: TypeId::of::<T>(),
                 tag: 4,
                 schema: Arc::new(schema),
+                aliases,
                 save: save::<T>,
                 stage: stage::<T>,
             },

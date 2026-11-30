@@ -17,6 +17,8 @@ pub(super) struct Descriptor {
     pub(super) name: String,
     /// Pinned logical schema for compiled paths.
     pub(super) schema: Arc<Schema>,
+    /// Previous enum names accepted when this component is persisted.
+    pub(super) aliases: crate::reflect::VariantAliases,
     /// Operations matching the component's storage representation.
     access: Access,
 }
@@ -114,7 +116,7 @@ impl World {
                 .filter(|id| id.index as usize == previous)
                 .ok_or_else(|| error(format!("reflection name already registered: {name}")));
         }
-        let (schema, refs) = Schema::planned::<T>();
+        let (schema, refs, aliases) = Schema::planned::<T>();
         schema.validate()?;
         let id = self.register::<T>();
         if T::REMAP.is_some() {
@@ -140,6 +142,7 @@ impl World {
             Descriptor {
                 name: name.to_owned(),
                 schema: Arc::new(schema),
+                aliases,
                 access: Access::Typed(read::<T>, set::<T>),
             },
         );
@@ -222,6 +225,7 @@ impl World {
             Descriptor {
                 name: name.to_owned(),
                 schema: Arc::new(layout.schema.clone()),
+                aliases: Default::default(),
                 access: Access::Bytes(layout),
             },
         );

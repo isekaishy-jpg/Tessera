@@ -64,6 +64,8 @@ pub(super) struct Codec {
     tag: u8,
     /// Logical definition pinned independently of world storage.
     schema: Arc<Schema>,
+    /// Local read aliases, mapped by target node.
+    aliases: crate::reflect::VariantAliases,
     /// Serialize through shared typed borrows.
     save: Save,
     /// Initialize values into staging.
@@ -93,12 +95,10 @@ impl World {
         let id = self.reflect::<T>()?;
         self.prepare_writable::<T>()
             .map_err(|e| error(e.to_string()))?;
-        let schema = self.reflection.components[&(id.index as usize)]
-            .schema
-            .clone();
+        let descriptor = &self.reflection.components[&(id.index as usize)];
         self.reflection.codecs.insert(
             (Role::Component, T::stable_name().into()),
-            column::component::<T>(schema),
+            column::component::<T>(descriptor.schema.clone(), descriptor.aliases.clone()),
         );
         self.single_transfer = None;
         Ok(())
@@ -271,7 +271,7 @@ impl World {
                 return Err(error("conflicting section"));
             }
             let source = file.schema()?;
-            let plan = DecodePlan::new(source, &codec.schema)?;
+            let plan = DecodePlan::new(source, &codec.schema, &codec.aliases)?;
             let records = file.count()?;
             let mut input = Decoder::new(file.blob()?, &plan, &resolve, self);
             columns.push((codec.stage)(n, records, &mut input)?);

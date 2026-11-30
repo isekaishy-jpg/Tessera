@@ -79,7 +79,7 @@ pub struct EntityMapper<'a> {
 impl EntityMapper<'_> {
     /// Apply a standalone translation. World registrations reuse their compiled plan.
     pub fn apply<T: Reflect>(value: &mut T, map: &dyn Fn(Entity) -> Entity) {
-        let (_, references) = Schema::planned::<T>();
+        let (_, references, _) = Schema::planned::<T>();
         references.bind(map).visit(value);
     }
 
