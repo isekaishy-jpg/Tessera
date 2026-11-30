@@ -1,5 +1,9 @@
 //! Sandboxed Luau modules operating on explicitly selected Tessera entities and columns.
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 pub use mlua::{Error, Result};
 use mlua::{Function, Lua, LuaOptions, Table, chunk::ChunkMode};
@@ -73,6 +77,8 @@ pub struct Script {
     watchdog: deadline::Watchdog,
     /// Budget restored on entry to the host API.
     limits: ScriptLimits,
+    /// Optional exact kernel frames across all kernels using this VM.
+    frames: RefCell<kernel::Frames>,
 }
 
 impl Script {
@@ -117,6 +123,7 @@ impl Script {
             next: Cell::new(1),
             watchdog,
             limits,
+            frames: RefCell::default(),
         })
     }
 

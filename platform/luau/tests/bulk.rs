@@ -23,6 +23,74 @@ impl Component for Managed {
 }
 
 #[test]
+fn frame_admission_reclaims_across_kernels_and_preserves_script_owned_buffers() {
+    let module = r#"
+        local prior
+        return {
+            keep = function(v, n)
+                local data = v[1].data
+                assert(buffer.len(data) == 4*n)
+                if not prior then prior = data end
+            end,
+            check = function(v, n)
+                assert(buffer.len(v[1].data) == 4*n and v[1].data ~= prior)
+                assert(buffer.len(prior) == 800000 and buffer.readu32(prior, 0) == 7)
+            end,
+        }
+    "#;
+    let mut w = World::new();
+    let id = w.reflect::<Delta>().unwrap();
+    let field = Field::<Delta>::new(&w, &w.path_handle(id, "0").unwrap()).unwrap();
+    let script = Script::new(
+        module,
+        Execution::Interpreter,
+        ScriptLimits {
+            memory_bytes: 2 << 20,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut keep = script.kernel("keep", &w).unwrap();
+    let mut check = script.kernel("check", &w).unwrap();
+    let rows = vec![Delta(7); 200_004];
+    keep.columns(&mut [field.column(&rows[..200_000])]).unwrap();
+    for n in [200_000, 200_001, 200_002, 200_003, 200_004] {
+        check.columns(&mut [field.column(&rows[..n])]).unwrap();
+    }
+    // Either buffer fits alongside the retained alias, but the two together cannot.
+    let slice = &rows[..170_000];
+    let error = check
+        .columns(&mut [field.column(slice), field.column(slice)])
+        .unwrap_err();
+    assert!(
+        matches!(error, tessera_luau::Error::MemoryError(_)),
+        "{error}"
+    );
+    check.columns(&mut [field.column(&rows[..1])]).unwrap();
+}
+
+#[test]
+fn five_small_shapes_reuse_their_exact_frames() {
+    let module = r#"
+        local seen = {}
+        return { run = function(v,n)
+            assert(buffer.len(v[1].data) == 4*n)
+            if seen[n] then assert(seen[n] == v) end
+            seen[n] = v
+        end }
+    "#;
+    let mut w = World::new();
+    let id = w.reflect::<Delta>().unwrap();
+    let field = Field::<Delta>::new(&w, &w.path_handle(id, "0").unwrap()).unwrap();
+    let script = Script::new(module, Execution::Interpreter, ScriptLimits::default()).unwrap();
+    let mut kernel = script.kernel("run", &w).unwrap();
+    let rows = [Delta(3); 5];
+    for n in (1..=5).cycle().take(10) {
+        kernel.columns(&mut [field.column(&rows[..n])]).unwrap();
+    }
+}
+
+#[test]
 fn rejected_selection_preserves_retained_buffers_and_world_ownership() {
     let mut world = World::new();
     let managed = world.reflect::<Managed>().unwrap();

@@ -75,8 +75,12 @@ world to update the newly selected owners with that kernel.
 
 Buffer writes reach ECS storage only after a successful kernel invocation. Input buffer edits
 are discarded. Each physical group is a separate invocation. Ordinary scalar edits take
-effect immediately. VM buffers are reused for matching shapes and always have the exact
-granted length.
+effect immediately. Buffers always have the exact granted length. A VM reuses up to eight
+recent frames across its kernels, matching the kernel, field layout and row count. Optional
+buffer payloads together use at most half the configured VM heap limit. Larger grants may
+run without being cached. Under memory pressure the host releases optional frames and runs
+the collector before retrying frame construction. Buffers retained by Luau code remain live
+and count against the VM limit.
 
 ## Module capabilities and limits
 

@@ -1,7 +1,7 @@
 //! Persistent VM-owned buffers for selected fields and whole ECS query columns.
-use std::io::Read;
+use std::{collections::VecDeque, io::Read, rc::Rc};
 
-use mlua::{Buffer, Error, Function, Result, Table};
+use mlua::{Buffer, Error, Function, Lua, Result, Table};
 use tessera_ecs::{World, WorldId};
 
 use super::{Column, PackedField, Scene, Script, bulk::Layout};
@@ -14,14 +14,18 @@ pub struct Kernel<'s> {
     world: WorldId,
     /// The module entry accepting (views, count).
     function: Function,
-    /// Recent table shapes, ordered by last use.
-    cache: Vec<Frame>,
+    /// Distinguishes grants even between kernels for the same module and world.
+    owner: Rc<()>,
     /// Stages the entire packed selection before refreshing VM-visible buffers.
     scratch: Vec<u8>,
 }
 
 /// One exact shape of VM grants. Smaller calls never see stale tail bytes.
 struct Frame {
+    /// Only this kernel may refresh data previously exposed to its script.
+    owner: Rc<()>,
+    /// Total buffer payload charged to the optional cache.
+    bytes: usize,
     /// Descriptor ordering and physical field positions.
     layouts: Vec<Layout>,
     /// Fixed row count.
@@ -32,6 +36,36 @@ struct Frame {
     buffers: Vec<Buffer>,
 }
 
+/// VM-wide least-recently-used grant frames. Active invocations hold their own reference.
+#[derive(Default)]
+pub(super) struct Frames {
+    /// Oldest optional frame first.
+    recent: VecDeque<Rc<Frame>>,
+}
+
+impl Frames {
+    /// Reuse only an exact row count and descriptor sequence from this kernel.
+    fn find(&mut self, owner: &Rc<()>, layouts: &[Layout], count: usize) -> Option<Rc<Frame>> {
+        let i = self.recent.iter().position(|f| {
+            Rc::ptr_eq(&f.owner, owner) && f.count == count && f.layouts == layouts
+        })?;
+        let frame = self.recent.remove(i).unwrap();
+        self.recent.push_back(frame.clone());
+        Some(frame)
+    }
+
+    /// Bound cached payload separately from the VM allocator's total charge.
+    fn reserve(&mut self, bytes: usize, budget: usize) {
+        let mut retained: usize = self.recent.iter().map(|frame| frame.bytes).sum();
+        while self.recent.len() >= 8 || retained.saturating_add(bytes) > budget {
+            let Some(old) = self.recent.pop_front() else {
+                break;
+            };
+            retained -= old.bytes;
+        }
+    }
+}
+
 impl Script {
     /// Bind a named batch function to the world from which its inputs will be drawn.
     pub fn kernel(&self, name: &str, world: &World) -> Result<Kernel<'_>> {
@@ -39,37 +73,83 @@ impl Script {
             function: self.entry(name)?,
             script: self,
             world: world.id(),
-            cache: Vec::new(),
+            owner: Rc::new(()),
             scratch: Vec::new(),
         })
+    }
+
+    /// Relinquish optional roots before collecting. Script-held aliases remain live.
+    fn reclaim_frames(&self) -> Result<()> {
+        self.frames.borrow_mut().recent.clear();
+        self.lua.gc_collect()
+    }
+}
+
+impl Drop for Kernel<'_> {
+    fn drop(&mut self) {
+        self.script
+            .frames
+            .borrow_mut()
+            .recent
+            .retain(|f| !Rc::ptr_eq(&f.owner, &self.owner));
     }
 }
 
 impl Kernel<'_> {
     /// Validate row extents and acquire persistent buffers for this exact set of layouts.
-    fn prepare(&mut self, layouts: Vec<Layout>, count: usize) -> Result<()> {
+    fn prepare(&self, layouts: Vec<Layout>, count: usize) -> Result<Rc<Frame>> {
         if layouts.is_empty() || layouts.len() > 64 {
             return Err(Error::runtime("expected one to 64 kernel views"));
         }
         let total = layouts.iter().try_fold(0usize, |sum, l| {
             l.stride.checked_mul(count).and_then(|v| sum.checked_add(v))
         });
-        if total.is_none_or(|n| n > self.script.limits.memory_bytes) {
-            return Err(Error::runtime("kernel views exceed script memory limit"));
-        }
-        if let Some(i) = self
-            .cache
-            .iter()
-            .position(|f| f.count == count && f.layouts == layouts)
+        let limit = self.script.limits.memory_bytes;
+        let bytes = total
+            .filter(|&n| n <= limit)
+            .ok_or_else(|| Error::runtime("kernel views exceed script memory limit"))?;
+        if let Some(frame) = self
+            .script
+            .frames
+            .borrow_mut()
+            .find(&self.owner, &layouts, count)
         {
-            let frame = self.cache.remove(i);
-            self.cache.push(frame);
-            return Ok(());
+            return Ok(frame);
         }
-        if self.cache.len() == 4 {
-            self.cache.remove(0);
-        }
+        // Leave half of the heap for the module, VM metadata and construction overlap.
+        let budget = limit / 2;
+        self.script.frames.borrow_mut().reserve(bytes, budget);
         let lua = &self.script.lua;
+        if lua.used_memory().saturating_add(bytes) >= limit {
+            self.script.reclaim_frames()?;
+        }
+        let (views, buffers) = match Self::allocate(lua, &layouts, count) {
+            Err(Error::MemoryError(_)) => {
+                // The failed constructor has released every partial table and buffer.
+                self.script.reclaim_frames()?;
+                Self::allocate(lua, &layouts, count)?
+            }
+            result => result?,
+        };
+        let frame = Rc::new(Frame {
+            owner: self.owner.clone(),
+            bytes,
+            layouts,
+            count,
+            views,
+            buffers,
+        });
+        if bytes <= budget {
+            let mut cache = self.script.frames.borrow_mut();
+            // Collection during allocation may have run a finalizer with other VM work.
+            cache.reserve(bytes, budget);
+            cache.recent.push_back(frame.clone());
+        }
+        Ok(frame)
+    }
+
+    /// Build one complete set of grants before publishing it in the cache or invoking Lua.
+    fn allocate(lua: &Lua, layouts: &[Layout], count: usize) -> Result<(Table, Vec<Buffer>)> {
         let views = lua.create_table_with_capacity(layouts.len(), 0)?;
         let mut buffers = Vec::with_capacity(layouts.len());
         for (i, l) in layouts.iter().enumerate() {
@@ -84,13 +164,7 @@ impl Kernel<'_> {
             buffers.push(data);
         }
         views.set_readonly(true);
-        self.cache.push(Frame {
-            layouts,
-            count,
-            views,
-            buffers,
-        });
-        Ok(())
+        Ok((views, buffers))
     }
 
     /// Gather selected leaves, execute one Luau call and publish writable leaves on success.
@@ -127,8 +201,7 @@ impl Kernel<'_> {
             })
             .collect();
         let rows = &scene.entities;
-        self.prepare(layouts, rows.len())?;
-        let frame = self.cache.last().unwrap();
+        let frame = self.prepare(layouts, rows.len())?;
         self.scratch
             .resize(frame.buffers.iter().map(Buffer::len).sum(), 0);
         let mut remaining = self.scratch.as_mut_slice();
@@ -172,8 +245,7 @@ impl Kernel<'_> {
         {
             return Err(Error::runtime("foreign column or mismatched row counts"));
         }
-        self.prepare(columns.iter().map(|c| c.layout).collect(), count)?;
-        let frame = self.cache.last().unwrap();
+        let frame = self.prepare(columns.iter().map(|c| c.layout).collect(), count)?;
         for (c, buffer) in columns.iter().zip(&frame.buffers) {
             buffer.write_bytes(0, c.data.bytes());
         }
