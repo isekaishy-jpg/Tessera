@@ -10,6 +10,9 @@ use core::ptr;
 use std::panic::{self, AssertUnwindSafe};
 use tessera_vk::{Device, DeviceTable, Entry, EntryTable, Instance, InstanceTable, vk};
 
+#[path = "wrappers/dispatch.rs"]
+mod dispatch;
+
 thread_local! {
     /// Calls the current mock received.
     static CALLS: Cell<u32> = const { Cell::new(0) };
@@ -493,11 +496,23 @@ unsafe extern "system" fn device_proc_addr(
 ) -> Option<vk::PfnVoidFunction> {
     // SAFETY: the table loader passes NUL-terminated names.
     let name = unsafe { CStr::from_ptr(name) };
-    (name == c"vkCmdDrawIndirectCountKHR").then_some(void as vk::PfnVoidFunction)
+    // SAFETY: the table restores the exact draw command signature before use.
+    (name == c"vkCmdDrawIndirectCountKHR").then(|| unsafe {
+        core::mem::transmute::<vk::PfnCmdDrawIndirectCountKHR, vk::PfnVoidFunction>(draw_count)
+    })
 }
 
-/// A command that does nothing, for the table to hold.
-unsafe extern "system" fn void() {}
+/// The table only needs to resolve this draw command.
+unsafe extern "system" fn draw_count(
+    _: vk::CommandBuffer,
+    _: vk::Buffer,
+    _: vk::DeviceSize,
+    _: vk::Buffer,
+    _: vk::DeviceSize,
+    _: u32,
+    _: u32,
+) {
+}
 
 #[test]
 fn device_commands_load_through_the_instance_with_alias_fallback() {
@@ -509,7 +524,13 @@ fn device_commands_load_through_the_instance_with_alias_fallback() {
         },
     );
     // SAFETY: the mock returns a function only for the alias name.
-    let d = unsafe { Device::load(&instance, vk::Device::from_raw(token(2))) };
+    let d = unsafe {
+        Device::load(
+            &instance,
+            vk::Device::from_raw(token(2)),
+            &[c"VK_KHR_draw_indirect_count"],
+        )
+    };
     assert!(
         d.table().cmd_draw_indirect_count.is_some(),
         "loaded by its KHR alias"

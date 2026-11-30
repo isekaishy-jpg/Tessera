@@ -16,6 +16,8 @@ pub struct Instance {
     handle: vk::Instance,
     /// Its instance and physical-device commands.
     table: InstanceTable,
+    /// Requested instance version and enabled instance extensions, inherited by devices.
+    caps: crate::Capabilities,
 }
 
 impl Instance {
@@ -23,18 +25,22 @@ impl Instance {
     ///
     /// # Safety
     ///
-    /// `instance` must be a live instance created through `entry`'s loader.
+    /// `instance` must be a live instance created through `entry`'s loader with `caps`.
     ///
     /// # Panics
     ///
     /// When `entry` has no `vkGetInstanceProcAddr`.
-    pub unsafe fn load(entry: &Entry, instance: vk::Instance) -> Instance {
+    pub unsafe fn load(
+        entry: &Entry,
+        instance: vk::Instance,
+        caps: crate::Capabilities,
+    ) -> Instance {
         let get = crate::loaded(
             entry.table().get_instance_proc_addr,
             "vkGetInstanceProcAddr",
         );
         // SAFETY: the caller guarantees `instance` was created through `get`'s loader.
-        unsafe { Instance::load_with(get, instance) }
+        unsafe { Instance::load_with(get, instance, caps) }
     }
 
     /// Loads the instance commands of `instance` through `get`.
@@ -46,6 +52,7 @@ impl Instance {
     pub(crate) unsafe fn load_with(
         get: vk::PfnGetInstanceProcAddr,
         instance: vk::Instance,
+        caps: crate::Capabilities,
     ) -> Instance {
         let load = |name: &CStr| {
             // SAFETY: `get` is the loader's `vkGetInstanceProcAddr`, `instance` is live and
@@ -53,16 +60,35 @@ impl Instance {
             unsafe { get(instance, name.as_ptr()) }
         };
         // SAFETY: `load` returns an instance command of `instance` or null.
-        let table = unsafe { InstanceTable::load(load) };
-        Instance {
-            handle: instance,
+        let table = unsafe { InstanceTable::load_for(&caps, load) };
+        Instance::from_parts_with(instance, table, caps)
+    }
+
+    /// Wrap a caller-built table with Vulkan 1.0 and no enabled extensions for child devices.
+    pub fn from_parts(handle: vk::Instance, table: InstanceTable) -> Instance {
+        Self::from_parts_with(
+            handle,
             table,
+            crate::Capabilities::new(vk::API_VERSION_1_0, &[]),
+        )
+    }
+
+    /// Wrap a caller-built table with the creation capabilities used when loading child devices.
+    pub fn from_parts_with(
+        handle: vk::Instance,
+        table: InstanceTable,
+        caps: crate::Capabilities,
+    ) -> Instance {
+        Instance {
+            handle,
+            table,
+            caps,
         }
     }
 
-    /// An `Instance` over a handle and a table built by the caller (tests, custom loaders).
-    pub fn from_parts(handle: vk::Instance, table: InstanceTable) -> Instance {
-        Instance { handle, table }
+    /// Capabilities inherited by child device dispatch tables.
+    pub(crate) fn capabilities(&self) -> &crate::Capabilities {
+        &self.caps
     }
 
     /// The `VkInstance`.
@@ -113,6 +139,14 @@ impl Instance {
         let f = crate::loaded(self.table.create_device, "vkCreateDevice");
         // Taken before the device exists: a missing loader must not leave a device nobody holds.
         let get = crate::loaded(self.table.get_device_proc_addr, "vkGetDeviceProcAddr");
+        let mut caps = self.caps.clone();
+        // SAFETY: valid device creation supplies the counted extension names.
+        unsafe {
+            caps.include_raw(
+                create_info.pp_enabled_extension_names,
+                create_info.enabled_extension_count,
+            )
+        };
         let mut device = vk::Device::null();
         // SAFETY: the caller upholds the valid usage; every pointer comes from a live reference
         // or local.
@@ -127,7 +161,7 @@ impl Instance {
         result::check(code)?;
         // SAFETY: `device` was just created from this instance, whose `vkGetDeviceProcAddr` is
         // `get`.
-        Ok(unsafe { Device::load_with(get, device) })
+        Ok(unsafe { Device::load_with(get, device, &caps) })
     }
 }
 

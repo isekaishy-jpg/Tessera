@@ -95,7 +95,13 @@ Every wrapper is an `unsafe fn` on the dispatch object of its first parameter (`
 
 `VkBool32` is `bool` wherever it is one value: by-value parameters (`wait_for_fences(fences, true, timeout)`), returned values (`get_physical_device_surface_support_khr` → `Result<bool>`) and struct setters. Slices and struct fields keep `vk::Bool32`.
 
-A command a table does not hold panics with its C name. `create_instance` and `create_device` also need the `vkGetInstanceProcAddr` or `vkGetDeviceProcAddr` that loads the new object's table, and check it before they create anything. Tables load each command by its name, then its aliases (KHR, EXT, vendor) in registry order.
+A command a table does not hold panics with its C name. `create_instance` and `create_device` check for the proc-address function before creating each object. They retain the requested API version and enabled extension names for table loading. A promoted command first tries the core spelling if the application requested its API version, then eligible extension aliases in registry order. For example, a Vulkan 1.2 application enabling `VK_KHR_synchronization2` loads `vkCmdPipelineBarrier2KHR` even when the loader exports both spellings. The instance resolver reports physical-device extension commands available before device creation. Device-level commands, including those from the enabled instance extension `VK_EXT_debug_utils`, use the device resolver.
+
+For externally created handles, pass `Capabilities::new(api_version, &instance_extensions)` to `Instance::load` and the enabled device extension names to `Device::load`. A hand-built instance table can pass its creation capabilities to `Instance::from_parts_with`. The shorter `from_parts` uses Vulkan 1.0 with no instance extensions. Use `InstanceTable::load_for` or `DeviceTable::load_for` with the object's full capabilities when providing a resolver. The unsafe raw table `load` requires the resolver itself to return only callable spellings.
+
+### Nested output buffers
+
+`get_pipeline_executable_internal_representations_khr` returns one descriptor per representation with its required `data_size`. To retrieve the bytes, allocate a buffer of that size for each descriptor, set its public `p_data` to the buffer and `data_size` to its capacity, then pass the descriptors to `get_pipeline_executable_internal_representations_khr_into`. Keep all buffers live and stationary through the call. If the initial vector is empty, there is nothing to fill. On `INCOMPLETE`, repeat the size query and allocate for the new sizes. On success use the returned descriptor count and each written `data_size`.
 
 ## Struct setters
 

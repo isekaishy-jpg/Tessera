@@ -67,7 +67,7 @@ impl crate::Entry {
     ///
     /// Provided by Vulkan 1.0.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -111,7 +111,7 @@ impl crate::Entry {
     ///
     /// Provided by Vulkan 1.0.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_LAYER_NOT_PRESENT`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -171,7 +171,7 @@ impl crate::Instance {
     ///
     /// Provided by Vulkan 1.0.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -480,7 +480,7 @@ impl crate::Instance {
     ///
     /// Deprecated by Vulkan 1.0.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -531,7 +531,7 @@ impl crate::Instance {
     ///
     /// Provided by Vulkan 1.0.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_LAYER_NOT_PRESENT`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -658,7 +658,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_display`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -712,7 +712,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_display`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -764,7 +764,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_display`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -824,7 +824,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_display`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -1110,7 +1110,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_surface`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_SURFACE_LOST_KHR`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -1171,7 +1171,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_surface`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_SURFACE_LOST_KHR`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -2137,7 +2137,7 @@ impl crate::Instance {
     ///
     /// Provided by Vulkan 1.1.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -2201,7 +2201,7 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::enumerate_physical_device_groups_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -2294,7 +2294,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_swapchain`, `VK_KHR_device_group`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`. Externally
     /// synchronized: `surface` (surface).
     ///
@@ -2418,7 +2418,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_get_surface_capabilities2`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_SURFACE_LOST_KHR`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -2485,7 +2485,7 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_physical_device_surface_formats2_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_SURFACE_LOST_KHR`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -2583,7 +2583,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_get_display_properties2`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -2640,7 +2640,7 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_physical_device_display_properties2_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -2725,7 +2725,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_get_display_properties2`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -2782,7 +2782,7 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_physical_device_display_plane_properties2_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -2869,7 +2869,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_get_display_properties2`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -2934,7 +2934,7 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_display_mode_properties2_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -3062,7 +3062,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_calibrated_timestamps`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -3234,7 +3234,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_NV_cooperative_matrix`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -3293,7 +3293,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_cooperative_matrix_properties_nv_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -3382,7 +3382,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_EXT_full_screen_exclusive`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_SURFACE_LOST_KHR`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -3443,7 +3443,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_performance_query`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -3523,7 +3523,7 @@ impl crate::Instance {
     /// [`Self::enumerate_physical_device_queue_family_performance_query_counters_khr_into`] fills
     /// that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -3717,7 +3717,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_NV_coverage_reduction_mode`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -3782,7 +3782,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_supported_framebuffer_mixed_samples_combinations_nv_into`] fills
     /// that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -3879,8 +3879,8 @@ impl crate::Instance {
     ///
     /// Provided by Vulkan 1.3.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
-    /// `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`, `ERROR_UNKNOWN`,
+    /// `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
     ///
@@ -3935,8 +3935,8 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_physical_device_tool_properties_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
-    /// `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`, `ERROR_UNKNOWN`,
+    /// `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
     ///
@@ -4020,8 +4020,8 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_fragment_shading_rate`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
-    /// `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`, `ERROR_UNKNOWN`,
+    /// `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
     ///
@@ -4083,8 +4083,8 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_physical_device_fragment_shading_rates_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
-    /// `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`, `ERROR_UNKNOWN`,
+    /// `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
     ///
@@ -4240,7 +4240,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_NV_optical_flow`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
     /// `ERROR_INITIALIZATION_FAILED`, `ERROR_FORMAT_NOT_SUPPORTED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -4308,7 +4308,7 @@ impl crate::Instance {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_physical_device_optical_flow_image_formats_nv_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
     /// `ERROR_INITIALIZATION_FAILED`, `ERROR_FORMAT_NOT_SUPPORTED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -4408,7 +4408,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_KHR_cooperative_matrix`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4467,7 +4467,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_cooperative_matrix_properties_khr_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4556,7 +4556,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_EXT_cooperative_matrix_maintenance1`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4624,7 +4624,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_cooperative_matrix_properties2_ext_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4723,7 +4723,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_NV_cooperative_matrix2`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4783,7 +4783,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_cooperative_matrix_flexible_dimensions_properties_nv_into`]
     /// fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4873,7 +4873,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_NV_cooperative_vector`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -4932,7 +4932,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_cooperative_vector_properties_nv_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -5021,7 +5021,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_ARM_shader_instrumentation`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -5087,7 +5087,7 @@ impl crate::Instance {
     /// [`Self::enumerate_physical_device_shader_instrumentation_metrics_arm_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -5223,7 +5223,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_ARM_data_graph`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -5294,7 +5294,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_queue_family_data_graph_properties_arm_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -5429,7 +5429,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_ARM_performance_counters_by_region`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -5509,7 +5509,7 @@ impl crate::Instance {
     /// [`Self::enumerate_physical_device_queue_family_performance_counters_by_region_arm_into`]
     /// fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_INITIALIZATION_FAILED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -5695,7 +5695,7 @@ impl crate::Instance {
     ///
     /// Provided by `VK_ARM_data_graph_optical_flow`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
     /// `ERROR_INITIALIZATION_FAILED`, `ERROR_FORMAT_NOT_SUPPORTED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -5772,7 +5772,7 @@ impl crate::Instance {
     /// [`Self::get_physical_device_queue_family_data_graph_optical_flow_image_formats_arm_into`]
     /// fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_EXTENSION_NOT_PRESENT`,
     /// `ERROR_INITIALIZATION_FAILED`, `ERROR_FORMAT_NOT_SUPPORTED`, `ERROR_UNKNOWN`,
     /// `ERROR_VALIDATION_FAILED`.
     ///
@@ -7406,7 +7406,7 @@ impl crate::Device {
     ///
     /// Provided by Vulkan 1.0.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -11107,7 +11107,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_KHR_swapchain`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -13945,7 +13945,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_EXT_validation_cache`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -14073,7 +14073,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_AMD_shader_info`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_FEATURE_NOT_PRESENT`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_FEATURE_NOT_PRESENT`,
     /// `ERROR_OUT_OF_HOST_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -17589,7 +17589,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_KHR_pipeline_executable_properties`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -17653,7 +17653,7 @@ impl crate::Device {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_pipeline_executable_properties_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -17746,7 +17746,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_KHR_pipeline_executable_properties`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -17810,7 +17810,7 @@ impl crate::Device {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_pipeline_executable_statistics_khr_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -17903,7 +17903,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_KHR_pipeline_executable_properties`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -17972,7 +17972,7 @@ impl crate::Device {
     /// [`Self::get_pipeline_executable_internal_representations_khr_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -22841,8 +22841,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_QCOM_tile_properties`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_UNKNOWN`,
-    /// `ERROR_VALIDATION_FAILED`.
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
     ///
@@ -22905,8 +22904,7 @@ impl crate::Device {
     /// The element count alone: one call with null arrays.
     /// [`Self::get_framebuffer_tile_properties_qcom_into`] fills that many elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_UNKNOWN`,
-    /// `ERROR_VALIDATION_FAILED`.
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
     ///
@@ -23521,7 +23519,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_EXT_shader_object`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -25688,7 +25686,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_ARM_data_graph`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -25757,7 +25755,7 @@ impl crate::Device {
     /// [`Self::get_data_graph_pipeline_session_bind_point_requirements_arm_into`] fills that many
     /// elements.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety
@@ -25993,7 +25991,7 @@ impl crate::Device {
     ///
     /// Provided by `VK_ARM_data_graph`.
     ///
-    /// Success codes: `SUCCESS`, `INCOMPLETE`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
+    /// Success codes: `SUCCESS`. Error codes: `ERROR_OUT_OF_HOST_MEMORY`,
     /// `ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_UNKNOWN`, `ERROR_VALIDATION_FAILED`.
     ///
     /// # Safety

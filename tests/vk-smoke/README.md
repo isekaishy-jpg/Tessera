@@ -39,7 +39,7 @@ reports a live child or missing teardown dispatch before destroying the parent.
 
 ## Needs
 
-- The Vulkan SDK (`VULKAN_SDK`): the validation layer with `VK_EXT_layer_settings`, and `Bin/slangc`.
+- The Vulkan SDK (`VULKAN_SDK`) with `Bin/slangc` and a registered `VK_LAYER_KHRONOS_validation` supporting `VK_EXT_layer_settings`. The automated launcher needs the loader to discover that layer after clearing Vulkan environment overrides. To exercise a custom layer installation selected through `VK_LAYER_PATH`, run the program directly.
 - A Vulkan 1.4 GPU with `VK_KHR_pipeline_binary` (feature `pipelineBinaries`), a graphics queue, host-visible coherent memory and device-local memory.
 
 A missing piece fails with its name; nothing is skipped.

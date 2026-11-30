@@ -13,6 +13,27 @@ use tessera_vk::{AlignedBytes, vk};
 const SPIRV_MAGIC: u32 = 0x0723_0203;
 
 #[test]
+fn output_arrays_borrow_storage_independently_of_the_element_chain() {
+    fn query(rows: &mut [vk::PhysicalDeviceLayeredApiPropertiesKHR<'_>]) {
+        let list = vk::PhysicalDeviceLayeredApiPropertiesListKHR::default().layered_apis(rows);
+        assert_eq!(list.layered_api_count, 1);
+        // SAFETY: the builder borrowed one live row for this mock driver write.
+        unsafe { (*list.p_layered_apis).vendor_id = 42 };
+    }
+    let mut chain = vk::PhysicalDeviceLayeredApiVulkanPropertiesKHR::default();
+    let mut rows = [vk::PhysicalDeviceLayeredApiPropertiesKHR::default().push_next(&mut chain)];
+    query(&mut rows);
+    assert_eq!(rows[0].vendor_id, 42);
+
+    let mut timings: [vk::LatencyTimingsFrameReportNV<'static>; 1] = [Default::default()];
+    let info = vk::GetLatencyMarkerInfoNV::default().timings(&mut timings);
+    assert_eq!(info.timing_count, 1);
+    // SAFETY: the builder borrowed one live timing record.
+    unsafe { (*info.p_timings).present_id = 7 };
+    assert_eq!(timings[0].present_id, 7);
+}
+
+#[test]
 fn default_sets_the_structure_type_and_zeroes_the_rest() {
     let info = vk::BufferCreateInfo::default();
     assert_eq!(info.s_type, vk::StructureType::BUFFER_CREATE_INFO);

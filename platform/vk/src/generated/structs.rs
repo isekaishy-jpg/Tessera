@@ -34956,10 +34956,10 @@ impl<'a> PhysicalDeviceLayeredApiPropertiesListKHR<'a> {
     #[track_caller]
     pub fn layered_apis(
         mut self,
-        value: &'a mut [PhysicalDeviceLayeredApiPropertiesKHR<'a>],
+        value: &'a mut [PhysicalDeviceLayeredApiPropertiesKHR<'_>],
     ) -> Self {
         let len = value.len();
-        self.p_layered_apis = value.as_mut_ptr();
+        self.p_layered_apis = value.as_mut_ptr().cast();
         self.layered_api_count = crate::len::count_u32(len, "layeredApiCount");
         self
     }
@@ -90392,9 +90392,9 @@ impl<'a> GetLatencyMarkerInfoNV<'a> {
     /// Sets `p_timings` and `timing_count` from the slice length.
     #[inline]
     #[track_caller]
-    pub fn timings(mut self, value: &'a mut [LatencyTimingsFrameReportNV<'a>]) -> Self {
+    pub fn timings(mut self, value: &'a mut [LatencyTimingsFrameReportNV<'_>]) -> Self {
         let len = value.len();
-        self.p_timings = value.as_mut_ptr();
+        self.p_timings = value.as_mut_ptr().cast();
         self.timing_count = crate::len::count_u32(len, "timingCount");
         self
     }

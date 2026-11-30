@@ -205,7 +205,7 @@ unsafe extern "system" fn destroy_device(
 
 #[test]
 fn dispatchable_handles_carry_their_pointers_through_the_bindings() {
-    let instance = Instance::from_parts(
+    let instance = Instance::from_parts_with(
         // A synthetic instance with no provenance: no mock dereferences it.
         vk::Instance::from_raw(ptr::without_provenance_mut(1)),
         InstanceTable {
@@ -213,6 +213,7 @@ fn dispatchable_handles_carry_their_pointers_through_the_bindings() {
             get_device_proc_addr: Some(device_proc_addr),
             ..Default::default()
         },
+        tessera_vk::Capabilities::new(vk::API_VERSION_1_3, &[]),
     );
     // SAFETY: the mocks dereference only the pointers they create, while the device lives.
     let device = unsafe {

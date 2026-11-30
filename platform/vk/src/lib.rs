@@ -24,6 +24,7 @@ mod flags;
 #[macro_use]
 mod chain;
 mod bytes;
+mod capabilities;
 mod device;
 mod entry;
 mod generated;
@@ -35,6 +36,7 @@ mod text;
 pub mod vk;
 
 pub use bytes::{AlignedBytes, Plain};
+pub use capabilities::Capabilities;
 pub use device::Device;
 pub use entry::Entry;
 pub use generated::tables::{DeviceTable, EntryTable, InstanceTable};

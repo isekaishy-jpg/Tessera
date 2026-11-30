@@ -51,6 +51,9 @@ impl Entry {
     /// life of the returned `Entry` and everything loaded from it.
     pub unsafe fn from_proc_addr(get_instance_proc_addr: vk::PfnGetInstanceProcAddr) -> Entry {
         let get = |name: &CStr| {
+            if name == c"vkGetInstanceProcAddr" {
+                return None;
+            }
             // SAFETY: the caller guarantees `get_instance_proc_addr`; `name` is NUL-terminated.
             unsafe { get_instance_proc_addr(vk::Instance::null(), name.as_ptr()) }
         };
@@ -90,6 +93,17 @@ impl Entry {
         // Taken before the instance exists: a missing loader must not leave an instance nobody
         // holds.
         let get = crate::loaded(self.table.get_instance_proc_addr, "vkGetInstanceProcAddr");
+        // SAFETY: the caller provides a valid instance creation structure and optional app info.
+        let version =
+            unsafe { create_info.p_application_info.as_ref() }.map_or(0, |app| app.api_version);
+        let mut caps = crate::Capabilities::new(version, &[]);
+        // SAFETY: valid instance creation supplies the counted extension names.
+        unsafe {
+            caps.include_raw(
+                create_info.pp_enabled_extension_names,
+                create_info.enabled_extension_count,
+            )
+        };
         let mut instance = vk::Instance::null();
         // SAFETY: the caller upholds the valid usage; every pointer comes from a live reference
         // or local.
@@ -103,7 +117,7 @@ impl Entry {
         result::check(code)?;
         // SAFETY: `instance` was just created through this entry's loader, whose
         // `vkGetInstanceProcAddr` is `get`.
-        Ok(unsafe { Instance::load_with(get, instance) })
+        Ok(unsafe { Instance::load_with(get, instance, caps) })
     }
 }
 

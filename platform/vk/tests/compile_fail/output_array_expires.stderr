@@ -1,0 +1,11 @@
+error[E0597]: `rows` does not live long enough
+ --> tests/compile_fail/output_array_expires.rs:7:62
+  |
+6 |         let mut rows: [vk::LatencyTimingsFrameReportNV<'static>; 1] = [Default::default()];
+  |             -------- binding `rows` declared here
+7 |         info = vk::GetLatencyMarkerInfoNV::default().timings(&mut rows);
+  |                                                              ^^^^^^^^^ borrowed value does not live long enough
+8 |     }
+  |     - `rows` dropped here while still borrowed
+9 |     std::hint::black_box(info);
+  |                          ---- borrow later used here

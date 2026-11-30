@@ -26,7 +26,8 @@ impl EntryTable {
     ///
     /// # Safety
     ///
-    /// For each name, `get` must return `None` or a function with that command's signature.
+    /// For each spelling, `get` must return `None` or a callable function with that signature
+    /// under this object's requested version and extension configuration.
     pub unsafe fn load(mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>) -> Self {
         Self {
             // SAFETY: `get` returns the command or an alias, whose signature is the field's type.
@@ -267,7 +268,8 @@ impl InstanceTable {
     ///
     /// # Safety
     ///
-    /// For each name, `get` must return `None` or a function with that command's signature.
+    /// For each spelling, `get` must return `None` or a callable function with that signature
+    /// under this object's requested version and extension configuration.
     pub unsafe fn load(mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>) -> Self {
         Self {
             // SAFETY: `get` returns the command or an alias, whose signature is the field's type.
@@ -754,6 +756,137 @@ impl InstanceTable {
                 ))
             },
         }
+    }
+    /// Load only command spellings available to this dispatch object.
+    ///
+    /// # Safety
+    ///
+    /// The capabilities must describe this object. For permitted names, `get` follows
+    /// the corresponding Vulkan instance or device lookup contract.
+    pub unsafe fn load_for(
+        caps: &crate::Capabilities,
+        mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>,
+    ) -> Self {
+        let eligible = |name: &CStr| match name.to_bytes() {
+            b"vkGetPhysicalDevicePresentRectanglesKHR" => {
+                caps.version >= API_VERSION_1_1 || caps.enabled(c"VK_KHR_surface")
+            }
+            b"vkAcquireDrmDisplayEXT" | b"vkGetDrmDisplayEXT" => {
+                caps.enabled(c"VK_EXT_acquire_drm_display")
+            }
+            b"vkCreateDebugReportCallbackEXT"
+            | b"vkDestroyDebugReportCallbackEXT"
+            | b"vkDebugReportMessageEXT" => caps.enabled(c"VK_EXT_debug_report"),
+            b"vkCreateDebugUtilsMessengerEXT"
+            | b"vkDestroyDebugUtilsMessengerEXT"
+            | b"vkSubmitDebugUtilsMessageEXT" => caps.enabled(c"VK_EXT_debug_utils"),
+            b"vkReleaseDisplayEXT" => caps.enabled(c"VK_EXT_direct_mode_display"),
+            b"vkGetPhysicalDeviceSurfaceCapabilities2EXT" => {
+                caps.enabled(c"VK_EXT_display_surface_counter")
+            }
+            b"vkCreateHeadlessSurfaceEXT" => caps.enabled(c"VK_EXT_headless_surface"),
+            b"vkEnumeratePhysicalDeviceGroupsKHR" => caps.enabled(c"VK_KHR_device_group_creation"),
+            b"vkGetPhysicalDeviceDisplayPropertiesKHR"
+            | b"vkGetPhysicalDeviceDisplayPlanePropertiesKHR"
+            | b"vkGetDisplayPlaneSupportedDisplaysKHR"
+            | b"vkGetDisplayModePropertiesKHR"
+            | b"vkCreateDisplayModeKHR"
+            | b"vkGetDisplayPlaneCapabilitiesKHR"
+            | b"vkCreateDisplayPlaneSurfaceKHR" => caps.enabled(c"VK_KHR_display"),
+            b"vkGetPhysicalDeviceExternalFencePropertiesKHR" => {
+                caps.enabled(c"VK_KHR_external_fence_capabilities")
+            }
+            b"vkGetPhysicalDeviceExternalBufferPropertiesKHR" => {
+                caps.enabled(c"VK_KHR_external_memory_capabilities")
+            }
+            b"vkGetPhysicalDeviceExternalSemaphorePropertiesKHR" => {
+                caps.enabled(c"VK_KHR_external_semaphore_capabilities")
+            }
+            b"vkGetPhysicalDeviceDisplayProperties2KHR"
+            | b"vkGetPhysicalDeviceDisplayPlaneProperties2KHR"
+            | b"vkGetDisplayModeProperties2KHR"
+            | b"vkGetDisplayPlaneCapabilities2KHR" => {
+                caps.enabled(c"VK_KHR_get_display_properties2")
+            }
+            b"vkGetPhysicalDeviceFeatures2KHR"
+            | b"vkGetPhysicalDeviceProperties2KHR"
+            | b"vkGetPhysicalDeviceFormatProperties2KHR"
+            | b"vkGetPhysicalDeviceImageFormatProperties2KHR"
+            | b"vkGetPhysicalDeviceQueueFamilyProperties2KHR"
+            | b"vkGetPhysicalDeviceMemoryProperties2KHR"
+            | b"vkGetPhysicalDeviceSparseImageFormatProperties2KHR" => {
+                caps.enabled(c"VK_KHR_get_physical_device_properties2")
+            }
+            b"vkGetPhysicalDeviceSurfaceCapabilities2KHR"
+            | b"vkGetPhysicalDeviceSurfaceFormats2KHR" => {
+                caps.enabled(c"VK_KHR_get_surface_capabilities2")
+            }
+            b"vkDestroySurfaceKHR"
+            | b"vkGetPhysicalDeviceSurfaceSupportKHR"
+            | b"vkGetPhysicalDeviceSurfaceCapabilitiesKHR"
+            | b"vkGetPhysicalDeviceSurfaceFormatsKHR"
+            | b"vkGetPhysicalDeviceSurfacePresentModesKHR" => caps.enabled(c"VK_KHR_surface"),
+            b"vkCreateWin32SurfaceKHR" | b"vkGetPhysicalDeviceWin32PresentationSupportKHR" => {
+                caps.enabled(c"VK_KHR_win32_surface")
+            }
+            b"vkGetPhysicalDeviceExternalImageFormatPropertiesNV" => {
+                caps.enabled(c"VK_NV_external_memory_capabilities")
+            }
+            b"vkDestroyInstance"
+            | b"vkEnumeratePhysicalDevices"
+            | b"vkGetDeviceProcAddr"
+            | b"vkGetPhysicalDeviceProperties"
+            | b"vkGetPhysicalDeviceQueueFamilyProperties"
+            | b"vkGetPhysicalDeviceMemoryProperties"
+            | b"vkGetPhysicalDeviceFeatures"
+            | b"vkGetPhysicalDeviceFormatProperties"
+            | b"vkGetPhysicalDeviceImageFormatProperties"
+            | b"vkCreateDevice"
+            | b"vkEnumerateDeviceLayerProperties"
+            | b"vkEnumerateDeviceExtensionProperties"
+            | b"vkGetPhysicalDeviceSparseImageFormatProperties" => caps.version >= API_VERSION_1_0,
+            b"vkGetPhysicalDeviceFeatures2"
+            | b"vkGetPhysicalDeviceProperties2"
+            | b"vkGetPhysicalDeviceFormatProperties2"
+            | b"vkGetPhysicalDeviceImageFormatProperties2"
+            | b"vkGetPhysicalDeviceQueueFamilyProperties2"
+            | b"vkGetPhysicalDeviceMemoryProperties2"
+            | b"vkGetPhysicalDeviceSparseImageFormatProperties2"
+            | b"vkGetPhysicalDeviceExternalBufferProperties"
+            | b"vkGetPhysicalDeviceExternalSemaphoreProperties"
+            | b"vkGetPhysicalDeviceExternalFenceProperties"
+            | b"vkEnumeratePhysicalDeviceGroups" => caps.version >= API_VERSION_1_1,
+            b"vkGetPhysicalDeviceToolProperties" => caps.version >= API_VERSION_1_3,
+            b"vkAcquireWinrtDisplayNV"
+            | b"vkGetWinrtDisplayNV"
+            | b"vkGetPhysicalDeviceMultisamplePropertiesEXT"
+            | b"vkGetPhysicalDeviceCalibrateableTimeDomainsKHR"
+            | b"vkGetPhysicalDeviceCalibrateableTimeDomainsEXT"
+            | b"vkGetPhysicalDeviceCooperativeMatrixPropertiesNV"
+            | b"vkGetPhysicalDeviceSurfacePresentModes2EXT"
+            | b"vkEnumeratePhysicalDeviceQueueFamilyPerformanceQueryCountersKHR"
+            | b"vkGetPhysicalDeviceQueueFamilyPerformanceQueryPassesKHR"
+            | b"vkGetPhysicalDeviceSupportedFramebufferMixedSamplesCombinationsNV"
+            | b"vkGetPhysicalDeviceToolPropertiesEXT"
+            | b"vkGetPhysicalDeviceFragmentShadingRatesKHR"
+            | b"vkGetPhysicalDeviceOpticalFlowImageFormatsNV"
+            | b"vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"
+            | b"vkGetPhysicalDeviceCooperativeMatrixProperties2EXT"
+            | b"vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV"
+            | b"vkGetPhysicalDeviceCooperativeVectorPropertiesNV"
+            | b"vkEnumeratePhysicalDeviceShaderInstrumentationMetricsARM"
+            | b"vkGetPhysicalDeviceExternalTensorPropertiesARM"
+            | b"vkGetPhysicalDeviceQueueFamilyDataGraphPropertiesARM"
+            | b"vkGetPhysicalDeviceQueueFamilyDataGraphProcessingEnginePropertiesARM"
+            | b"vkEnumeratePhysicalDeviceQueueFamilyPerformanceCountersByRegionARM"
+            | b"vkGetPhysicalDeviceDescriptorSizeEXT"
+            | b"vkGetPhysicalDeviceQueueFamilyDataGraphEngineOperationPropertiesARM"
+            | b"vkGetPhysicalDeviceQueueFamilyDataGraphOpticalFlowImageFormatsARM" => true,
+
+            _ => false,
+        };
+        // SAFETY: the filter qualifies each spelling before consulting the object's resolver.
+        unsafe { Self::load(|name| if eligible(name) { get(name) } else { None }) }
     }
 }
 
@@ -1988,7 +2121,8 @@ impl DeviceTable {
     ///
     /// # Safety
     ///
-    /// For each name, `get` must return `None` or a function with that command's signature.
+    /// For each spelling, `get` must return `None` or a callable function with that signature
+    /// under this object's requested version and extension configuration.
     pub unsafe fn load(mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>) -> Self {
         Self {
             // SAFETY: `get` returns the command or an alias, whose signature is the field's type.
@@ -4543,5 +4677,941 @@ impl DeviceTable {
                 cast(first(&mut get, &[c"vkCmdSetDispatchParametersARM"]))
             },
         }
+    }
+    /// Load only command spellings available to this dispatch object.
+    ///
+    /// # Safety
+    ///
+    /// The capabilities must describe this object. For permitted names, `get` follows
+    /// the corresponding Vulkan instance or device lookup contract.
+    pub unsafe fn load_for(
+        caps: &crate::Capabilities,
+        mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>,
+    ) -> Self {
+        let eligible = |name: &CStr| match name.to_bytes() {
+            b"vkCmdSetTessellationDomainOriginEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && (caps.enabled(c"VK_KHR_maintenance2") || caps.version >= API_VERSION_1_1))
+                    || caps.enabled(c"VK_EXT_shader_object")
+            }
+            b"vkCmdSetLineRasterizationModeEXT" | b"vkCmdSetLineStippleEnableEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && (caps.version >= API_VERSION_1_4
+                        || caps.enabled(c"VK_KHR_line_rasterization")
+                        || caps.enabled(c"VK_EXT_line_rasterization")))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && (caps.version >= API_VERSION_1_4
+                            || caps.enabled(c"VK_KHR_line_rasterization")
+                            || caps.enabled(c"VK_EXT_line_rasterization")))
+            }
+            b"vkCmdSetColorBlendAdvancedEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_blend_operation_advanced"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_blend_operation_advanced"))
+            }
+            b"vkCmdSetConservativeRasterizationModeEXT"
+            | b"vkCmdSetExtraPrimitiveOverestimationSizeEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_conservative_rasterization"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_conservative_rasterization"))
+            }
+            b"vkCmdSetDepthClipNegativeOneToOneEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_depth_clip_control"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_depth_clip_control"))
+            }
+            b"vkCmdSetDepthClipEnableEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_depth_clip_enable"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_depth_clip_enable"))
+            }
+            b"vkCmdSetProvokingVertexModeEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_provoking_vertex"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_provoking_vertex"))
+            }
+            b"vkCmdSetSampleLocationsEnableEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_sample_locations"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_sample_locations"))
+            }
+            b"vkCmdSetRasterizationStreamEXT" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_EXT_transform_feedback"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_EXT_transform_feedback"))
+            }
+            b"vkCmdSetViewportWScalingEnableNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_clip_space_w_scaling"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_clip_space_w_scaling"))
+            }
+            b"vkCmdSetCoverageReductionModeNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_coverage_reduction_mode"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_coverage_reduction_mode"))
+            }
+            b"vkCmdSetCoverageToColorEnableNV" | b"vkCmdSetCoverageToColorLocationNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_fragment_coverage_to_color"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_fragment_coverage_to_color"))
+            }
+            b"vkCmdSetCoverageModulationModeNV"
+            | b"vkCmdSetCoverageModulationTableEnableNV"
+            | b"vkCmdSetCoverageModulationTableNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_framebuffer_mixed_samples"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_framebuffer_mixed_samples"))
+            }
+            b"vkCmdSetRepresentativeFragmentTestEnableNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_representative_fragment_test"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_representative_fragment_test"))
+            }
+            b"vkCmdSetShadingRateImageEnableNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_shading_rate_image"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_shading_rate_image"))
+            }
+            b"vkCmdSetViewportSwizzleNV" => {
+                (caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    && caps.enabled(c"VK_NV_viewport_swizzle"))
+                    || (caps.enabled(c"VK_EXT_shader_object")
+                        && caps.enabled(c"VK_NV_viewport_swizzle"))
+            }
+            b"vkCmdSetDepthClampRangeEXT" => {
+                (caps.enabled(c"VK_EXT_shader_object")
+                    && caps.enabled(c"VK_EXT_depth_clamp_control"))
+                    || caps.enabled(c"VK_EXT_depth_clamp_control")
+            }
+            b"vkCmdPushDescriptorSetWithTemplateKHR" => {
+                (caps.enabled(c"VK_KHR_push_descriptor")
+                    && (caps.version >= API_VERSION_1_1
+                        || caps.enabled(c"VK_KHR_descriptor_update_template")))
+                    || (caps.enabled(c"VK_KHR_descriptor_update_template")
+                        && caps.enabled(c"VK_KHR_push_descriptor"))
+            }
+            b"vkGetDeviceGroupPresentCapabilitiesKHR"
+            | b"vkGetDeviceGroupSurfacePresentModesKHR" => {
+                (caps.enabled(c"VK_KHR_swapchain") && caps.version >= API_VERSION_1_1)
+                    || (caps.enabled(c"VK_KHR_device_group") && caps.enabled(c"VK_KHR_surface"))
+            }
+            b"vkAcquireNextImage2KHR" => {
+                (caps.enabled(c"VK_KHR_swapchain") && caps.version >= API_VERSION_1_1)
+                    || (caps.enabled(c"VK_KHR_device_group") && caps.enabled(c"VK_KHR_swapchain"))
+            }
+            b"vkCmdWriteBufferMarker2AMD" => {
+                caps.enabled(c"VK_AMD_buffer_marker")
+                    && (caps.version >= API_VERSION_1_3 || caps.enabled(c"VK_KHR_synchronization2"))
+            }
+            b"vkGetTensorOpaqueCaptureDescriptorDataARM"
+            | b"vkGetTensorViewOpaqueCaptureDescriptorDataARM" => {
+                caps.enabled(c"VK_ARM_tensors") && caps.enabled(c"VK_EXT_descriptor_buffer")
+            }
+            b"vkCmdBeginCustomResolveEXT" => {
+                caps.enabled(c"VK_EXT_custom_resolve")
+                    && (caps.enabled(c"VK_KHR_dynamic_rendering")
+                        || caps.version >= API_VERSION_1_3)
+            }
+            b"vkGetAccelerationStructureOpaqueCaptureDescriptorDataEXT" => {
+                caps.enabled(c"VK_EXT_descriptor_buffer")
+                    && (caps.enabled(c"VK_KHR_acceleration_structure")
+                        || caps.enabled(c"VK_NV_ray_tracing"))
+            }
+            b"vkGetTensorOpaqueCaptureDataARM" => {
+                caps.enabled(c"VK_EXT_descriptor_heap") && caps.enabled(c"VK_ARM_tensors")
+            }
+            b"vkRegisterCustomBorderColorEXT" | b"vkUnregisterCustomBorderColorEXT" => {
+                caps.enabled(c"VK_EXT_descriptor_heap")
+                    && caps.enabled(c"VK_EXT_custom_border_color")
+            }
+            b"vkCmdSetCullModeEXT"
+            | b"vkCmdSetFrontFaceEXT"
+            | b"vkCmdSetPrimitiveTopologyEXT"
+            | b"vkCmdSetViewportWithCountEXT"
+            | b"vkCmdSetScissorWithCountEXT"
+            | b"vkCmdBindVertexBuffers2EXT"
+            | b"vkCmdSetDepthTestEnableEXT"
+            | b"vkCmdSetDepthWriteEnableEXT"
+            | b"vkCmdSetDepthCompareOpEXT"
+            | b"vkCmdSetDepthBoundsTestEnableEXT"
+            | b"vkCmdSetStencilTestEnableEXT"
+            | b"vkCmdSetStencilOpEXT" => {
+                caps.enabled(c"VK_EXT_extended_dynamic_state")
+                    || caps.enabled(c"VK_EXT_shader_object")
+            }
+            b"vkCmdSetPatchControlPointsEXT"
+            | b"vkCmdSetRasterizerDiscardEnableEXT"
+            | b"vkCmdSetDepthBiasEnableEXT"
+            | b"vkCmdSetLogicOpEXT"
+            | b"vkCmdSetPrimitiveRestartEnableEXT" => {
+                caps.enabled(c"VK_EXT_extended_dynamic_state2")
+                    || caps.enabled(c"VK_EXT_shader_object")
+            }
+            b"vkCmdSetDepthClampEnableEXT"
+            | b"vkCmdSetPolygonModeEXT"
+            | b"vkCmdSetRasterizationSamplesEXT"
+            | b"vkCmdSetSampleMaskEXT"
+            | b"vkCmdSetAlphaToCoverageEnableEXT"
+            | b"vkCmdSetAlphaToOneEnableEXT"
+            | b"vkCmdSetLogicOpEnableEXT"
+            | b"vkCmdSetColorBlendEnableEXT"
+            | b"vkCmdSetColorBlendEquationEXT"
+            | b"vkCmdSetColorWriteMaskEXT" => {
+                caps.enabled(c"VK_EXT_extended_dynamic_state3")
+                    || caps.enabled(c"VK_EXT_shader_object")
+            }
+            b"vkGetDeviceGroupSurfacePresentModes2EXT" => {
+                caps.enabled(c"VK_EXT_full_screen_exclusive")
+                    && (caps.enabled(c"VK_KHR_device_group") || caps.version >= API_VERSION_1_1)
+            }
+            b"vkGetImageSubresourceLayout2EXT" => {
+                caps.enabled(c"VK_EXT_host_image_copy")
+                    || caps.enabled(c"VK_EXT_image_compression_control")
+            }
+            b"vkCmdDrawMeshTasksIndirectCountEXT" => {
+                caps.enabled(c"VK_EXT_mesh_shader")
+                    && (caps.version >= API_VERSION_1_2
+                        || caps.enabled(c"VK_KHR_draw_indirect_count")
+                        || caps.enabled(c"VK_AMD_draw_indirect_count"))
+            }
+            b"vkCmdSetVertexInputEXT" => {
+                caps.enabled(c"VK_EXT_vertex_input_dynamic_state")
+                    || caps.enabled(c"VK_EXT_shader_object")
+            }
+            b"vkCmdDrawMeshTasksIndirectCount2EXT" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && ((caps.enabled(c"VK_KHR_draw_indirect_count")
+                        || caps.version >= API_VERSION_1_2)
+                        && caps.enabled(c"VK_EXT_mesh_shader"))
+            }
+            b"vkCmdDrawIndirectCount2KHR" | b"vkCmdDrawIndexedIndirectCount2KHR" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && (caps.enabled(c"VK_KHR_draw_indirect_count")
+                        || caps.version >= API_VERSION_1_2)
+            }
+            b"vkCmdWriteMarkerToMemoryAMD" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && caps.enabled(c"VK_AMD_buffer_marker")
+            }
+            b"vkCmdBeginConditionalRendering2EXT" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && caps.enabled(c"VK_EXT_conditional_rendering")
+            }
+            b"vkCmdDrawMeshTasksIndirect2EXT" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && caps.enabled(c"VK_EXT_mesh_shader")
+            }
+            b"vkCmdBindTransformFeedbackBuffers2EXT"
+            | b"vkCmdBeginTransformFeedback2EXT"
+            | b"vkCmdEndTransformFeedback2EXT"
+            | b"vkCmdDrawIndirectByteCount2EXT" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && caps.enabled(c"VK_EXT_transform_feedback")
+            }
+            b"vkCreateAccelerationStructure2KHR" => {
+                caps.enabled(c"VK_KHR_device_address_commands")
+                    && caps.enabled(c"VK_KHR_acceleration_structure")
+            }
+            b"vkCmdSetDescriptorBufferOffsets2EXT"
+            | b"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT" => {
+                caps.enabled(c"VK_KHR_maintenance6") && caps.enabled(c"VK_EXT_descriptor_buffer")
+            }
+            b"vkCmdPushDescriptorSet2KHR" | b"vkCmdPushDescriptorSetWithTemplate2KHR" => {
+                caps.enabled(c"VK_KHR_maintenance6") && caps.enabled(c"VK_KHR_push_descriptor")
+            }
+            b"vkCmdTraceRaysIndirect2KHR" => {
+                caps.enabled(c"VK_KHR_ray_tracing_maintenance1")
+                    && caps.enabled(c"VK_KHR_ray_tracing_pipeline")
+            }
+            b"vkGetQueueCheckpointData2NV" => {
+                caps.enabled(c"VK_NV_device_diagnostic_checkpoints")
+                    && (caps.version >= API_VERSION_1_3 || caps.enabled(c"VK_KHR_synchronization2"))
+            }
+            b"vkCmdDrawMeshTasksIndirectCountNV" => {
+                caps.enabled(c"VK_NV_mesh_shader")
+                    && (caps.version >= API_VERSION_1_2
+                        || caps.enabled(c"VK_KHR_draw_indirect_count")
+                        || caps.enabled(c"VK_AMD_draw_indirect_count"))
+            }
+            b"vkAntiLagUpdateAMD" => caps.enabled(c"VK_AMD_anti_lag"),
+            b"vkCmdWriteBufferMarkerAMD" => caps.enabled(c"VK_AMD_buffer_marker"),
+            b"vkSetLocalDimmingAMD" => caps.enabled(c"VK_AMD_display_native_hdr"),
+            b"vkCmdDrawIndirectCountAMD" | b"vkCmdDrawIndexedIndirectCountAMD" => {
+                caps.enabled(c"VK_AMD_draw_indirect_count")
+            }
+            b"vkCreateGpaSessionAMD"
+            | b"vkDestroyGpaSessionAMD"
+            | b"vkSetGpaDeviceClockModeAMD"
+            | b"vkGetGpaDeviceClockInfoAMD"
+            | b"vkCmdBeginGpaSessionAMD"
+            | b"vkCmdEndGpaSessionAMD"
+            | b"vkCmdBeginGpaSampleAMD"
+            | b"vkCmdEndGpaSampleAMD"
+            | b"vkGetGpaSessionStatusAMD"
+            | b"vkGetGpaSessionResultsAMD"
+            | b"vkResetGpaSessionAMD"
+            | b"vkCmdCopyGpaSessionResultsAMD" => caps.enabled(c"VK_AMD_gpa_interface"),
+            b"vkGetShaderInfoAMD" => caps.enabled(c"VK_AMD_shader_info"),
+            b"vkCreateDataGraphPipelinesARM"
+            | b"vkCreateDataGraphPipelineSessionARM"
+            | b"vkGetDataGraphPipelineSessionBindPointRequirementsARM"
+            | b"vkGetDataGraphPipelineSessionMemoryRequirementsARM"
+            | b"vkBindDataGraphPipelineSessionMemoryARM"
+            | b"vkDestroyDataGraphPipelineSessionARM"
+            | b"vkCmdDispatchDataGraphARM"
+            | b"vkGetDataGraphPipelineAvailablePropertiesARM"
+            | b"vkGetDataGraphPipelinePropertiesARM" => caps.enabled(c"VK_ARM_data_graph"),
+            b"vkCmdSetDispatchParametersARM" => caps.enabled(c"VK_ARM_scheduling_controls"),
+            b"vkCreateShaderInstrumentationARM"
+            | b"vkDestroyShaderInstrumentationARM"
+            | b"vkCmdBeginShaderInstrumentationARM"
+            | b"vkCmdEndShaderInstrumentationARM"
+            | b"vkGetShaderInstrumentationValuesARM"
+            | b"vkClearShaderInstrumentationMetricsARM" => {
+                caps.enabled(c"VK_ARM_shader_instrumentation")
+            }
+            b"vkCreateTensorARM"
+            | b"vkDestroyTensorARM"
+            | b"vkCreateTensorViewARM"
+            | b"vkDestroyTensorViewARM"
+            | b"vkGetTensorMemoryRequirementsARM"
+            | b"vkBindTensorMemoryARM"
+            | b"vkGetDeviceTensorMemoryRequirementsARM"
+            | b"vkCmdCopyTensorARM" => caps.enabled(c"VK_ARM_tensors"),
+            b"vkCmdSetAttachmentFeedbackLoopEnableEXT" => {
+                caps.enabled(c"VK_EXT_attachment_feedback_loop_dynamic_state")
+            }
+            b"vkGetBufferDeviceAddressEXT" => caps.enabled(c"VK_EXT_buffer_device_address"),
+            b"vkGetCalibratedTimestampsEXT" => caps.enabled(c"VK_EXT_calibrated_timestamps"),
+            b"vkCmdSetColorWriteEnableEXT" => caps.enabled(c"VK_EXT_color_write_enable"),
+            b"vkCmdBeginConditionalRenderingEXT" | b"vkCmdEndConditionalRenderingEXT" => {
+                caps.enabled(c"VK_EXT_conditional_rendering")
+            }
+            b"vkDebugMarkerSetObjectNameEXT"
+            | b"vkDebugMarkerSetObjectTagEXT"
+            | b"vkCmdDebugMarkerBeginEXT"
+            | b"vkCmdDebugMarkerEndEXT"
+            | b"vkCmdDebugMarkerInsertEXT" => caps.enabled(c"VK_EXT_debug_marker"),
+            b"vkSetDebugUtilsObjectNameEXT"
+            | b"vkSetDebugUtilsObjectTagEXT"
+            | b"vkQueueBeginDebugUtilsLabelEXT"
+            | b"vkQueueEndDebugUtilsLabelEXT"
+            | b"vkQueueInsertDebugUtilsLabelEXT"
+            | b"vkCmdBeginDebugUtilsLabelEXT"
+            | b"vkCmdEndDebugUtilsLabelEXT"
+            | b"vkCmdInsertDebugUtilsLabelEXT" => caps.enabled(c"VK_EXT_debug_utils"),
+            b"vkCmdSetDepthBias2EXT" => caps.enabled(c"VK_EXT_depth_bias_control"),
+            b"vkGetDescriptorSetLayoutSizeEXT"
+            | b"vkGetDescriptorSetLayoutBindingOffsetEXT"
+            | b"vkGetDescriptorEXT"
+            | b"vkCmdBindDescriptorBuffersEXT"
+            | b"vkCmdSetDescriptorBufferOffsetsEXT"
+            | b"vkCmdBindDescriptorBufferEmbeddedSamplersEXT"
+            | b"vkGetBufferOpaqueCaptureDescriptorDataEXT"
+            | b"vkGetImageOpaqueCaptureDescriptorDataEXT"
+            | b"vkGetImageViewOpaqueCaptureDescriptorDataEXT"
+            | b"vkGetSamplerOpaqueCaptureDescriptorDataEXT" => {
+                caps.enabled(c"VK_EXT_descriptor_buffer")
+            }
+            b"vkWriteSamplerDescriptorsEXT"
+            | b"vkWriteResourceDescriptorsEXT"
+            | b"vkCmdBindSamplerHeapEXT"
+            | b"vkCmdBindResourceHeapEXT"
+            | b"vkCmdPushDataEXT"
+            | b"vkGetImageOpaqueCaptureDataEXT" => caps.enabled(c"VK_EXT_descriptor_heap"),
+            b"vkGetDeviceFaultInfoEXT" => caps.enabled(c"VK_EXT_device_fault"),
+            b"vkCmdExecuteGeneratedCommandsEXT"
+            | b"vkCmdPreprocessGeneratedCommandsEXT"
+            | b"vkGetGeneratedCommandsMemoryRequirementsEXT"
+            | b"vkCreateIndirectCommandsLayoutEXT"
+            | b"vkDestroyIndirectCommandsLayoutEXT"
+            | b"vkCreateIndirectExecutionSetEXT"
+            | b"vkDestroyIndirectExecutionSetEXT"
+            | b"vkUpdateIndirectExecutionSetPipelineEXT"
+            | b"vkUpdateIndirectExecutionSetShaderEXT" => {
+                caps.enabled(c"VK_EXT_device_generated_commands")
+            }
+            b"vkCmdSetDiscardRectangleEXT"
+            | b"vkCmdSetDiscardRectangleEnableEXT"
+            | b"vkCmdSetDiscardRectangleModeEXT" => caps.enabled(c"VK_EXT_discard_rectangles"),
+            b"vkDisplayPowerControlEXT"
+            | b"vkRegisterDeviceEventEXT"
+            | b"vkRegisterDisplayEventEXT"
+            | b"vkGetSwapchainCounterEXT" => caps.enabled(c"VK_EXT_display_control"),
+            b"vkGetMemoryHostPointerPropertiesEXT" => caps.enabled(c"VK_EXT_external_memory_host"),
+            b"vkCmdEndRendering2EXT" => caps.enabled(c"VK_EXT_fragment_density_map_offset"),
+            b"vkAcquireFullScreenExclusiveModeEXT" | b"vkReleaseFullScreenExclusiveModeEXT" => {
+                caps.enabled(c"VK_EXT_full_screen_exclusive")
+            }
+            b"vkSetHdrMetadataEXT" => caps.enabled(c"VK_EXT_hdr_metadata"),
+            b"vkCopyMemoryToImageEXT"
+            | b"vkCopyImageToMemoryEXT"
+            | b"vkCopyImageToImageEXT"
+            | b"vkTransitionImageLayoutEXT" => caps.enabled(c"VK_EXT_host_image_copy"),
+            b"vkResetQueryPoolEXT" => caps.enabled(c"VK_EXT_host_query_reset"),
+            b"vkGetImageDrmFormatModifierPropertiesEXT" => {
+                caps.enabled(c"VK_EXT_image_drm_format_modifier")
+            }
+            b"vkCmdSetLineStippleEXT" => caps.enabled(c"VK_EXT_line_rasterization"),
+            b"vkCmdDecompressMemoryEXT" | b"vkCmdDecompressMemoryIndirectCountEXT" => {
+                caps.enabled(c"VK_EXT_memory_decompression")
+            }
+            b"vkCmdDrawMeshTasksEXT" | b"vkCmdDrawMeshTasksIndirectEXT" => {
+                caps.enabled(c"VK_EXT_mesh_shader")
+            }
+            b"vkCmdDrawMultiEXT" | b"vkCmdDrawMultiIndexedEXT" => {
+                caps.enabled(c"VK_EXT_multi_draw")
+            }
+            b"vkCreateMicromapEXT"
+            | b"vkCmdBuildMicromapsEXT"
+            | b"vkBuildMicromapsEXT"
+            | b"vkDestroyMicromapEXT"
+            | b"vkCmdCopyMicromapEXT"
+            | b"vkCopyMicromapEXT"
+            | b"vkCmdCopyMicromapToMemoryEXT"
+            | b"vkCopyMicromapToMemoryEXT"
+            | b"vkCmdCopyMemoryToMicromapEXT"
+            | b"vkCopyMemoryToMicromapEXT"
+            | b"vkCmdWriteMicromapsPropertiesEXT"
+            | b"vkWriteMicromapsPropertiesEXT"
+            | b"vkGetDeviceMicromapCompatibilityEXT"
+            | b"vkGetMicromapBuildSizesEXT" => caps.enabled(c"VK_EXT_opacity_micromap"),
+            b"vkSetDeviceMemoryPriorityEXT" => caps.enabled(c"VK_EXT_pageable_device_local_memory"),
+            b"vkGetPipelinePropertiesEXT" => caps.enabled(c"VK_EXT_pipeline_properties"),
+            b"vkSetSwapchainPresentTimingQueueSizeEXT"
+            | b"vkGetSwapchainTimingPropertiesEXT"
+            | b"vkGetSwapchainTimeDomainPropertiesEXT"
+            | b"vkGetPastPresentationTimingEXT" => caps.enabled(c"VK_EXT_present_timing"),
+            b"vkCmdSetPrimitiveRestartIndexEXT" => caps.enabled(c"VK_EXT_primitive_restart_index"),
+            b"vkCreatePrivateDataSlotEXT"
+            | b"vkDestroyPrivateDataSlotEXT"
+            | b"vkSetPrivateDataEXT"
+            | b"vkGetPrivateDataEXT" => caps.enabled(c"VK_EXT_private_data"),
+            b"vkCmdSetSampleLocationsEXT" => caps.enabled(c"VK_EXT_sample_locations"),
+            b"vkGetShaderModuleIdentifierEXT" | b"vkGetShaderModuleCreateInfoIdentifierEXT" => {
+                caps.enabled(c"VK_EXT_shader_module_identifier")
+            }
+            b"vkCreateShadersEXT"
+            | b"vkDestroyShaderEXT"
+            | b"vkGetShaderBinaryDataEXT"
+            | b"vkCmdBindShadersEXT" => caps.enabled(c"VK_EXT_shader_object"),
+            b"vkReleaseSwapchainImagesEXT" => caps.enabled(c"VK_EXT_swapchain_maintenance1"),
+            b"vkCmdBindTransformFeedbackBuffersEXT"
+            | b"vkCmdBeginTransformFeedbackEXT"
+            | b"vkCmdEndTransformFeedbackEXT"
+            | b"vkCmdBeginQueryIndexedEXT"
+            | b"vkCmdEndQueryIndexedEXT"
+            | b"vkCmdDrawIndirectByteCountEXT" => caps.enabled(c"VK_EXT_transform_feedback"),
+            b"vkCreateValidationCacheEXT"
+            | b"vkDestroyValidationCacheEXT"
+            | b"vkGetValidationCacheDataEXT"
+            | b"vkMergeValidationCachesEXT" => caps.enabled(c"VK_EXT_validation_cache"),
+            b"vkGetRefreshCycleDurationGOOGLE" | b"vkGetPastPresentationTimingGOOGLE" => {
+                caps.enabled(c"VK_GOOGLE_display_timing")
+            }
+            b"vkCmdDrawClusterHUAWEI" | b"vkCmdDrawClusterIndirectHUAWEI" => {
+                caps.enabled(c"VK_HUAWEI_cluster_culling_shader")
+            }
+            b"vkCmdBindInvocationMaskHUAWEI" => caps.enabled(c"VK_HUAWEI_invocation_mask"),
+            b"vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI" | b"vkCmdSubpassShadingHUAWEI" => {
+                caps.enabled(c"VK_HUAWEI_subpass_shading")
+            }
+            b"vkInitializePerformanceApiINTEL"
+            | b"vkUninitializePerformanceApiINTEL"
+            | b"vkCmdSetPerformanceMarkerINTEL"
+            | b"vkCmdSetPerformanceStreamMarkerINTEL"
+            | b"vkCmdSetPerformanceOverrideINTEL"
+            | b"vkAcquirePerformanceConfigurationINTEL"
+            | b"vkReleasePerformanceConfigurationINTEL"
+            | b"vkQueueSetPerformanceConfigurationINTEL"
+            | b"vkGetPerformanceParameterINTEL" => caps.enabled(c"VK_INTEL_performance_query"),
+            b"vkDestroyAccelerationStructureKHR"
+            | b"vkCmdCopyAccelerationStructureKHR"
+            | b"vkCopyAccelerationStructureKHR"
+            | b"vkCmdCopyAccelerationStructureToMemoryKHR"
+            | b"vkCopyAccelerationStructureToMemoryKHR"
+            | b"vkCmdCopyMemoryToAccelerationStructureKHR"
+            | b"vkCopyMemoryToAccelerationStructureKHR"
+            | b"vkCmdWriteAccelerationStructuresPropertiesKHR"
+            | b"vkWriteAccelerationStructuresPropertiesKHR"
+            | b"vkGetDeviceAccelerationStructureCompatibilityKHR"
+            | b"vkCreateAccelerationStructureKHR"
+            | b"vkCmdBuildAccelerationStructuresKHR"
+            | b"vkCmdBuildAccelerationStructuresIndirectKHR"
+            | b"vkBuildAccelerationStructuresKHR"
+            | b"vkGetAccelerationStructureDeviceAddressKHR"
+            | b"vkGetAccelerationStructureBuildSizesKHR" => {
+                caps.enabled(c"VK_KHR_acceleration_structure")
+            }
+            b"vkBindBufferMemory2KHR" | b"vkBindImageMemory2KHR" => {
+                caps.enabled(c"VK_KHR_bind_memory2")
+            }
+            b"vkGetBufferOpaqueCaptureAddressKHR"
+            | b"vkGetBufferDeviceAddressKHR"
+            | b"vkGetDeviceMemoryOpaqueCaptureAddressKHR" => {
+                caps.enabled(c"VK_KHR_buffer_device_address")
+            }
+            b"vkGetCalibratedTimestampsKHR" => caps.enabled(c"VK_KHR_calibrated_timestamps"),
+            b"vkCmdCopyBuffer2KHR"
+            | b"vkCmdCopyImage2KHR"
+            | b"vkCmdBlitImage2KHR"
+            | b"vkCmdCopyBufferToImage2KHR"
+            | b"vkCmdCopyImageToBuffer2KHR"
+            | b"vkCmdResolveImage2KHR" => caps.enabled(c"VK_KHR_copy_commands2"),
+            b"vkCmdCopyMemoryIndirectKHR" | b"vkCmdCopyMemoryToImageIndirectKHR" => {
+                caps.enabled(c"VK_KHR_copy_memory_indirect")
+            }
+            b"vkCreateRenderPass2KHR"
+            | b"vkCmdBeginRenderPass2KHR"
+            | b"vkCmdNextSubpass2KHR"
+            | b"vkCmdEndRenderPass2KHR" => caps.enabled(c"VK_KHR_create_renderpass2"),
+            b"vkCreateDeferredOperationKHR"
+            | b"vkDestroyDeferredOperationKHR"
+            | b"vkGetDeferredOperationMaxConcurrencyKHR"
+            | b"vkGetDeferredOperationResultKHR"
+            | b"vkDeferredOperationJoinKHR" => caps.enabled(c"VK_KHR_deferred_host_operations"),
+            b"vkCreateDescriptorUpdateTemplateKHR"
+            | b"vkDestroyDescriptorUpdateTemplateKHR"
+            | b"vkUpdateDescriptorSetWithTemplateKHR" => {
+                caps.enabled(c"VK_KHR_descriptor_update_template")
+            }
+            b"vkCmdCopyMemoryKHR"
+            | b"vkCmdCopyMemoryToImageKHR"
+            | b"vkCmdCopyImageToMemoryKHR"
+            | b"vkCmdUpdateMemoryKHR"
+            | b"vkCmdFillMemoryKHR"
+            | b"vkCmdCopyQueryPoolResultsToMemoryKHR"
+            | b"vkCmdBindIndexBuffer3KHR"
+            | b"vkCmdBindVertexBuffers3KHR"
+            | b"vkCmdDrawIndirect2KHR"
+            | b"vkCmdDrawIndexedIndirect2KHR"
+            | b"vkCmdDispatchIndirect2KHR" => caps.enabled(c"VK_KHR_device_address_commands"),
+            b"vkGetDeviceFaultReportsKHR" | b"vkGetDeviceFaultDebugInfoKHR" => {
+                caps.enabled(c"VK_KHR_device_fault")
+            }
+            b"vkGetDeviceGroupPeerMemoryFeaturesKHR"
+            | b"vkCmdSetDeviceMaskKHR"
+            | b"vkCmdDispatchBaseKHR" => caps.enabled(c"VK_KHR_device_group"),
+            b"vkCreateSharedSwapchainsKHR" => caps.enabled(c"VK_KHR_display_swapchain"),
+            b"vkCmdDrawIndirectCountKHR" | b"vkCmdDrawIndexedIndirectCountKHR" => {
+                caps.enabled(c"VK_KHR_draw_indirect_count")
+            }
+            b"vkCmdBeginRenderingKHR" | b"vkCmdEndRenderingKHR" => {
+                caps.enabled(c"VK_KHR_dynamic_rendering")
+            }
+            b"vkCmdSetRenderingAttachmentLocationsKHR"
+            | b"vkCmdSetRenderingInputAttachmentIndicesKHR" => {
+                caps.enabled(c"VK_KHR_dynamic_rendering_local_read")
+            }
+            b"vkGetFenceFdKHR" | b"vkImportFenceFdKHR" => caps.enabled(c"VK_KHR_external_fence_fd"),
+            b"vkGetFenceWin32HandleKHR" | b"vkImportFenceWin32HandleKHR" => {
+                caps.enabled(c"VK_KHR_external_fence_win32")
+            }
+            b"vkGetMemoryFdKHR" | b"vkGetMemoryFdPropertiesKHR" => {
+                caps.enabled(c"VK_KHR_external_memory_fd")
+            }
+            b"vkGetMemoryWin32HandleKHR" | b"vkGetMemoryWin32HandlePropertiesKHR" => {
+                caps.enabled(c"VK_KHR_external_memory_win32")
+            }
+            b"vkGetSemaphoreFdKHR" | b"vkImportSemaphoreFdKHR" => {
+                caps.enabled(c"VK_KHR_external_semaphore_fd")
+            }
+            b"vkGetSemaphoreWin32HandleKHR" | b"vkImportSemaphoreWin32HandleKHR" => {
+                caps.enabled(c"VK_KHR_external_semaphore_win32")
+            }
+            b"vkCmdSetFragmentShadingRateKHR" => caps.enabled(c"VK_KHR_fragment_shading_rate"),
+            b"vkGetBufferMemoryRequirements2KHR"
+            | b"vkGetImageMemoryRequirements2KHR"
+            | b"vkGetImageSparseMemoryRequirements2KHR" => {
+                caps.enabled(c"VK_KHR_get_memory_requirements2")
+            }
+            b"vkCmdSetLineStippleKHR" => caps.enabled(c"VK_KHR_line_rasterization"),
+            b"vkTrimCommandPoolKHR" => caps.enabled(c"VK_KHR_maintenance1"),
+            b"vkCmdEndRendering2KHR" => caps.enabled(c"VK_KHR_maintenance10"),
+            b"vkGetDescriptorSetLayoutSupportKHR" => caps.enabled(c"VK_KHR_maintenance3"),
+            b"vkGetDeviceBufferMemoryRequirementsKHR"
+            | b"vkGetDeviceImageMemoryRequirementsKHR"
+            | b"vkGetDeviceImageSparseMemoryRequirementsKHR" => {
+                caps.enabled(c"VK_KHR_maintenance4")
+            }
+            b"vkGetRenderingAreaGranularityKHR"
+            | b"vkCmdBindIndexBuffer2KHR"
+            | b"vkGetImageSubresourceLayout2KHR"
+            | b"vkGetDeviceImageSubresourceLayoutKHR" => caps.enabled(c"VK_KHR_maintenance5"),
+            b"vkCmdBindDescriptorSets2KHR" | b"vkCmdPushConstants2KHR" => {
+                caps.enabled(c"VK_KHR_maintenance6")
+            }
+            b"vkMapMemory2KHR" | b"vkUnmapMemory2KHR" => caps.enabled(c"VK_KHR_map_memory2"),
+            b"vkAcquireProfilingLockKHR" | b"vkReleaseProfilingLockKHR" => {
+                caps.enabled(c"VK_KHR_performance_query")
+            }
+            b"vkCreatePipelineBinariesKHR"
+            | b"vkDestroyPipelineBinaryKHR"
+            | b"vkGetPipelineKeyKHR"
+            | b"vkGetPipelineBinaryDataKHR"
+            | b"vkReleaseCapturedPipelineDataKHR" => caps.enabled(c"VK_KHR_pipeline_binary"),
+            b"vkGetPipelineExecutablePropertiesKHR"
+            | b"vkGetPipelineExecutableStatisticsKHR"
+            | b"vkGetPipelineExecutableInternalRepresentationsKHR" => {
+                caps.enabled(c"VK_KHR_pipeline_executable_properties")
+            }
+            b"vkWaitForPresentKHR" => caps.enabled(c"VK_KHR_present_wait"),
+            b"vkWaitForPresent2KHR" => caps.enabled(c"VK_KHR_present_wait2"),
+            b"vkCmdPushDescriptorSetKHR" => caps.enabled(c"VK_KHR_push_descriptor"),
+            b"vkCmdTraceRaysKHR"
+            | b"vkGetRayTracingShaderGroupHandlesKHR"
+            | b"vkGetRayTracingCaptureReplayShaderGroupHandlesKHR"
+            | b"vkCreateRayTracingPipelinesKHR"
+            | b"vkCmdTraceRaysIndirectKHR"
+            | b"vkGetRayTracingShaderGroupStackSizeKHR"
+            | b"vkCmdSetRayTracingPipelineStackSizeKHR" => {
+                caps.enabled(c"VK_KHR_ray_tracing_pipeline")
+            }
+            b"vkCreateSamplerYcbcrConversionKHR" | b"vkDestroySamplerYcbcrConversionKHR" => {
+                caps.enabled(c"VK_KHR_sampler_ycbcr_conversion")
+            }
+            b"vkGetSwapchainStatusKHR" => caps.enabled(c"VK_KHR_shared_presentable_image"),
+            b"vkCreateSwapchainKHR"
+            | b"vkDestroySwapchainKHR"
+            | b"vkGetSwapchainImagesKHR"
+            | b"vkAcquireNextImageKHR"
+            | b"vkQueuePresentKHR" => caps.enabled(c"VK_KHR_swapchain"),
+            b"vkReleaseSwapchainImagesKHR" => caps.enabled(c"VK_KHR_swapchain_maintenance1"),
+            b"vkCmdSetEvent2KHR"
+            | b"vkCmdResetEvent2KHR"
+            | b"vkCmdWaitEvents2KHR"
+            | b"vkCmdPipelineBarrier2KHR"
+            | b"vkQueueSubmit2KHR"
+            | b"vkCmdWriteTimestamp2KHR" => caps.enabled(c"VK_KHR_synchronization2"),
+            b"vkGetSemaphoreCounterValueKHR" | b"vkWaitSemaphoresKHR" | b"vkSignalSemaphoreKHR" => {
+                caps.enabled(c"VK_KHR_timeline_semaphore")
+            }
+            b"vkCreateCuModuleNVX"
+            | b"vkCreateCuFunctionNVX"
+            | b"vkDestroyCuModuleNVX"
+            | b"vkDestroyCuFunctionNVX"
+            | b"vkCmdCuLaunchKernelNVX" => caps.enabled(c"VK_NVX_binary_import"),
+            b"vkGetImageViewHandleNVX"
+            | b"vkGetImageViewHandle64NVX"
+            | b"vkGetImageViewAddressNVX"
+            | b"vkGetDeviceCombinedImageSamplerIndexNVX" => {
+                caps.enabled(c"VK_NVX_image_view_handle")
+            }
+            b"vkCmdSetViewportWScalingNV" => caps.enabled(c"VK_NV_clip_space_w_scaling"),
+            b"vkGetClusterAccelerationStructureBuildSizesNV"
+            | b"vkCmdBuildClusterAccelerationStructureIndirectNV" => {
+                caps.enabled(c"VK_NV_cluster_acceleration_structure")
+            }
+            b"vkCmdSetComputeOccupancyPriorityNV" => {
+                caps.enabled(c"VK_NV_compute_occupancy_priority")
+            }
+            b"vkConvertCooperativeVectorMatrixNV" | b"vkCmdConvertCooperativeVectorMatrixNV" => {
+                caps.enabled(c"VK_NV_cooperative_vector")
+            }
+            b"vkCmdCopyMemoryIndirectNV" | b"vkCmdCopyMemoryToImageIndirectNV" => {
+                caps.enabled(c"VK_NV_copy_memory_indirect")
+            }
+            b"vkCmdSetCheckpointNV" | b"vkGetQueueCheckpointDataNV" => {
+                caps.enabled(c"VK_NV_device_diagnostic_checkpoints")
+            }
+            b"vkCmdExecuteGeneratedCommandsNV"
+            | b"vkCmdPreprocessGeneratedCommandsNV"
+            | b"vkCmdBindPipelineShaderGroupNV"
+            | b"vkGetGeneratedCommandsMemoryRequirementsNV"
+            | b"vkCreateIndirectCommandsLayoutNV"
+            | b"vkDestroyIndirectCommandsLayoutNV" => {
+                caps.enabled(c"VK_NV_device_generated_commands")
+            }
+            b"vkCmdUpdatePipelineIndirectBufferNV"
+            | b"vkGetPipelineIndirectMemoryRequirementsNV"
+            | b"vkGetPipelineIndirectDeviceAddressNV" => {
+                caps.enabled(c"VK_NV_device_generated_commands_compute")
+            }
+            b"vkCreateExternalComputeQueueNV"
+            | b"vkDestroyExternalComputeQueueNV"
+            | b"vkGetExternalComputeQueueDataNV" => caps.enabled(c"VK_NV_external_compute_queue"),
+            b"vkGetMemoryRemoteAddressNV" => caps.enabled(c"VK_NV_external_memory_rdma"),
+            b"vkGetMemoryWin32HandleNV" => caps.enabled(c"VK_NV_external_memory_win32"),
+            b"vkCmdSetFragmentShadingRateEnumNV" => {
+                caps.enabled(c"VK_NV_fragment_shading_rate_enums")
+            }
+            b"vkSetLatencySleepModeLegacyNV"
+            | b"vkLatencySleepLegacyNV"
+            | b"vkSetLatencyMarkerLegacyNV"
+            | b"vkGetLatencyTimingsLegacyNV"
+            | b"vkQueueNotifyOutOfBandLegacyNV"
+            | b"vkGetSleepStatusLegacyNV"
+            | b"vkShutdownLatencyDeviceLegacyNV" => caps.enabled(c"VK_NV_low_latency"),
+            b"vkSetLatencySleepModeNV"
+            | b"vkLatencySleepNV"
+            | b"vkSetLatencyMarkerNV"
+            | b"vkGetLatencyTimingsNV"
+            | b"vkQueueNotifyOutOfBandNV" => caps.enabled(c"VK_NV_low_latency2"),
+            b"vkCmdDecompressMemoryNV" | b"vkCmdDecompressMemoryIndirectCountNV" => {
+                caps.enabled(c"VK_NV_memory_decompression")
+            }
+            b"vkCmdDrawMeshTasksNV" | b"vkCmdDrawMeshTasksIndirectNV" => {
+                caps.enabled(c"VK_NV_mesh_shader")
+            }
+            b"vkCreateOpticalFlowSessionNV"
+            | b"vkDestroyOpticalFlowSessionNV"
+            | b"vkBindOpticalFlowSessionImageNV"
+            | b"vkCmdOpticalFlowExecuteNV" => caps.enabled(c"VK_NV_optical_flow"),
+            b"vkGetPartitionedAccelerationStructuresBuildSizesNV"
+            | b"vkCmdBuildPartitionedAccelerationStructuresNV" => {
+                caps.enabled(c"VK_NV_partitioned_acceleration_structure")
+            }
+            b"vkCompileDeferredNV"
+            | b"vkCreateAccelerationStructureNV"
+            | b"vkDestroyAccelerationStructureNV"
+            | b"vkGetAccelerationStructureMemoryRequirementsNV"
+            | b"vkBindAccelerationStructureMemoryNV"
+            | b"vkCmdCopyAccelerationStructureNV"
+            | b"vkCmdWriteAccelerationStructuresPropertiesNV"
+            | b"vkCmdBuildAccelerationStructureNV"
+            | b"vkCmdTraceRaysNV"
+            | b"vkGetRayTracingShaderGroupHandlesNV"
+            | b"vkGetAccelerationStructureHandleNV"
+            | b"vkCreateRayTracingPipelinesNV" => caps.enabled(c"VK_NV_ray_tracing"),
+            b"vkCmdSetExclusiveScissorNV" | b"vkCmdSetExclusiveScissorEnableNV" => {
+                caps.enabled(c"VK_NV_scissor_exclusive")
+            }
+            b"vkCmdBindShadingRateImageNV"
+            | b"vkCmdSetViewportShadingRatePaletteNV"
+            | b"vkCmdSetCoarseSampleOrderNV" => caps.enabled(c"VK_NV_shading_rate_image"),
+            b"vkQueueSetPerfHintQCOM" => caps.enabled(c"VK_QCOM_queue_perf_hint"),
+            b"vkCmdBindTileMemoryQCOM" => caps.enabled(c"VK_QCOM_tile_memory_heap"),
+            b"vkGetFramebufferTilePropertiesQCOM" | b"vkGetDynamicRenderingTilePropertiesQCOM" => {
+                caps.enabled(c"VK_QCOM_tile_properties")
+            }
+            b"vkCmdDispatchTileQCOM"
+            | b"vkCmdBeginPerTileExecutionQCOM"
+            | b"vkCmdEndPerTileExecutionQCOM" => caps.enabled(c"VK_QCOM_tile_shading"),
+            b"vkGetDescriptorSetLayoutHostMappingInfoVALVE"
+            | b"vkGetDescriptorSetHostMappingVALVE" => {
+                caps.enabled(c"VK_VALVE_descriptor_set_host_mapping")
+            }
+            b"vkDestroyDevice"
+            | b"vkGetDeviceQueue"
+            | b"vkQueueSubmit"
+            | b"vkQueueWaitIdle"
+            | b"vkDeviceWaitIdle"
+            | b"vkAllocateMemory"
+            | b"vkFreeMemory"
+            | b"vkMapMemory"
+            | b"vkUnmapMemory"
+            | b"vkFlushMappedMemoryRanges"
+            | b"vkInvalidateMappedMemoryRanges"
+            | b"vkGetDeviceMemoryCommitment"
+            | b"vkGetBufferMemoryRequirements"
+            | b"vkBindBufferMemory"
+            | b"vkGetImageMemoryRequirements"
+            | b"vkBindImageMemory"
+            | b"vkGetImageSparseMemoryRequirements"
+            | b"vkQueueBindSparse"
+            | b"vkCreateFence"
+            | b"vkDestroyFence"
+            | b"vkResetFences"
+            | b"vkGetFenceStatus"
+            | b"vkWaitForFences"
+            | b"vkCreateSemaphore"
+            | b"vkDestroySemaphore"
+            | b"vkCreateEvent"
+            | b"vkDestroyEvent"
+            | b"vkGetEventStatus"
+            | b"vkSetEvent"
+            | b"vkResetEvent"
+            | b"vkCreateQueryPool"
+            | b"vkDestroyQueryPool"
+            | b"vkGetQueryPoolResults"
+            | b"vkCreateBuffer"
+            | b"vkDestroyBuffer"
+            | b"vkCreateBufferView"
+            | b"vkDestroyBufferView"
+            | b"vkCreateImage"
+            | b"vkDestroyImage"
+            | b"vkGetImageSubresourceLayout"
+            | b"vkCreateImageView"
+            | b"vkDestroyImageView"
+            | b"vkCreateShaderModule"
+            | b"vkDestroyShaderModule"
+            | b"vkCreatePipelineCache"
+            | b"vkDestroyPipelineCache"
+            | b"vkGetPipelineCacheData"
+            | b"vkMergePipelineCaches"
+            | b"vkCreateGraphicsPipelines"
+            | b"vkCreateComputePipelines"
+            | b"vkDestroyPipeline"
+            | b"vkCreatePipelineLayout"
+            | b"vkDestroyPipelineLayout"
+            | b"vkCreateSampler"
+            | b"vkDestroySampler"
+            | b"vkCreateDescriptorSetLayout"
+            | b"vkDestroyDescriptorSetLayout"
+            | b"vkCreateDescriptorPool"
+            | b"vkDestroyDescriptorPool"
+            | b"vkResetDescriptorPool"
+            | b"vkAllocateDescriptorSets"
+            | b"vkFreeDescriptorSets"
+            | b"vkUpdateDescriptorSets"
+            | b"vkCreateFramebuffer"
+            | b"vkDestroyFramebuffer"
+            | b"vkCreateRenderPass"
+            | b"vkDestroyRenderPass"
+            | b"vkGetRenderAreaGranularity"
+            | b"vkCreateCommandPool"
+            | b"vkDestroyCommandPool"
+            | b"vkResetCommandPool"
+            | b"vkAllocateCommandBuffers"
+            | b"vkFreeCommandBuffers"
+            | b"vkBeginCommandBuffer"
+            | b"vkEndCommandBuffer"
+            | b"vkResetCommandBuffer"
+            | b"vkCmdBindPipeline"
+            | b"vkCmdSetViewport"
+            | b"vkCmdSetScissor"
+            | b"vkCmdSetLineWidth"
+            | b"vkCmdSetDepthBias"
+            | b"vkCmdSetBlendConstants"
+            | b"vkCmdSetDepthBounds"
+            | b"vkCmdSetStencilCompareMask"
+            | b"vkCmdSetStencilWriteMask"
+            | b"vkCmdSetStencilReference"
+            | b"vkCmdBindDescriptorSets"
+            | b"vkCmdBindIndexBuffer"
+            | b"vkCmdBindVertexBuffers"
+            | b"vkCmdDraw"
+            | b"vkCmdDrawIndexed"
+            | b"vkCmdDrawIndirect"
+            | b"vkCmdDrawIndexedIndirect"
+            | b"vkCmdDispatch"
+            | b"vkCmdDispatchIndirect"
+            | b"vkCmdCopyBuffer"
+            | b"vkCmdCopyImage"
+            | b"vkCmdBlitImage"
+            | b"vkCmdCopyBufferToImage"
+            | b"vkCmdCopyImageToBuffer"
+            | b"vkCmdUpdateBuffer"
+            | b"vkCmdFillBuffer"
+            | b"vkCmdClearColorImage"
+            | b"vkCmdClearDepthStencilImage"
+            | b"vkCmdClearAttachments"
+            | b"vkCmdResolveImage"
+            | b"vkCmdSetEvent"
+            | b"vkCmdResetEvent"
+            | b"vkCmdWaitEvents"
+            | b"vkCmdPipelineBarrier"
+            | b"vkCmdBeginQuery"
+            | b"vkCmdEndQuery"
+            | b"vkCmdResetQueryPool"
+            | b"vkCmdWriteTimestamp"
+            | b"vkCmdCopyQueryPoolResults"
+            | b"vkCmdPushConstants"
+            | b"vkCmdBeginRenderPass"
+            | b"vkCmdNextSubpass"
+            | b"vkCmdEndRenderPass"
+            | b"vkCmdExecuteCommands" => caps.version >= API_VERSION_1_0,
+            b"vkTrimCommandPool"
+            | b"vkGetDeviceGroupPeerMemoryFeatures"
+            | b"vkBindBufferMemory2"
+            | b"vkBindImageMemory2"
+            | b"vkCmdSetDeviceMask"
+            | b"vkCmdDispatchBase"
+            | b"vkCreateDescriptorUpdateTemplate"
+            | b"vkDestroyDescriptorUpdateTemplate"
+            | b"vkUpdateDescriptorSetWithTemplate"
+            | b"vkGetBufferMemoryRequirements2"
+            | b"vkGetImageMemoryRequirements2"
+            | b"vkGetImageSparseMemoryRequirements2"
+            | b"vkCreateSamplerYcbcrConversion"
+            | b"vkDestroySamplerYcbcrConversion"
+            | b"vkGetDeviceQueue2"
+            | b"vkGetDescriptorSetLayoutSupport" => caps.version >= API_VERSION_1_1,
+            b"vkResetQueryPool"
+            | b"vkCreateRenderPass2"
+            | b"vkCmdBeginRenderPass2"
+            | b"vkCmdNextSubpass2"
+            | b"vkCmdEndRenderPass2"
+            | b"vkGetSemaphoreCounterValue"
+            | b"vkWaitSemaphores"
+            | b"vkSignalSemaphore"
+            | b"vkCmdDrawIndirectCount"
+            | b"vkCmdDrawIndexedIndirectCount"
+            | b"vkGetBufferOpaqueCaptureAddress"
+            | b"vkGetBufferDeviceAddress"
+            | b"vkGetDeviceMemoryOpaqueCaptureAddress" => caps.version >= API_VERSION_1_2,
+            b"vkGetDeviceBufferMemoryRequirements"
+            | b"vkGetDeviceImageMemoryRequirements"
+            | b"vkGetDeviceImageSparseMemoryRequirements"
+            | b"vkCmdSetCullMode"
+            | b"vkCmdSetFrontFace"
+            | b"vkCmdSetPrimitiveTopology"
+            | b"vkCmdSetViewportWithCount"
+            | b"vkCmdSetScissorWithCount"
+            | b"vkCmdBindVertexBuffers2"
+            | b"vkCmdSetDepthTestEnable"
+            | b"vkCmdSetDepthWriteEnable"
+            | b"vkCmdSetDepthCompareOp"
+            | b"vkCmdSetDepthBoundsTestEnable"
+            | b"vkCmdSetStencilTestEnable"
+            | b"vkCmdSetStencilOp"
+            | b"vkCmdSetRasterizerDiscardEnable"
+            | b"vkCmdSetDepthBiasEnable"
+            | b"vkCmdSetPrimitiveRestartEnable"
+            | b"vkCreatePrivateDataSlot"
+            | b"vkDestroyPrivateDataSlot"
+            | b"vkSetPrivateData"
+            | b"vkGetPrivateData"
+            | b"vkCmdCopyBuffer2"
+            | b"vkCmdCopyImage2"
+            | b"vkCmdBlitImage2"
+            | b"vkCmdCopyBufferToImage2"
+            | b"vkCmdCopyImageToBuffer2"
+            | b"vkCmdResolveImage2"
+            | b"vkCmdSetEvent2"
+            | b"vkCmdResetEvent2"
+            | b"vkCmdWaitEvents2"
+            | b"vkCmdPipelineBarrier2"
+            | b"vkQueueSubmit2"
+            | b"vkCmdWriteTimestamp2"
+            | b"vkCmdBeginRendering"
+            | b"vkCmdEndRendering" => caps.version >= API_VERSION_1_3,
+            b"vkGetRenderingAreaGranularity"
+            | b"vkCmdPushDescriptorSet"
+            | b"vkCmdPushDescriptorSetWithTemplate"
+            | b"vkCmdSetLineStipple"
+            | b"vkCmdBindIndexBuffer2"
+            | b"vkCopyMemoryToImage"
+            | b"vkCopyImageToMemory"
+            | b"vkCopyImageToImage"
+            | b"vkTransitionImageLayout"
+            | b"vkGetImageSubresourceLayout2"
+            | b"vkGetDeviceImageSubresourceLayout"
+            | b"vkMapMemory2"
+            | b"vkUnmapMemory2"
+            | b"vkCmdBindDescriptorSets2"
+            | b"vkCmdPushConstants2"
+            | b"vkCmdPushDescriptorSet2"
+            | b"vkCmdPushDescriptorSetWithTemplate2"
+            | b"vkCmdSetRenderingAttachmentLocations"
+            | b"vkCmdSetRenderingInputAttachmentIndices" => caps.version >= API_VERSION_1_4,
+
+            _ => false,
+        };
+        // SAFETY: the filter qualifies each spelling before consulting the object's resolver.
+        unsafe { Self::load(|name| if eligible(name) { get(name) } else { None }) }
     }
 }
