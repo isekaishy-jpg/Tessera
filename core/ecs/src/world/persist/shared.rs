@@ -77,11 +77,11 @@ struct Group<T> {
     owners: Vec<(usize, usize)>,
 }
 impl<T: Clone + Eq + Hash + Reflect> Pending for Group<T> {
-    fn shapes(&self, world: &mut World, shapes: &mut [u32]) {
+    fn shapes(&mut self, world: &mut World, shapes: &mut [u32]) {
         let keys: Vec<_> = self
             .dictionary
-            .iter()
-            .map(|v| world.intern_shared(Shared(v.clone())))
+            .drain(..)
+            .map(|v| world.intern_shared(Shared(v)))
             .collect();
         let mut edges = FxHashMap::default();
         for &(owner, ordinal) in &self.owners {

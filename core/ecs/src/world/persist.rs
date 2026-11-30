@@ -35,8 +35,8 @@ pub(super) enum Role {
 
 /// Data initialized and owned by a private import until the file has passed validation.
 trait Pending {
-    /// Include any dense component in its owner's final table.
-    fn shapes(&self, _: &mut World, _: &mut [u32]) {}
+    /// Prepare final tables and intern shared values before any rows become live.
+    fn shapes(&mut self, _: &mut World, _: &mut [u32]) {}
     /// Publish values and return any replaced singleton to drop after structural publication.
     fn publish(
         self: Box<Self>,
@@ -286,19 +286,30 @@ impl World {
         }
         graph.capture_residents(self, n, &outside.handles);
         let mut shapes = vec![0; n];
-        for column in &columns {
+        for column in &mut columns {
             column.shapes(self, &mut shapes);
         }
-        crate::identity::import(&uids);
+        if !options.fresh_uids {
+            crate::identity::import(&uids);
+        }
         crate::identity::import(&outside.uids);
         for (token, uid) in outside.tokens {
             self.external.bind(token, uid);
         }
+        // Fresh allocation is increasing, as is the validated local directory. Skip an
+        // accidental match with a foreign template without reserving its pages globally.
+        let mut template = uids.iter().copied().peekable();
         for (((ticket, &entity), &uid), &shape) in
             tickets.into_iter().zip(&entities).zip(&uids).zip(&shapes)
         {
             let uid = if options.fresh_uids {
-                self.identities.allocate()
+                loop {
+                    let candidate = self.identities.allocate();
+                    while template.next_if(|saved| *saved < candidate).is_some() {}
+                    if template.next_if_eq(&candidate).is_none() {
+                        break candidate;
+                    }
+                }
             } else {
                 uid
             };

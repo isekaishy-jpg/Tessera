@@ -15,6 +15,65 @@ struct Record {
 #[derive(Reflect)]
 struct Revision(u32);
 
+#[test]
+fn loading_interns_shared_values_before_publishing_runtime_rows() {
+    use std::cell::Cell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use tessera_ecs::Shared;
+    use tessera_ecs::reflect::{RuntimeSchema, RuntimeType};
+
+    thread_local! { static ARMED: Cell<bool> = const { Cell::new(false) }; }
+    #[derive(Clone, Eq, Hash, PartialEq, Reflect)]
+    struct Material(u32);
+    impl Drop for Material {
+        fn drop(&mut self) {
+            assert!(!ARMED.replace(false), "retiring duplicate material");
+        }
+    }
+    let mut source = World::new();
+    source.persist_shared::<Material>().unwrap();
+    let runtime = source
+        .reflect_dynamic(
+            "Weight",
+            RuntimeSchema {
+                size: 4,
+                align: 4,
+                root: RuntimeType::U32,
+            },
+        )
+        .unwrap();
+    let row = source.spawn_empty();
+    let uid = source.uid(row).unwrap();
+    source.set_shared(row, Shared(Material(5))).unwrap();
+    let weight = 12u32.to_le_bytes();
+    source.insert_bytes(row, runtime, &weight).unwrap();
+    let file = source.save().unwrap();
+
+    let mut world = World::new();
+    world.persist_shared::<Material>().unwrap();
+    ARMED.set(true);
+    let imported = world.load(&file).unwrap()[0];
+    assert!(
+        ARMED.replace(false),
+        "new dictionary entry should move into the pool"
+    );
+    let runtime = world.reflected_component("Weight").unwrap();
+    assert_eq!(world.get_bytes(imported, runtime), Some(weight.as_slice()));
+    assert!(world.despawn(imported));
+
+    let resident = world.spawn_empty();
+    world.set_shared(resident, Shared(Material(5))).unwrap();
+    ARMED.set(true);
+    assert!(catch_unwind(AssertUnwindSafe(|| world.load(&file))).is_err());
+    assert_eq!(world.resolve(uid), None);
+    assert_eq!(world.len(), 1);
+    assert_eq!(world.shared::<Material>(resident).unwrap().0.0, 5);
+    let imported = world.load(&file).unwrap()[0];
+    assert_eq!(world.get_bytes(imported, runtime), Some(weight.as_slice()));
+    assert!(world.save().is_ok());
+    assert!(world.despawn(imported));
+}
+
 /// Build a real file through normal public ECS APIs.
 fn fixture() -> Vec<u8> {
     let mut w = World::new();

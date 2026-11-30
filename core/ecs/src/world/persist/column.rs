@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// Component values in ascending entity-directory order.
 struct Column<T>(Vec<(usize, T)>);
 impl<T: Component> Pending for Column<T> {
-    fn shapes(&self, world: &mut World, shapes: &mut [u32]) {
+    fn shapes(&mut self, world: &mut World, shapes: &mut [u32]) {
         if T::STORAGE != Storage::Dense {
             return;
         }

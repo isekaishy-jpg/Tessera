@@ -28,7 +28,7 @@ struct RuntimeColumn {
     rows: Vec<(usize, Box<[u8]>)>,
 }
 impl Pending for RuntimeColumn {
-    fn shapes(&self, w: &mut World, shapes: &mut [u32]) {
+    fn shapes(&mut self, w: &mut World, shapes: &mut [u32]) {
         let id = w.install_dynamic(&self.name, self.layout.clone()).index as usize;
         if !self.layout.sparse {
             for &(i, _) in &self.rows {
