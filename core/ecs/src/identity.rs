@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One block amortizes process-wide ID allocation and reverse lookup.
 const SIZE: usize = 256;
+/// Maximum number of missing page numbers to bridge in the compact directory.
+const MAX_GAP: u64 = 8;
 
 /// Next process-local block and occupied imported blocks beyond that frontier.
 static ISSUER: Mutex<(u64, BTreeSet<u64>)> = Mutex::new((1, BTreeSet::new()));
@@ -67,7 +69,7 @@ impl Page {
 /// Index of live stable identities in one world.
 #[derive(Default)]
 pub(crate) struct Identities {
-    /// Compact directory for contiguous process UID blocks owned by this world.
+    /// Compact directory for nearby UID blocks, including small gaps from other worlds.
     pages: Vec<Option<Page>>,
     /// Page number at directory offset zero.
     first: u64,
@@ -109,9 +111,27 @@ impl Identities {
             if !issuer.1.remove(&page) {
                 self.cursor = page * SIZE as u64;
                 self.imports = IMPORTS.load(Ordering::Relaxed);
+                drop(issuer);
+                self.focus(page);
                 return;
             }
         }
+    }
+
+    /// Follow a new local allocation range after a large gap. Imports alone never move it.
+    fn focus(&mut self, key: u64) {
+        if !self.pages.is_empty()
+            && key.wrapping_sub(self.first) <= self.pages.len() as u64 + MAX_GAP
+        {
+            return;
+        }
+        for (offset, page) in std::mem::take(&mut self.pages).into_iter().enumerate() {
+            if let Some(page) = page {
+                self.other.insert(self.first + offset as u64, page);
+            }
+        }
+        self.first = key;
+        self.pages.push(self.other.remove(&key));
     }
 
     /// Register a validated UID and slot.
@@ -126,9 +146,12 @@ impl Identities {
         let index = key.wrapping_sub(self.first);
         let page = if index < self.pages.len() as u64 {
             self.pages[index as usize].get_or_insert_with(|| Page::new(offset, slot))
-        } else if index == self.pages.len() as u64 && !self.other.contains_key(&key) {
-            self.pages.push(Some(Page::new(offset, slot)));
-            self.pages.last_mut().unwrap().as_mut().unwrap()
+        } else if index <= self.pages.len() as u64 + MAX_GAP {
+            // Lookup and removal consult only this directory inside its window.
+            for i in self.pages.len()..=index as usize {
+                self.pages.push(self.other.remove(&(self.first + i as u64)));
+            }
+            self.pages[index as usize].get_or_insert_with(|| Page::new(offset, slot))
         } else {
             self.other
                 .entry(key)
@@ -197,22 +220,45 @@ impl Identities {
         }
     }
 
-    /// Release directory space left by a long succession of retired UID pages.
+    /// Compact the largest group of nearby occupied pages. Prefer a shorter span, then
+    /// a lower starting page when groups contain the same number of pages.
     pub(crate) fn trim(&mut self) {
-        let start = self.pages.iter().position(Option::is_some);
-        if let Some(start) = start {
-            let end = self.pages.iter().rposition(Option::is_some).unwrap() + 1;
-            self.pages.truncate(end);
-            self.pages.drain(..start);
-            self.first += start as u64;
-        } else {
-            self.pages.clear();
-            if let Some(&key) = self.other.keys().next() {
-                self.first = key;
-                self.pages.push(self.other.remove(&key));
+        if self.other.is_empty() && self.pages.iter().all(Option::is_some) {
+            self.pages.shrink_to_fit();
+            self.other.shrink_to_fit();
+            return;
+        }
+        let mut live: Vec<_> = self.other.drain().collect();
+        for (i, page) in self.pages.drain(..).enumerate() {
+            if let Some(page) = page {
+                live.push((self.first + i as u64, page));
+            }
+        }
+        live.sort_unstable_by_key(|entry| entry.0);
+        let best = live
+            .chunk_by(|a, b| b.0 - a.0 <= MAX_GAP + 1)
+            .min_by_key(|group| {
+                let span = group.last().unwrap().0 - group[0].0;
+                (std::cmp::Reverse(group.len()), span, group[0].0)
+            });
+        if let Some(group) = best {
+            self.first = group[0].0;
+            let last = group.last().unwrap().0;
+            self.pages
+                .resize_with((last - self.first + 1) as usize, || None);
+            for (key, page) in live {
+                if (self.first..=last).contains(&key) {
+                    self.pages[(key - self.first) as usize] = Some(page);
+                } else {
+                    self.other.insert(key, page);
+                }
             }
         }
         self.pages.shrink_to_fit();
         self.other.shrink_to_fit();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/boundaries/uid_pages.rs"]
+mod uid_pages;
