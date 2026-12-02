@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use std::{hint::black_box, time::Instant};
-use tessera_ecs::{Disabled, QueryState, World};
+use tessera_ecs::{Disabled, Entity, QueryState, World};
 
 #[path = "common/frame.rs"]
 mod frame;
@@ -93,13 +93,10 @@ fn measure(partitioned: bool) -> bool {
         checksum = black_box(sum);
         assert!((sum - expected).abs() <= expected.abs() * 1.0e-12);
     }
-    println!(
-        "layout={} rows={} checksum={checksum}",
-        if partitioned { "partitioned" } else { "flat" },
-        w.len()
-    );
+    let layout = if partitioned { "partitioned" } else { "flat" };
+    println!("layout={layout} rows={} checksum={checksum}", w.len());
     let mut passed = report(
-        "serial_24",
+        &format!("{layout}.serial_24"),
         frames,
         if partitioned { 45.6 } else { 36.4 },
         "ms",
@@ -113,8 +110,49 @@ fn measure(partitioned: bool) -> bool {
     assert_eq!(n, entities.len() - entities.len().div_ceil(100));
     let base = median(&full);
     println!("disabled baseline={base:.3} ms enabled_rows={n}");
-    passed &= report("update_one_percent_disabled", reduced, base * 1.03, "ms");
+    passed &= report(
+        &format!("{layout}.update_one_percent_disabled"),
+        reduced,
+        base * 1.03,
+        "ms",
+    );
+    parallel_update(w, &mut matrix, &entities, layout);
     passed
+}
+
+/// Ungated: the gated serial update again through `par_each`, on the same world with 1% disabled,
+/// as the baseline for standalone parallel queries. Every value is zeroed first, so the check
+/// proves that the parallel calls wrote every enabled row and no disabled one.
+fn parallel_update(
+    w: &mut World,
+    q: &mut QueryState<(&Pose, &mut Matrix)>,
+    entities: &[Entity],
+    layout: &str,
+) {
+    const ZERO: [[f32; 4]; 3] = [[0.0; 4]; 3];
+    q.each(w, |(_, mut m)| m.0 = ZERO).unwrap();
+    for &e in entities.iter().step_by(100) {
+        w.get_mut::<Matrix>(e).unwrap().0 = ZERO;
+    }
+    let mut times = Vec::new();
+    for _ in 0..15 {
+        let start = Instant::now();
+        q.par_each(w, |(p, mut m)| *m = geometry(*p).0).unwrap();
+        times.push(ms(start));
+    }
+    let mut written = 0;
+    q.each(w, |(p, m)| {
+        assert_eq!(m.0, geometry(*p).0.0);
+        written += 1;
+    })
+    .unwrap();
+    assert_eq!(written, entities.len() - entities.len().div_ceil(100));
+    for &e in entities.iter().step_by(100) {
+        assert_eq!(w.get::<Matrix>(e).unwrap().0, ZERO);
+    }
+    let warm = times.split_off(1);
+    timing::observe(&format!("{layout}.par_each_first"), times, "ms");
+    timing::observe(&format!("{layout}.par_each_warm"), warm, "ms");
 }
 
 /// Each layout runs in its own process, using the default optimized bench profile.

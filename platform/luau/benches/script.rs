@@ -4,6 +4,11 @@ use std::time::Instant;
 use tessera_ecs::{Component, Entity, Quat, QueryState, Reflect, Vec3, World};
 use tessera_luau::{Execution, Field, Script, ScriptLimits};
 
+// The ECS benches' reporter, so this target prints the same `qualify|` records.
+#[path = "../../../core/ecs/benches/common/timing.rs"]
+mod timing;
+use timing::{ms, observe, report};
+
 /// Thirty-two byte pose used in both selected-row and whole-column workloads.
 #[repr(C)]
 #[derive(Clone, Copy, Component, Reflect, Pod, Zeroable)]
@@ -102,14 +107,15 @@ fn workload(execution: Execution, mode: &str, limit: f64) -> bool {
             _ => unreachable!(),
         }
         if i >= 4 {
-            times.push(start.elapsed().as_secs_f64() * 1e3);
+            times.push(ms(start));
         }
     }
     verify(&world, &rows, mode, PASSES);
-    times.sort_by(f64::total_cmp);
-    let median = times[times.len() / 2];
-    println!("{execution:?} {mode}: {median:.4} ms (native target {limit} ms)");
-    execution == Execution::Interpreter || median <= limit
+    if execution == Execution::Interpreter {
+        observe(&format!("interpreter.{mode}"), times, "ms");
+        return true;
+    }
+    report(&format!("native.{mode}"), times, limit, "ms")
 }
 
 fn main() {

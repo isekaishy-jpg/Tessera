@@ -1,0 +1,116 @@
+# Declared measurement policy for the release benchmark targets ("Measurement policy" in
+# QUALIFICATION.md). A process emits exactly the `gates` and `observed` records of its target.
+
+# Top-level invocations per target.
+processes = 5
+# Each round runs every target once, starting one target later than the previous round.
+order = "rotated"
+# A launch waits for host CPU utilization at or below this, sampled over the interval below.
+max_load_percent = 10.0
+load_sample_seconds = 2
+# Samples before a launch is excluded for load.
+load_attempts = 5
+
+[[target]]
+package = "tessera-ecs"
+bench = "storage"
+gates = [
+    "flat.world_working_set",
+    "flat.generic_spawn_10k",
+    "flat.clone_1m",
+    "flat.lookup_100k",
+    "flat.change_find_10k",
+    "flat.tag_100k",
+    "flat.untag_100k",
+    "flat.sparse_add_10k",
+    "flat.sparse_remove_10k",
+    "partitioned.world_working_set",
+    "partitioned.generic_spawn_10k",
+    "partitioned.clone_1m",
+    "partitioned.lookup_100k",
+    "partitioned.change_find_10k",
+    "partitioned.tag_100k",
+    "partitioned.untag_100k",
+    "partitioned.sparse_add_10k",
+    "partitioned.sparse_remove_10k",
+    "partitioned.unload_cell_10k",
+    "typed5_10k",
+    "batch_100k",
+    "transfer_10k",
+    "section_unload_50k",
+]
+observed = []
+
+[[target]]
+package = "tessera-ecs"
+bench = "query"
+gates = [
+    "flat.serial_24",
+    "flat.update_one_percent_disabled",
+    "partitioned.serial_24",
+    "partitioned.update_one_percent_disabled",
+]
+observed = [
+    "flat.par_each_first",
+    "flat.par_each_warm",
+    "partitioned.par_each_first",
+    "partitioned.par_each_warm",
+]
+
+[[target]]
+package = "tessera-ecs"
+bench = "schedule"
+gates = ["scheduled_24", "observed_insert_10k", "small.game_frame", "large.game_frame"]
+observed = ["seeding.query_first", "seeding.query_warm"]
+
+[[target]]
+package = "tessera-ecs"
+bench = "relations"
+gates = [
+    "relate_300k",
+    "forward_pairs",
+    "reverse_10k",
+    "cleanup_1k_and_recount",
+    "propagate_110k",
+    "list_children_100k",
+    "incremental_order_100_reparents",
+    "propagate_100k",
+    "instantiate_100k",
+    "instances_100k_working_set",
+    "inherited_100k",
+]
+observed = []
+
+[[target]]
+package = "tessera-ecs"
+bench = "reflection"
+gates = ["field_handles", "units_save", "units_load", "editor_save", "editor_load"]
+observed = []
+
+[[target]]
+package = "tessera-ecs"
+bench = "streaming"
+gates = ["worker_load_50k", "merge_50k", "unload_50k", "fresh_instance_1k", "lod_bucket_update"]
+observed = []
+
+[[target]]
+package = "tessera-ecs"
+bench = "history"
+gates = [
+    "rollback_snapshot_300k",
+    "rollback_restore_300k",
+    "editor_undo_100",
+    "schedule_profile_overhead",
+]
+observed = []
+
+[[target]]
+package = "tessera-luau"
+bench = "script"
+gates = ["native.each", "native.list", "native.packed", "native.columns"]
+observed = [
+    "interpreter.each",
+    "interpreter.list",
+    "interpreter.packed",
+    "interpreter.columns",
+]

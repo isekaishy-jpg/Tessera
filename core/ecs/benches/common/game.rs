@@ -379,10 +379,10 @@ pub(super) fn measure(count: usize) -> bool {
         "npcs={count} final_entities={} extracted={}",
         states[599].0, states[599].1
     );
-    report(
-        "game_frame",
-        samples,
-        if count == 2000 { 0.29 } else { 2.03 },
-        "ms",
-    )
+    let (scene, limit) = if count == 2000 {
+        ("small", 0.29)
+    } else {
+        ("large", 2.03)
+    };
+    report(&format!("{scene}.game_frame"), samples, limit, "ms")
 }

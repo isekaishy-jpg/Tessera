@@ -1,6 +1,6 @@
 //! Deterministic scene shared by ECS regression workloads.
 
-mod timing;
+pub(super) mod timing;
 use tessera_ecs::{Component, Entity, Partition, Shared, World};
 pub(super) use timing::{ms, report};
 

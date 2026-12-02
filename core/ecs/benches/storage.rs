@@ -41,17 +41,17 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
     assert_eq!(world.len(), 1_000_000);
     if let Some(delta) = memory_mib().zip(base).map(|(now, base)| now - base) {
         passed &= report(
-            "world_working_set",
+            &format!("{mode}.world_working_set"),
             vec![delta],
             if partitioned { 214.0 } else { 171.0 },
             "MiB",
         );
     } else {
-        println!("world_working_set unavailable");
+        println!("{mode}.world_working_set unavailable");
         passed = false;
     }
     passed &= report(
-        "generic_spawn_10k",
+        &format!("{mode}.generic_spawn_10k"),
         times,
         if partitioned { 3.2 } else { 2.4 },
         "ms",
@@ -65,7 +65,7 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
         cloned.push(ms(start));
         assert_eq!(copy.len(), ids.len());
     }
-    passed &= report("clone_1m", cloned, 75.0, "ms");
+    passed &= report(&format!("{mode}.clone_1m"), cloned, 75.0, "ms");
     let mut seed = 41567;
     let mut timings: [Vec<f64>; 6] = Default::default();
     let mut pick = |count: usize| {
@@ -141,7 +141,7 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
     .into_iter()
     .zip(timings)
     {
-        passed &= report(name, sample, limit, "ms");
+        passed &= report(&format!("{mode}.{name}"), sample, limit, "ms");
     }
     if partitioned {
         let mut unload = Vec::new();
@@ -159,7 +159,7 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
             );
             assert_eq!(world.len(), ids.len());
         }
-        passed &= report("unload_cell_10k", unload, 0.10, "ms");
+        passed &= report(&format!("{mode}.unload_cell_10k"), unload, 0.10, "ms");
     }
     passed
 }

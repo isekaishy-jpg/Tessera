@@ -196,12 +196,86 @@ fn observers() -> bool {
     report("observed_insert_10k", samples, 1.3, "ms")
 }
 
+/// Input of the seeding workload.
+type Input = Field<f32, 9>;
+/// Output of the seeding workload.
+type Output = Field<f32, 10>;
+/// Rows the seeding system spawns into an empty world.
+const SEEDED: usize = 1_000_000;
+
+/// A dependent square-root chain: compute-bound per row, so the admitted worker count dominates.
+fn kernel(x: f32) -> f32 {
+    (0..16).fold(x, |a, _| (a * a + 1.0).sqrt())
+}
+
+/// Ungated: a frame that seeds 1M rows into an empty world, then runs a compute-bound
+/// `par_each` over them, against the same query in the warm frames that follow. The query
+/// system's own time comes from profiling, so seeding is not counted.
+fn seeding() {
+    let mut first = Vec::new();
+    let mut warm = Vec::new();
+    for _ in 0..5 {
+        let mut world = World::new();
+        let mut schedule = Schedule::new();
+        schedule
+            .add(
+                &mut world,
+                "work",
+                |mut q: Query<'_, (&Input, &mut Output)>| {
+                    q.par_each(|(input, mut output)| output.0 = kernel(input.0));
+                },
+            )
+            .unwrap();
+        schedule
+            .add_exclusive("seed", |w: &mut World| {
+                if w.is_empty() {
+                    w.spawn_batch(
+                        (0..SEEDED)
+                            .map(|i| -> (Input, Output) { (Field(i as f32 * 1e-6), Field(0.0)) }),
+                    )
+                    .unwrap();
+                }
+            })
+            .unwrap();
+        schedule.before("seed", "work").unwrap();
+        schedule.set_profiling(true);
+        for frame in 0..11 {
+            schedule.run(&mut world).unwrap();
+            let work = schedule
+                .timings()
+                .iter()
+                .find(|t| t.name == "work")
+                .unwrap();
+            let elapsed = work.last.as_secs_f64() * 1000.0;
+            if frame == 0 {
+                first.push(elapsed);
+            } else {
+                warm.push(elapsed);
+            }
+        }
+        assert_eq!(world.len(), SEEDED);
+        let mut rows = 0;
+        let mut check = QueryState::<(&Input, &Output)>::new(&mut world).unwrap();
+        check
+            .each(&mut world, |(input, output)| {
+                if rows % 997 == 0 {
+                    assert_eq!(output.0, kernel(input.0));
+                }
+                rows += 1;
+            })
+            .unwrap();
+        assert_eq!(rows, SEEDED);
+    }
+    timing::observe("seeding.query_first", first, "ms");
+    timing::observe("seeding.query_warm", warm, "ms");
+}
+
 fn main() {
     let mut pass = true;
     let mode = std::env::args().find(|a| {
         matches!(
             a.as_str(),
-            "million" | "observers" | "game-small" | "game-large"
+            "million" | "observers" | "game-small" | "game-large" | "seeding"
         )
     });
     if mode.is_none() || mode.as_deref() == Some("million") {
@@ -209,6 +283,9 @@ fn main() {
     }
     if mode.is_none() || mode.as_deref() == Some("observers") {
         pass &= observers();
+    }
+    if mode.is_none() || mode.as_deref() == Some("seeding") {
+        seeding();
     }
     for (name, count) in [("game-small", 2000), ("game-large", 20_000)] {
         if mode.is_none() || mode.as_deref() == Some(name) {

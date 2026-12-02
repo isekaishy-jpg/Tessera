@@ -1,5 +1,34 @@
 # ECS reference qualification
 
+## Measurement policy
+
+Acceptance runs follow this policy, declared before the run. [qualification.toml](qualification.toml)
+holds its machine-readable part.
+
+- Host: the reference host in "Reproduce the measurements", normal process priority and
+  default CPU affinity.
+- Build: the workspace lockfile and the optimized Cargo bench profile, built once before the
+  first launch. Each target runs as `cargo bench` runs it: with `--bench`, from its package
+  directory.
+- Targets: the eight in "Reproduce the measurements". A process is one top-level invocation of
+  a target, including the child processes it starts.
+- Repetition: five processes per target in five rounds. Each round runs every target once and
+  starts one target later than the previous round.
+- Samples: every workload keeps its warm-ups and sample counts. A process median is element
+  `n / 2` of the sorted samples, as each benchmark computes it.
+- Acceptance: a gate passes when the median over its five processes of the process median
+  divided by the process limit is at most 1. For a fixed limit this is the median of the five
+  process medians against the limit.
+- Records: every gate and every ungated observation prints
+  `qualify|name|units|limit|samples`, with limit `-` when ungated. The policy file names the
+  records each target prints. A process that prints a different set failed.
+- Exclusions: a build failure stops the run. Before each launch the host CPU utilization is
+  sampled over two seconds; after five samples above 10% the launch is excluded. A process that
+  cannot start is excluded. A target with fewer than five complete processes is incomplete.
+- Retention: every run's output, load samples, exit status and records are kept, with the host,
+  compiler, commit and policy, in one file per qualification under
+  `target/qualification/build-<NNNNNN>/`. An internal runner applies this policy.
+
 ## Sprint 13
 
 Build 74 includes all 16 F/Q findings from the full-scope review. All nine implementation
@@ -148,7 +177,8 @@ Reference host: Intel Core i5-9600K at 3.70 GHz, six physical cores, Windows 10 
 The compiler was rustc 1.95.0, LLVM 22.1.2, targeting `x86_64-pc-windows-msvc`. Use the
 workspace lockfile and the optimized Cargo bench profile. Run each command separately so
 the workloads do not compete. Each fixture checks its own outputs and exits unsuccessfully
-when a gated median exceeds its limit.
+when a gated median exceeds its limit. The commands run each target once; acceptance runs
+follow the measurement policy above.
 
 ```text
 cargo bench -p tessera-ecs --bench storage
