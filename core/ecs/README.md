@@ -115,10 +115,11 @@ and accepts component keys resolved there.
 `EventWriter<T>` emits to next frame's `EventReader<T>`. Each `RemovedComponents<T>` parameter
 keeps its own cursor. Insert `Signals::default()` as a resource for deduplicated entity wakeups in
 table and row order. Register `World::observe::<T>` for `On::Add`, `On::Set` or `On::Remove`.
-Observers see published mutations. Nested notifications run in FIFO order. An operation stages
-observer events until its old-value hooks finish. A hook failure discards its undelivered batch.
-A failing observer or world replacement ends that dispatch and discards its remaining events.
-Already committed mutations persist.
+Observers see published mutations. Nested notifications run in FIFO order. An observer
+registered during dispatch receives later notices only. An operation stages observer events
+until its old-value hooks finish. A hook failure discards its undelivered batch. A failing
+observer or world replacement ends that dispatch and discards its remaining events. Already
+committed mutations persist.
 
 Retiring a relation source publishes one removal for its original forward component. For a
 many-target source the old-value hook receives the complete list. Surviving neighbors receive

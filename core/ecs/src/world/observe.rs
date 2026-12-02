@@ -41,8 +41,9 @@ impl Drop for Draining {
 pub(super) struct Observers {
     /// Quick rejection for operations with no handlers of this kind anywhere in the world.
     kinds: u8,
-    /// Registration order within a component and event.
-    handlers: FxHashMap<(usize, On), SmallVec<[Observer; 1]>>,
+    /// Registration order within a component and event. A list is never changed in place:
+    /// registration replaces it, so a dispatch holding the previous list is unaffected.
+    handlers: FxHashMap<(usize, On), Arc<[Observer]>>,
     /// Lazily allocated when the first subscribed event is delivered.
     dispatch: Option<Arc<AtomicBool>>,
     /// Reentrant events for the current dispatch. Inactive dispatchers own no valid entries.
@@ -94,11 +95,12 @@ impl World {
     ) {
         let id = self.register::<T>().index as usize;
         self.observers.kinds |= 1 << kind as u8;
-        self.observers
-            .handlers
-            .entry((id, kind))
-            .or_default()
-            .push(Arc::new(handler));
+        let list = self.observers.handlers.entry((id, kind)).or_default();
+        *list = list
+            .iter()
+            .cloned()
+            .chain([Arc::new(handler) as Observer])
+            .collect();
     }
 
     /// Queue initial values only after the whole row can be read or moved by the observer.
@@ -181,7 +183,8 @@ impl World {
         let mut initial = batch.into_iter();
         while let Some((id, kind, e)) = initial.next().or_else(|| self.observers.nested.pop_front())
         {
-            for callback in self.observers.handlers[&(id, kind)].clone() {
+            let callbacks = self.observers.handlers[&(id, kind)].clone();
+            for callback in callbacks.iter() {
                 callback(self, e);
                 if self.id != origin {
                     return;

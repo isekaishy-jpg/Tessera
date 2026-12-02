@@ -1,11 +1,14 @@
-//! Extraction allocates per operation, not per extracted value.
+//! Extraction and observer dispatch allocate per operation, not per value.
 //!
-//! Each case runs twice, the second run extracting more values than the first, and counts the
-//! allocations on the test thread. Boxing each value would add at least one allocation per extra
-//! value; amortized growth of tables and logs adds a few. The threshold sits between the two.
+//! Each case runs twice, the second run handling more values than the first, and counts the
+//! allocations on the test thread. Boxing each value or copying a handler list per notice would
+//! add at least one allocation per extra value; amortized growth of tables and logs adds a few.
+//! The threshold sits between the two.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tessera_ecs::*;
 
 /// Counts allocations and reallocations made on the current thread while counting is on.
@@ -129,10 +132,40 @@ fn target_cleanup(sources: usize) -> usize {
     allocations(|| assert!(w.despawn(target)))
 }
 
+/// Allocations of inserting into `rows` empty entities that two `On::Add` observers watch.
+fn observed_insert(rows: usize) -> usize {
+    let mut w = World::new();
+    let notices = Arc::new(AtomicUsize::new(0));
+    for _ in 0..2 {
+        let count = notices.clone();
+        w.observe::<Weight>(On::Add, move |_, _| {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+    }
+    let all: Vec<_> = (0..rows).map(|_| w.spawn_empty()).collect();
+    let made = allocations(|| {
+        for (i, &e) in (0..).zip(&all) {
+            assert!(w.insert(e, Weight(i)).unwrap().is_none());
+        }
+    });
+    assert_eq!(notices.load(Ordering::Relaxed), 2 * rows);
+    made
+}
+
+/// Check each case: (name, allocations with fewer values, with more values, extra values).
+fn assert_per_operation(cases: &[(&str, usize, usize, usize)]) {
+    for &(case, fewer, more, values) in cases {
+        let extra = more.saturating_sub(fewer);
+        assert!(
+            extra < N / 4,
+            "{case}: {fewer} then {more} allocations ({extra} extra for {values} extra values)"
+        );
+    }
+}
+
 #[test]
 fn extraction_allocates_per_operation_not_per_value() {
-    // (case, allocations with fewer values, with more values, extra values extracted)
-    let cases = [
+    assert_per_operation(&[
         ("typed removal", typed_removal(N), typed_removal(2 * N), N),
         ("despawn", despawn(false), despawn(true), 2 * N),
         (
@@ -141,12 +174,15 @@ fn extraction_allocates_per_operation_not_per_value() {
             target_cleanup(2 * N),
             N,
         ),
-    ];
-    for (case, fewer, more, values) in cases {
-        let extra = more.saturating_sub(fewer);
-        assert!(
-            extra < N / 4,
-            "{case}: {fewer} then {more} allocations ({extra} extra for {values} extra values)"
-        );
-    }
+    ]);
+}
+
+#[test]
+fn observer_dispatch_allocates_per_operation_not_per_notice() {
+    assert_per_operation(&[(
+        "observed insert",
+        observed_insert(N),
+        observed_insert(2 * N),
+        N,
+    )]);
 }

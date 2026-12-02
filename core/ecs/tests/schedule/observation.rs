@@ -146,3 +146,45 @@ fn a_moved_world_discards_unfinished_dispatch_before_its_next_operation() {
     original.spawn((Value(3),)).unwrap();
     assert_eq!(*values.lock().unwrap(), [1, 3]);
 }
+
+#[test]
+fn an_observer_registered_during_dispatch_sees_only_later_notices() {
+    let mut world = World::new();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let first = log.clone();
+    world.observe::<Value>(On::Add, move |w, e| {
+        let value = w.get::<Value>(e).unwrap().0;
+        first.lock().unwrap().push(("first", value));
+        if value == 1 {
+            let late = first.clone();
+            w.observe::<Value>(On::Add, move |w, e| {
+                late.lock()
+                    .unwrap()
+                    .push(("late", w.get::<Value>(e).unwrap().0));
+            });
+        }
+    });
+    let second = log.clone();
+    world.observe::<Value>(On::Add, move |w, e| {
+        second
+            .lock()
+            .unwrap()
+            .push(("second", w.get::<Value>(e).unwrap().0));
+    });
+    // One dispatch carries both notices; the registration lands while the first is delivered.
+    world.spawn_batch((1..=2).map(|i| (Value(i),))).unwrap();
+    world.spawn((Value(3),)).unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            ("first", 1),
+            ("second", 1),
+            ("first", 2),
+            ("second", 2),
+            ("late", 2),
+            ("first", 3),
+            ("second", 3),
+            ("late", 3),
+        ]
+    );
+}
