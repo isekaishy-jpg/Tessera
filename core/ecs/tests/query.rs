@@ -189,6 +189,63 @@ fn slices_and_parallel_guards_stamp_only_written_rows() {
 }
 
 #[test]
+fn slices_name_their_component_and_exact_table_rows() {
+    let mut w = World::new();
+    let rows = w
+        .spawn_batch((0..6).map(|i| (Position(i), Speed(i))))
+        .unwrap();
+    w.spawn_batch((0..3).map(|i| (Position(10 + i),))).unwrap();
+    let position = w.register::<Position>();
+    let speed = w.register::<Speed>();
+    let mut mutable = QueryState::<(&mut Position, Option<&Speed>)>::new(&mut w).unwrap();
+    let mut tables = Vec::new();
+    mutable
+        .each_slices(&mut w, |(ps, ss)| {
+            assert_eq!(ps.component(), position);
+            if let Some(ss) = ss {
+                assert_eq!((ss.component(), ss.origin()), (speed, ps.origin()));
+            }
+            tables.push((ps.origin(), ps.len(), ss.is_some()));
+        })
+        .unwrap();
+    assert_eq!(
+        tables.iter().map(|t| (t.1, t.2)).collect::<Vec<_>>(),
+        [(6, true), (3, false)]
+    );
+    assert_ne!(tables[0].0, tables[1].0);
+    // The shared read-only path names the same rows as the bound path.
+    let mut shared = QueryState::<(&Position, &Speed)>::new(&mut w).unwrap();
+    let mut origins = Vec::new();
+    shared
+        .each_slices(&mut w, |(ps, ss)| {
+            assert_eq!((ps.component(), ss.component()), (position, speed));
+            assert_eq!(ps.origin(), ss.origin());
+            origins.push(ps.origin());
+        })
+        .unwrap();
+    assert_eq!(origins, [tables[0].0]);
+    // Two filtered runs of one table are different rows.
+    for &i in &[1, 4, 5] {
+        w.insert(rows[i], Glow).unwrap();
+    }
+    let mut filtered = QueryState::<(&Position, &Speed), Enabled<Glow>>::new(&mut w).unwrap();
+    let mut runs = Vec::new();
+    filtered
+        .each_slices(&mut w, |(ps, ss)| {
+            assert_eq!(ps.origin(), ss.origin());
+            runs.push((ps.origin(), ps.iter().map(|p| p.0).collect::<Vec<_>>()));
+        })
+        .unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        (runs[0].1.as_slice(), runs[1].1.as_slice()),
+        (&[1][..], &[4, 5][..])
+    );
+    assert_ne!(runs[0].0, runs[1].0);
+    assert!(runs.iter().all(|run| run.0 != tables[0].0));
+}
+
+#[test]
 fn shared_terms_table_values_and_independent_add_windows() {
     let mut w = World::new();
     let a = w.spawn((Position(3),)).unwrap();

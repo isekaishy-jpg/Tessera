@@ -6,9 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+# wg's full gate runs every other test target under Miri; `compile_fail` spawns the compiler,
+# which Miri cannot run.
 [package.metadata.miri]
 lib = true
-skip = []
+skip = ["compile_fail"]
 
 [lints]
 workspace = true
@@ -52,3 +54,6 @@ serde_json = "1"
 bumpalo = "3.20.4"
 rustc-hash = "2"
 smallvec = { version = "1.15.1", features = ["const_generics"] }
+
+[dev-dependencies]
+trybuild = "1"

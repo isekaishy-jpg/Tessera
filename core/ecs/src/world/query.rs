@@ -11,6 +11,7 @@ mod binding;
 mod data;
 mod execution;
 mod filter;
+mod slice;
 pub(in crate::world) mod system;
 mod traversal;
 pub use system::Query;
@@ -18,8 +19,9 @@ pub use traversal::{Inherit, InheritedSlice, Up};
 #[cfg(test)]
 #[path = "../../tests/boundaries/query_ticks.rs"]
 mod tick_tests;
-pub use data::{QueryData, SliceMut};
+pub use data::QueryData;
 pub use filter::{Added, Changed, Enabled, IncludeDisabled, Or, QueryFilter, With, Without};
+pub use slice::{SliceMut, SliceOrigin, SliceRef};
 
 /// Dense marker excluding an entity from ordinary queries.
 #[derive(Clone, Copy, Debug, Default)]

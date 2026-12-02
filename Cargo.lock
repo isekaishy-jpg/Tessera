@@ -468,6 +468,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tessera-ecs-derive",
+ "trybuild",
 ]
 
 [[package]]

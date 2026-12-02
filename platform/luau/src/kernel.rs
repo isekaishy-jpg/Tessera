@@ -4,7 +4,8 @@ use std::{collections::VecDeque, io::Read, rc::Rc};
 use mlua::{Buffer, Error, Function, Lua, Result, Table};
 use tessera_ecs::{World, WorldId};
 
-use super::{Column, PackedField, Scene, Script, bulk::Layout};
+use super::bulk::{Grant, Layout};
+use super::{Column, Detached, PackedField, Scene, Script};
 
 /// Compiled module function and its reusable buffers for one world.
 pub struct Kernel<'s> {
@@ -233,33 +234,83 @@ impl Kernel<'_> {
         Ok(())
     }
 
-    /// Execute one physical row group. Publish its writable columns together after success.
+    /// Execute one query group. Publish its writable columns together after success.
     pub fn columns(&mut self, columns: &mut [Column<'_>]) -> Result<()> {
-        let count = columns
+        let first = columns
             .first()
-            .ok_or_else(|| Error::runtime("missing column"))?
-            .len;
-        if columns
-            .iter()
-            .any(|c| c.world != self.world || c.len != count)
-        {
-            return Err(Error::runtime("foreign column or mismatched row counts"));
+            .ok_or_else(|| Error::runtime("missing column"))?;
+        let (count, origin) = (first.grant.len, first.origin);
+        for c in columns.iter() {
+            if c.grant.world != self.world {
+                return Err(Error::runtime("foreign column"));
+            }
+            if c.component != c.grant.layout.id {
+                return Err(Error::runtime("column of another component than its field"));
+            }
+            if c.grant.len != count {
+                return Err(Error::runtime("mismatched row counts"));
+            }
+            if c.origin != origin {
+                return Err(Error::runtime("columns from different query groups"));
+            }
         }
-        let frame = self.prepare(columns.iter().map(|c| c.layout).collect(), count)?;
-        for (c, buffer) in columns.iter().zip(&frame.buffers) {
+        self.invoke(columns, count)
+    }
+
+    /// Execute over caller-owned buffers. Publish writable buffers together after success.
+    pub fn buffers(&mut self, buffers: &mut [Detached<'_>]) -> Result<()> {
+        let count = buffers
+            .first()
+            .ok_or_else(|| Error::runtime("missing buffer"))?
+            .0
+            .len;
+        for b in buffers.iter() {
+            if b.0.world != self.world {
+                return Err(Error::runtime("foreign buffer"));
+            }
+            if b.0.len != count {
+                return Err(Error::runtime("mismatched row counts"));
+            }
+        }
+        self.invoke(buffers, count)
+    }
+
+    /// Refresh the frame for `count` rows, run the function and publish only on success.
+    fn invoke<'a, S: Source<'a>>(&mut self, sources: &mut [S], count: usize) -> Result<()> {
+        let layouts = sources.iter_mut().map(|s| s.grant().layout).collect();
+        let frame = self.prepare(layouts, count)?;
+        for (s, buffer) in sources.iter_mut().zip(&frame.buffers) {
             // The VM reads these bytes immediately. Bounded copies keep large grants on
             // the cache-friendly copy path used for smaller columns on the reference host.
             const REFRESH_BYTES: usize = 128 * 1024;
-            for (block, bytes) in c.data.bytes().chunks(REFRESH_BYTES).enumerate() {
+            for (block, bytes) in s.grant().data.bytes().chunks(REFRESH_BYTES).enumerate() {
                 buffer.write_bytes(block * REFRESH_BYTES, bytes);
             }
         }
         self.script.watchdog.run(self.script.limits.timeout, || {
             self.function.call::<()>((&frame.views, count))
         })?;
-        for (c, buffer) in columns.iter_mut().zip(&frame.buffers) {
-            c.data.publish(buffer);
+        for (s, buffer) in sources.iter_mut().zip(&frame.buffers) {
+            s.grant().data.publish(buffer);
         }
         Ok(())
+    }
+}
+
+/// A validated kernel input that lends its byte grant.
+trait Source<'a> {
+    /// Field binding and byte access.
+    fn grant(&mut self) -> &mut Grant<'a>;
+}
+
+impl<'a> Source<'a> for Column<'a> {
+    fn grant(&mut self) -> &mut Grant<'a> {
+        &mut self.grant
+    }
+}
+
+impl<'a> Source<'a> for Detached<'a> {
+    fn grant(&mut self) -> &mut Grant<'a> {
+        &mut self.0
     }
 }

@@ -1,0 +1,12 @@
+error: cannot construct `SliceRef<'_, _>` with struct literal syntax due to private fields
+ --> tests/compile_fail/slice_ref_is_query_issued.rs:6:19
+  |
+6 |     let _forged = SliceRef { values: &values[..] };
+  |                   ^^^^^^^^   ------------------- private field
+  |
+  = note: ...and other private field `place` that was not provided
+help: you might have meant to use the `new` associated function
+  |
+6 -     let _forged = SliceRef { values: &values[..] };
+6 +     let _forged = SliceRef::new(_, _, _);
+  |

@@ -91,7 +91,8 @@ pub use world::{
     Added, Bundle, Changed, CloneError, ComponentKey, Disabled, DynamicBundle, DynamicSpawner,
     Enabled, Has, History, HistoryError, IncludeDisabled, Inherit, InheritedSlice, LoadOptions,
     Lookup, Merge, On, Or, Prefab, Query, QueryAccess, QueryData, QueryError, QueryFilter,
-    QueryState, RestoreReport, SliceMut, Up, With, Without, World, WorldCounters,
+    QueryState, RestoreReport, SliceMut, SliceOrigin, SliceRef, Up, With, Without, World,
+    WorldCounters,
 };
 pub use world::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,

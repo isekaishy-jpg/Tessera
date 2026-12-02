@@ -235,7 +235,7 @@ macro_rules! traversal {
                 view: &'a mut Self::View<'_>, _: &'a [Entity], range: Range<usize>,
             ) -> Option<Self::Slice<'a>> {
                 match &view.own.0 {
-                    ReadSource::Dense(values) => Some(InheritedSlice::Owned(&values[range])),
+                    ReadSource::Dense(values, _) => Some(InheritedSlice::Owned(&values[range])),
                     ReadSource::Missing => Some(InheritedSlice::Shared(view.base?, range.len())),
                     _ => None,
                 }

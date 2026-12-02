@@ -1,6 +1,7 @@
 //! Frozen table ranges and component grants used by function systems.
 
 use super::binding::{self, Presence, Read, ReadSource, Write, WriteSource};
+use super::slice::Place;
 use super::{QueryAccess, QueryData, QueryFilter, QueryState};
 use crate::auxiliary::{AuxBuffer, Auxiliary};
 use crate::column::BufferPtr;
@@ -355,6 +356,7 @@ impl<'w> Directory<'w> {
                 let entities = &table.entities[range];
                 let mut grant = Grant {
                     table,
+                    index,
                     directory: self,
                     access: &state.access,
                     first,
@@ -402,6 +404,8 @@ impl<'w> Directory<'w> {
 pub struct Grant<'dir, 'w> {
     /// Pinned table metadata and dense allocations.
     table: &'dir TableView<'w>,
+    /// World table index of `table`.
+    index: usize,
     /// Pinned world storage.
     directory: &'dir Directory<'w>,
     /// Full checked permissions for this query.
@@ -461,6 +465,7 @@ impl<'w> Grant<'_, 'w> {
                 stamps: dense.stamps,
                 first: self.first,
                 len: self.entities.len(),
+                place: Place::new(self.directory.ids.id, id, self.index, self.first),
             });
         }
         self.directory
@@ -524,6 +529,8 @@ enum Region<'w> {
         first: usize,
         /// Number of rows in the window, further restricted by any gathered offsets.
         len: usize,
+        /// Table position of the window's first row.
+        place: Place,
     },
     /// Auxiliary members limited to the admitted entity list.
     Auxiliary(AuxBuffer<'w>, &'w [Entity]),
@@ -538,6 +545,7 @@ impl<'w> Region<'w> {
                 stamps,
                 first,
                 len,
+                ..
             } => (row < len).then(|| (values, stamps, first + row, first + row)),
             Self::Auxiliary(aux, entities) => {
                 let (value, stamp) = aux.members.positions(entities[row])?;
@@ -561,17 +569,21 @@ impl<'w> Region<'w> {
         }
         match self {
             Self::Dense {
-                values, first, len, ..
+                values,
+                first,
+                len,
+                place,
+                ..
             } => {
                 // SAFETY: the batch owns this grant and excludes overlapping writes.
-                ReadSource::Dense(unsafe { values.slice(first, len) })
+                ReadSource::Dense(unsafe { values.slice(first, len) }, Some(place))
             }
             Self::Auxiliary(aux, [entity]) => {
                 let Some((at, _)) = aux.members.positions(*entity) else {
                     return ReadSource::Missing;
                 };
                 // SAFETY: the grant covers precisely this entity for the lifetime of the query.
-                ReadSource::Dense(unsafe { aux.values.slice(at, 1) })
+                ReadSource::Dense(unsafe { aux.values.slice(at, 1) }, None)
             }
             Self::Auxiliary(aux, entities) => ReadSource::Selected(
                 entities
@@ -611,6 +623,7 @@ impl<'w> Region<'w> {
                 stamps,
                 first,
                 len,
+                place,
             } => {
                 // SAFETY: overlap was excluded before dispatch and Bindings consumes each writer.
                 let (values, ticks) = unsafe {
@@ -619,7 +632,7 @@ impl<'w> Region<'w> {
                         stamps.unwrap().slice_mut(first, len),
                     )
                 };
-                WriteSource::Dense(values, ticks, now)
+                WriteSource::Dense(values, ticks, now, Some(place))
             }
             Self::Auxiliary(aux, [entity]) => {
                 let (at, stamp) = aux.members.positions(*entity).expect("required write");
@@ -629,6 +642,7 @@ impl<'w> Region<'w> {
                         aux.values.slice_mut(at, 1),
                         aux.stamps.unwrap().slice_mut(stamp, 1),
                         now,
+                        None,
                     )
                 }
             }

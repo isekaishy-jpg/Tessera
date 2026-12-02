@@ -68,10 +68,15 @@ world to update the newly selected owners with that kernel.
   must be disjoint. Neighbors of a selected field stay outside the buffer.
 - In a typed query's `each_slices` callback, pass each physical group to
   `kernel.columns(&mut [position.column_mut(poses), velocity.column(speeds)])?`.
-  The host supplies aligned rows from the same query group. The kernel checks each field's
-  registered world and the row counts. Rust slices carry their element type and length.
-  A whole-column grant exposes every byte of the component, including neighboring fields.
-  A successful writable grant marks the participating rows as changed.
+  Columns must come from one query group. Before refreshing any buffer, the kernel checks
+  each field's registered world, that each slice holds its field's component, the row
+  counts and that all slices name the same table rows. A whole-column grant exposes every
+  byte of the component, including neighboring fields. A successful writable grant marks
+  the participating rows as changed.
+- For values outside ECS storage, pass `field.detached(&values)` or
+  `field.detached_mut(&mut values)` to `kernel.buffers(&mut [...])?`. The kernel checks
+  each field's registered world and the row counts. A successful call writes writable
+  buffers back. Detached buffers never stamp change ticks.
 
 Buffer writes reach ECS storage only after a successful kernel invocation. Input buffer edits
 are discarded. Each physical group is a separate invocation. Ordinary scalar edits take

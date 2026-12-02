@@ -23,8 +23,8 @@ mod schedule;
 pub use lookup::Lookup;
 pub use query::{
     Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Inherit, InheritedSlice, Or, Prefab,
-    Query, QueryAccess, QueryData, QueryError, QueryFilter, QueryState, SliceMut, Up, With,
-    Without,
+    Query, QueryAccess, QueryData, QueryError, QueryFilter, QueryState, SliceMut, SliceOrigin,
+    SliceRef, Up, With, Without,
 };
 pub use schedule::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,

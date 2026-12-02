@@ -3,7 +3,10 @@ use std::marker::PhantomData;
 
 use bytemuck::Pod;
 use mlua::{Buffer, Error, Result};
-use tessera_ecs::{Component, ComponentId, Entity, FieldHandle, Reflect, SliceMut, World, WorldId};
+use tessera_ecs::{
+    Component, ComponentId, Entity, FieldHandle, Reflect, SliceMut, SliceOrigin, SliceRef, World,
+    WorldId,
+};
 
 /// Fixed native field in a registered plain-data component.
 #[derive(Clone, Copy)]
@@ -66,23 +69,44 @@ impl<T: Component + Reflect + Pod> Field<T> {
         Ok(PackedField::new(self, true))
     }
 
-    /// Grant all plain bytes of an immutable typed column to a VM-owned input buffer.
-    pub fn column<'a>(&self, rows: &'a [T]) -> Column<'a> {
+    /// Grant all plain bytes of an immutable query column to a VM-owned input buffer.
+    pub fn column<'a>(&self, rows: SliceRef<'a, T>) -> Column<'a> {
         Column {
-            world: self.world,
-            layout: self.layout,
-            len: rows.len(),
-            data: Box::new(bytemuck::cast_slice::<T, u8>(rows)),
+            component: rows.component(),
+            origin: rows.origin(),
+            grant: self.grant(rows.len(), Box::new(rows)),
         }
     }
 
-    /// Grant all plain bytes of a mutable typed column, tracking changes on successful writeback.
+    /// Grant all plain bytes of a mutable query column, tracking changes on successful writeback.
     pub fn column_mut<'a>(&self, rows: SliceMut<'a, T>) -> Column<'a> {
         Column {
+            component: rows.component(),
+            origin: rows.origin(),
+            grant: self.grant(rows.len(), Box::new(rows)),
+        }
+    }
+
+    /// Grant all plain bytes of caller-owned values as a VM-owned input buffer.
+    pub fn detached<'a>(&self, rows: &'a [T]) -> Detached<'a> {
+        Detached(self.grant(rows.len(), Box::new(bytemuck::cast_slice::<T, u8>(rows))))
+    }
+
+    /// Grant all plain bytes of caller-owned values, written back after a successful call.
+    pub fn detached_mut<'a>(&self, rows: &'a mut [T]) -> Detached<'a> {
+        Detached(self.grant(
+            rows.len(),
+            Box::new(bytemuck::cast_slice_mut::<T, u8>(rows)),
+        ))
+    }
+
+    /// Bind byte access for `len` rows to this field's world and layout.
+    fn grant<'a>(&self, len: usize, data: Box<dyn ColumnBytes + 'a>) -> Grant<'a> {
+        Grant {
             world: self.world,
             layout: self.layout,
-            len: rows.len(),
-            data: Box::new(rows),
+            len,
+            data,
         }
     }
 }
@@ -141,19 +165,32 @@ fn scatter<T: Component + Pod>(world: &mut World, rows: &[Entity], layout: Layou
     }
 }
 
-/// Complete plain-data query column borrowed until a kernel finishes.
-pub struct Column<'a> {
-    /// World of the binding.
+/// Bytes of one kernel view, borrowed until a kernel finishes.
+pub(super) struct Grant<'a> {
+    /// World of the field's descriptor.
     pub(super) world: WorldId,
     /// Actual reflected layout.
     pub(super) layout: Layout,
     /// Length in component rows.
     pub(super) len: usize,
-    /// Shared or tracked mutable access.
+    /// Shared or writable access.
     pub(super) data: Box<dyn ColumnBytes + 'a>,
 }
 
-/// Erased column operations that preserve the query's change-tracking guard.
+/// Complete plain-data query column that names its component and table rows.
+pub struct Column<'a> {
+    /// Field binding and byte access.
+    pub(super) grant: Grant<'a>,
+    /// Component the query slice belongs to.
+    pub(super) component: ComponentId,
+    /// Table rows the query slice occupies.
+    pub(super) origin: SliceOrigin,
+}
+
+/// Caller-owned values outside ECS storage. Writes never stamp ECS change ticks.
+pub struct Detached<'a>(pub(super) Grant<'a>);
+
+/// Erased byte operations that preserve a query column's change-tracking guard.
 pub(super) trait ColumnBytes {
     /// Copy into the VM without marking rows.
     fn bytes(&self) -> &[u8];
@@ -164,6 +201,25 @@ pub(super) trait ColumnBytes {
 impl ColumnBytes for &[u8] {
     fn bytes(&self) -> &[u8] {
         self
+    }
+    fn publish(&mut self, _: &Buffer) {}
+}
+impl ColumnBytes for &mut [u8] {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+    fn publish(&mut self, buffer: &Buffer) {
+        use std::io::Read;
+        buffer
+            .clone()
+            .cursor()
+            .read_exact(self)
+            .expect("validated fixed buffer length");
+    }
+}
+impl<T: Pod> ColumnBytes for SliceRef<'_, T> {
+    fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(self)
     }
     fn publish(&mut self, _: &Buffer) {}
 }

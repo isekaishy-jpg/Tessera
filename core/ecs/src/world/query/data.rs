@@ -1,48 +1,12 @@
 //! Typed fetches for entity rows and contiguous table slices.
 
 use super::binding::{Bindings, Presence, Read, ReadSource, Write, WriteSource};
+use super::slice::{Place, SliceMut, SliceRef, SliceStamps};
 use super::system::Grant;
 use super::{Has, QueryAccess, QueryError, World};
-use crate::{Component, Entity, Mut, Shared, Storage, TableData, Tick};
+use crate::{Component, Entity, Mut, Shared, Storage, TableData};
 use std::hash::Hash;
-use std::ops::{Deref, DerefMut, Range};
-
-/// Writable table slice. First mutable access marks every row exposed by this guard.
-pub struct SliceMut<'a, T> {
-    /// Component values in the matching run.
-    values: &'a mut [T],
-    /// Change metadata owned by precisely this range.
-    stamps: SliceStamps<'a>,
-    /// Whether mutable slice access has already marked this range.
-    marked: bool,
-    /// Current world clock.
-    now: Tick,
-}
-/// A standalone full-table loan has exclusive access to its compressed stamp representation.
-enum SliceStamps<'a> {
-    /// Partial or scheduled loan with independently writable row stamps.
-    Rows(&'a mut [Tick]),
-    /// All rows may be recorded as one tick without writing a separate stamp per row.
-    Whole(&'a mut crate::column::Stamps),
-}
-impl<T> Deref for SliceMut<'_, T> {
-    type Target = [T];
-    fn deref(&self) -> &[T] {
-        self.values
-    }
-}
-impl<T> DerefMut for SliceMut<'_, T> {
-    fn deref_mut(&mut self) -> &mut [T] {
-        if !self.marked {
-            match &mut self.stamps {
-                SliceStamps::Rows(rows) => rows.fill(self.now),
-                SliceStamps::Whole(column) => column.fill(self.now),
-            }
-            self.marked = true;
-        }
-        self.values
-    }
-}
+use std::ops::Range;
 
 /// Implemented only by engine-defined query terms and tuples.
 pub(super) mod sealed {
@@ -113,7 +77,7 @@ impl<'w, T: Component> Read<'w, T> {
     /// Borrow a row without exposing the storage representation.
     pub(super) fn at(&self, entity: Entity, row: usize) -> Option<&'w T> {
         match &self.0 {
-            ReadSource::Dense(values) => values.get(row),
+            ReadSource::Dense(values, _) => values.get(row),
             ReadSource::Aux(store) => store.get(entity),
             ReadSource::Selected(rows) => rows[row],
             ReadSource::Missing => None,
@@ -123,11 +87,11 @@ impl<'w, T: Component> Read<'w, T> {
     /// Divide immutable dense slices or share independent read-only membership.
     pub(super) fn halves(self, mid: usize) -> (Self, Self) {
         match self.0 {
-            ReadSource::Dense(values) => {
+            ReadSource::Dense(values, place) => {
                 let (left, right) = values.split_at(mid);
                 (
-                    Self(ReadSource::Dense(left)),
-                    Self(ReadSource::Dense(right)),
+                    Self(ReadSource::Dense(left, place)),
+                    Self(ReadSource::Dense(right, place.map(|p| p.advance(mid)))),
                 )
             }
             ReadSource::Aux(store) => (Self(ReadSource::Aux(store)), Self(ReadSource::Aux(store))),
@@ -148,12 +112,20 @@ impl<T: Component> QueryData for &T {
     type Plan = usize;
     type View<'w> = Read<'w, T>;
     type Item<'a> = &'a T;
-    type Slice<'a> = &'a [T];
+    type Slice<'a> = SliceRef<'a, T>;
     const SLICES: bool = matches!(T::STORAGE, Storage::Dense);
     const SHARED_SLICES: bool = Self::SLICES;
-    fn shared_slices<'w>(id: &usize, w: &'w World) -> impl Fn(usize) -> Option<&'w [T]> {
+    fn shared_slices<'w>(id: &usize, w: &'w World) -> impl Fn(usize) -> Option<SliceRef<'w, T>> {
         let family = w.tables.values.typed::<T>(*id);
-        move |table| family?.get(table).map(Vec::as_slice)
+        let (world, id) = (w.id, *id);
+        move |table| {
+            let values = family?.get(table)?;
+            Some(SliceRef::new(
+                values,
+                Place::new(world, id, table, 0),
+                0..values.len(),
+            ))
+        }
     }
     fn plan(w: &mut World, a: &mut QueryAccess) -> Result<usize, QueryError> {
         a.value::<T>(w, false, true)
@@ -170,15 +142,19 @@ impl<T: Component> QueryData for &T {
     fn row<'a>(v: &'a mut Read<'_, T>, e: Entity, i: usize) -> Option<&'a T> {
         v.at(e, i)
     }
-    fn slice<'a>(v: &'a mut Read<'_, T>, _: &'a [Entity], r: Range<usize>) -> Option<&'a [T]> {
+    fn slice<'a>(
+        v: &'a mut Read<'_, T>,
+        _: &'a [Entity],
+        r: Range<usize>,
+    ) -> Option<SliceRef<'a, T>> {
         match &v.0 {
-            ReadSource::Dense(s) => Some(&s[r]),
+            ReadSource::Dense(s, Some(place)) => Some(SliceRef::new(&s[r.clone()], *place, r)),
             _ => None,
         }
     }
     #[inline]
     fn dense_iter<'a>(slice: Self::Slice<'a>, _: usize) -> impl Iterator<Item = Self::Item<'a>> {
-        slice.iter()
+        slice.values().iter()
     }
     fn divisible(_: &Read<'_, T>) -> bool {
         true
@@ -193,7 +169,7 @@ impl<T: Component> QueryData for Option<&T> {
     type Plan = usize;
     type View<'w> = Read<'w, T>;
     type Item<'a> = Option<&'a T>;
-    type Slice<'a> = Option<&'a [T]>;
+    type Slice<'a> = Option<SliceRef<'a, T>>;
     const SLICES: bool = matches!(T::STORAGE, Storage::Dense);
     fn plan(w: &mut World, a: &mut QueryAccess) -> Result<usize, QueryError> {
         a.value::<T>(w, false, false)
@@ -215,14 +191,18 @@ impl<T: Component> QueryData for Option<&T> {
         _: &'a [Entity],
         r: Range<usize>,
     ) -> Option<Self::Slice<'a>> {
-        Some(match &v.0 {
-            ReadSource::Dense(s) => Some(&s[r]),
-            _ => None,
-        })
+        match &v.0 {
+            ReadSource::Dense(s, Some(place)) => {
+                Some(Some(SliceRef::new(&s[r.clone()], *place, r)))
+            }
+            ReadSource::Dense(_, None) => None,
+            _ => Some(None),
+        }
     }
     #[inline]
     fn dense_iter<'a>(slice: Self::Slice<'a>, len: usize) -> impl Iterator<Item = Self::Item<'a>> {
-        (0..len).map(move |row| slice.map(|values| &values[row]))
+        let values = slice.map(SliceRef::values);
+        (0..len).map(move |row| values.map(|values| &values[row]))
     }
     fn divisible(_: &Read<'_, T>) -> bool {
         true
@@ -266,8 +246,8 @@ impl<T: Component> QueryData for &mut T {
                 let (_, value, stamp) = &mut slots[index];
                 Some(Mut::tracked_row(value, stamp, *now))
             }
-            WriteSource::Dense(s, t, now) => Some(Mut::tracked_row(&mut s[i], &mut t[i], *now)),
-            WriteSource::Column(s, changes, now) => {
+            WriteSource::Dense(s, t, now, _) => Some(Mut::tracked_row(&mut s[i], &mut t[i], *now)),
+            WriteSource::Column(s, changes, now, _) => {
                 let len = s.len();
                 Some(Mut::new(&mut s[i], changes, i, len, *now))
             }
@@ -279,36 +259,33 @@ impl<T: Component> QueryData for &mut T {
         _: &'a [Entity],
         r: Range<usize>,
     ) -> Option<SliceMut<'a, T>> {
-        let (values, stamps, now) = match &mut v.0 {
-            WriteSource::Dense(s, ticks, now) => {
-                (&mut s[r.clone()], SliceStamps::Rows(&mut ticks[r]), *now)
-            }
-            WriteSource::Column(s, changes, now) => {
+        let (values, stamps, now, place) = match &mut v.0 {
+            WriteSource::Dense(s, ticks, now, Some(place)) => (
+                &mut s[r.clone()],
+                SliceStamps::Rows(&mut ticks[r.clone()]),
+                *now,
+                *place,
+            ),
+            WriteSource::Column(s, changes, now, place) => {
                 let stamps = if r == (0..s.len()) {
                     SliceStamps::Whole(&mut changes.written)
                 } else {
                     SliceStamps::Rows(&mut changes.written.rows_mut(s.len())[r.clone()])
                 };
-                (&mut s[r], stamps, *now)
+                (&mut s[r.clone()], stamps, *now, *place)
             }
             _ => return None,
         };
-        Some(SliceMut {
-            values,
-            stamps,
-            marked: false,
-            now,
-        })
+        Some(SliceMut::new(values, stamps, now, place, r))
     }
     #[inline]
     fn dense_iter<'a>(slice: Self::Slice<'a>, _: usize) -> impl Iterator<Item = Self::Item<'a>> {
-        let now = slice.now;
-        let ticks = match slice.stamps {
+        let (values, stamps, now) = slice.into_parts();
+        let ticks = match stamps {
             SliceStamps::Rows(rows) => rows,
-            SliceStamps::Whole(column) => column.rows_mut(slice.values.len()),
+            SliceStamps::Whole(column) => column.rows_mut(values.len()),
         };
-        slice
-            .values
+        values
             .iter_mut()
             .zip(ticks)
             .map(move |(v, t)| Mut::tracked_row(v, t, now))
@@ -318,16 +295,16 @@ impl<T: Component> QueryData for &mut T {
     }
     fn split(v: Self::View<'_>, mid: usize) -> (Self::View<'_>, Self::View<'_>) {
         match v.0 {
-            WriteSource::Column(s, changes, now) => {
+            WriteSource::Column(s, changes, now, place) => {
                 let ticks = changes.written.rows_mut(s.len());
-                Self::split(Write(WriteSource::Dense(s, ticks, now)), mid)
+                Self::split(Write(WriteSource::Dense(s, ticks, now, Some(place))), mid)
             }
-            WriteSource::Dense(s, t, now) => {
+            WriteSource::Dense(s, t, now, place) => {
                 let (a, b) = s.split_at_mut(mid);
                 let (x, y) = t.split_at_mut(mid);
                 (
-                    Write(WriteSource::Dense(a, x, now)),
-                    Write(WriteSource::Dense(b, y, now)),
+                    Write(WriteSource::Dense(a, x, now, place)),
+                    Write(WriteSource::Dense(b, y, now, place.map(|p| p.advance(mid)))),
                 )
             }
             WriteSource::Sparse(mut slots, now) => {

@@ -14,7 +14,7 @@ mod bulk;
 mod deadline;
 mod environment;
 mod kernel;
-pub use bulk::{Column, Field, PackedField};
+pub use bulk::{Column, Detached, Field, PackedField};
 pub use kernel::Kernel;
 mod records;
 mod scene;

@@ -257,6 +257,91 @@ fn query_grants_split_actual_rows_and_rebind_after_command_playback() {
 }
 
 #[test]
+fn scheduled_slices_name_their_own_table_and_rows() {
+    /// Dense marker that puts rows in a second table.
+    #[derive(Clone)]
+    struct Mass;
+    impl Component for Mass {}
+    let mut w = World::new();
+    w.spawn_batch((0..4).map(|i| (Value(i),))).unwrap();
+    let heavy = w.spawn_batch((0..4).map(|i| (Value(i), Mass))).unwrap();
+    for i in [0, 2, 3] {
+        w.insert(heavy[i], Selected).unwrap();
+    }
+    let ids = (w.register::<Value>(), w.register::<Mass>());
+    type Origins = Vec<(SliceOrigin, SliceOrigin)>;
+    let seen = Arc::new(Mutex::new((Origins::new(), Vec::new())));
+    let log = seen.clone();
+    let mut s = Schedule::new();
+    s.add(
+        &mut w,
+        "nested",
+        move |mut pairs: Query<'_, (&Value, &Mass)>,
+              mut singles: Query<'_, &Value, Without<Mass>>,
+              mut runs: Query<'_, (&Value, &Mass), With<Selected>>| {
+            let mut log = log.lock().unwrap();
+            let (tables, filtered) = &mut *log;
+            pairs
+                .each_slices(|(values, masses)| {
+                    assert_eq!((values.component(), masses.component()), ids);
+                    assert_eq!(values.origin(), masses.origin());
+                    singles
+                        .each_slices(|others| tables.push((values.origin(), others.origin())))
+                        .unwrap();
+                })
+                .unwrap();
+            runs.each_slices(|(values, masses)| {
+                assert_eq!(values.origin(), masses.origin());
+                filtered.push((values.origin(), values[0].0, values.len()));
+            })
+            .unwrap();
+        },
+    )
+    .unwrap();
+    s.run(&mut w).unwrap();
+    let (tables, filtered) = &*seen.lock().unwrap();
+    assert_eq!(tables.len(), 1);
+    assert_ne!(tables[0].0, tables[0].1);
+    let rows: Vec<_> = filtered.iter().map(|run| (run.1, run.2)).collect();
+    assert_eq!(rows, [(0, 1), (2, 2)]);
+    assert_ne!(filtered[0].0, filtered[1].0);
+    assert!(filtered.iter().all(|run| run.0 != tables[0].0));
+}
+
+#[test]
+fn scheduled_segments_name_their_own_rows() {
+    let mut w = World::new();
+    w.spawn_batch((0..70_000).map(|i| (Value(i),))).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let mut s = Schedule::new();
+    // One system over more than 65 536 live entities is admitted two workers, so its grant is
+    // cut into 16 384-row segments.
+    s.set_workers(std::num::NonZeroUsize::new(2).unwrap());
+    s.add(&mut w, "segments", move |mut q: Query<'_, &Value>| {
+        q.each_slices(|values| {
+            log.lock()
+                .unwrap()
+                .push((format!("{:?}", values.origin()), values[0].0, values.len()));
+        })
+        .unwrap();
+    })
+    .unwrap();
+    s.run(&mut w).unwrap();
+    let seen = seen.lock().unwrap();
+    let starts = [0, 16_384, 32_768, 49_152, 65_536];
+    assert_eq!(seen.len(), starts.len());
+    for ((origin, first, len), start) in seen.iter().zip(starts) {
+        let end = (start + 16_384).min(70_000);
+        assert_eq!((*first as usize, *len), (start, end - start));
+        assert!(
+            origin.ends_with(&format!("start: {start}, end: {end} }}")),
+            "{origin}"
+        );
+    }
+}
+
+#[test]
 fn concurrent_filtered_queries_stamp_disjoint_rows_and_share_read_only_worlds() {
     let mut w = World::new();
     let rows = w.spawn_batch((0..16).map(|n| (Value(n),))).unwrap();

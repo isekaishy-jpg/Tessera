@@ -1,6 +1,7 @@
 //! Safe binding of distinct table columns and independent stores for one query run.
 
 use super::execution::Rows;
+use super::slice::Place;
 use super::{QueryAccess, World};
 use crate::auxiliary::{Auxiliary, Membership};
 use crate::column::Changes;
@@ -167,7 +168,9 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 .find(|(key, _)| *key == id)
                 .and_then(|(_, v)| v.as_ref())
             {
-                Some(Lease::Read(v)) => ReadSource::Dense(&v.typed::<T>().unwrap()[self.index]),
+                Some(Lease::Read(v)) => {
+                    ReadSource::Dense(&v.typed::<T>().unwrap()[self.index], Some(self.place(id)))
+                }
                 Some(Lease::Remote(_)) => ReadSource::Missing,
                 Some(Lease::ReadAux(store)) => ReadSource::Aux(store),
                 None => ReadSource::Missing,
@@ -198,6 +201,11 @@ impl<'w, 'r> Bindings<'w, 'r> {
         self.entities
     }
 
+    /// Table position of a whole column of descriptor `id` in the bound table.
+    fn place(&self, id: usize) -> Place {
+        Place::new(self.ids.id, id, self.index, 0)
+    }
+
     /// Take unique ownership of a validated mutable component lease.
     #[inline]
     pub(super) fn write<T: Component>(&mut self, id: usize) -> Write<'w, T> {
@@ -208,15 +216,17 @@ impl<'w, 'r> Bindings<'w, 'r> {
             .and_then(|(_, v)| v.take());
         Write(match lease {
             Some(Lease::Write(v, changes)) => {
+                let place = self.place(id);
                 changes.latest = self.now;
                 let values = &mut v.typed_mut::<T>()[self.index];
                 if self.whole_slice {
-                    return Write(WriteSource::Column(values, changes, self.now));
+                    return Write(WriteSource::Column(values, changes, self.now, place));
                 }
                 WriteSource::Dense(
                     values,
                     changes.written.rows_mut(self.entities.len()),
                     self.now,
+                    Some(place),
                 )
             }
             Some(Lease::WriteAux(store))
@@ -309,8 +319,8 @@ pub struct Read<'w, T>(pub(super) ReadSource<'w, T>);
 
 /// Concrete immutable storage borrow.
 pub(super) enum ReadSource<'w, T> {
-    /// Contiguous table values.
-    Dense(&'w [T]),
+    /// Contiguous values and their table position. Auxiliary storage has no table position.
+    Dense(&'w [T], Option<Place>),
     /// Independent component storage.
     Aux(&'w Auxiliary),
     /// Individual auxiliary reads admitted by the schedule for these rows.
@@ -330,10 +340,10 @@ pub(super) enum WriteSource<'w, T> {
     Indexed(Vec<Option<(&'w mut T, &'w mut Tick)>>, Tick),
     /// Sparse data lent in table row order for safe, disjoint worker chunks.
     Sparse(Vec<(usize, &'w mut T, &'w mut Tick)>, Tick),
-    /// Aligned row and stamp slices.
-    Dense(&'w mut [T], &'w mut [Tick], Tick),
+    /// Aligned row and stamp slices and their table position, absent for auxiliary storage.
+    Dense(&'w mut [T], &'w mut [Tick], Tick, Option<Place>),
     /// Exclusive standalone column whose uniform stamp can be updated in one operation.
-    Column(&'w mut [T], &'w mut Changes, Tick),
+    Column(&'w mut [T], &'w mut Changes, Tick, Place),
     /// An independent store capable of yielding one exclusive row at a time.
     Aux(&'w mut Auxiliary, Tick),
 }

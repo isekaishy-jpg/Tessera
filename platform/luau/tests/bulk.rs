@@ -53,20 +53,21 @@ fn frame_admission_reclaims_across_kernels_and_preserves_script_owned_buffers() 
     let mut keep = script.kernel("keep", &w).unwrap();
     let mut check = script.kernel("check", &w).unwrap();
     let rows = vec![Delta(7); 200_004];
-    keep.columns(&mut [field.column(&rows[..200_000])]).unwrap();
+    keep.buffers(&mut [field.detached(&rows[..200_000])])
+        .unwrap();
     for n in [200_000, 200_001, 200_002, 200_003, 200_004] {
-        check.columns(&mut [field.column(&rows[..n])]).unwrap();
+        check.buffers(&mut [field.detached(&rows[..n])]).unwrap();
     }
     // Either buffer fits alongside the retained alias, but the two together cannot.
     let slice = &rows[..170_000];
     let error = check
-        .columns(&mut [field.column(slice), field.column(slice)])
+        .buffers(&mut [field.detached(slice), field.detached(slice)])
         .unwrap_err();
     assert!(
         matches!(error, tessera_luau::Error::MemoryError(_)),
         "{error}"
     );
-    check.columns(&mut [field.column(&rows[..1])]).unwrap();
+    check.buffers(&mut [field.detached(&rows[..1])]).unwrap();
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn five_small_shapes_reuse_their_exact_frames() {
     let mut kernel = script.kernel("run", &w).unwrap();
     let rows = [Delta(3); 5];
     for n in (1..=5).cycle().take(10) {
-        kernel.columns(&mut [field.column(&rows[..n])]).unwrap();
+        kernel.buffers(&mut [field.detached(&rows[..n])]).unwrap();
     }
 }
 
@@ -147,6 +148,64 @@ end
 return {add=add, fail=function(v,n) add(v,n) error("rollback") end}
 "#;
 
+/// Keeps the buffers of one successful call, then checks that no later call refreshed them.
+const INSPECT: &str = r#"
+local copies = {}
+return {
+    keep = function(v, n)
+        for i = 1, #v do copies[i] = {data = v[i].data, bytes = buffer.tostring(v[i].data)} end
+    end,
+    check = function() return function()
+        assert(#copies == 2)
+        for _, copy in copies do assert(buffer.tostring(copy.data) == copy.bytes) end
+    end end,
+}
+"#;
+
+#[test]
+fn detached_buffers_write_back_on_success_without_stamping() {
+    let module = r#"
+        local function bump(v, n)
+            local data = v[1].data
+            for i = 0, n - 1 do buffer.writeu32(data, 4*i, buffer.readu32(data, 4*i) + 1) end
+        end
+        return {bump = bump, fail = function(v, n) bump(v, n) error("rollback") end}
+    "#;
+    let mut w = World::new();
+    let id = w.reflect::<Delta>().unwrap();
+    let field = Field::<Delta>::new(&w, &w.path_handle(id, "0").unwrap()).unwrap();
+    let row = w.spawn((Delta(9),)).unwrap();
+    let script = Script::new(module, Execution::Interpreter, ScriptLimits::default()).unwrap();
+    let mut bump = script.kernel("bump", &w).unwrap();
+    let mut fail = script.kernel("fail", &w).unwrap();
+    let before = w.changed_tick::<Delta>(row);
+    w.advance_tick();
+    let mut values = [Delta(1), Delta(2)];
+    bump.buffers(&mut [field.detached_mut(&mut values)])
+        .unwrap();
+    assert_eq!(values.map(|v| v.0), [2, 3]);
+    assert!(
+        fail.buffers(&mut [field.detached_mut(&mut values)])
+            .is_err()
+    );
+    bump.buffers(&mut [field.detached(&values)]).unwrap();
+    assert_eq!(values.map(|v| v.0), [2, 3]);
+    assert_eq!(w.changed_tick::<Delta>(row), before);
+    assert_eq!(w.get::<Delta>(row).unwrap().0, 9);
+    let error = bump
+        .buffers(&mut [field.detached(&values), field.detached(&values[..1])])
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("mismatched row counts"),
+        "{error}"
+    );
+    let mut other = World::new();
+    let id = other.reflect::<Delta>().unwrap();
+    let foreign = Field::<Delta>::new(&other, &other.path_handle(id, "0").unwrap()).unwrap();
+    let error = bump.buffers(&mut [foreign.detached(&values)]).unwrap_err();
+    assert!(error.to_string().contains("foreign buffer"), "{error}");
+}
+
 #[test]
 fn whole_and_packed_calls_validate_and_track_their_exact_grants() {
     let mut w = World::new();
@@ -194,14 +253,43 @@ fn whole_and_packed_calls_validate_and_track_their_exact_grants() {
     assert_eq!(w.get::<Sample>(a).unwrap().value, 10);
     assert!(w.redo().unwrap());
     let mut q = QueryState::<(&mut Sample, &Delta)>::new(&mut w).unwrap();
-    w.advance_tick();
-    let last = w.changed_tick::<Sample>(a);
+    // Mixed-provenance grants fail before any frame refresh or stamp. The inspecting script
+    // caches the frame these grants would reuse and keeps its bytes for comparison.
+    let inspect = Script::new(INSPECT, Execution::Interpreter, ScriptLimits::default()).unwrap();
+    let mut keep = inspect.kernel("keep", &w).unwrap();
+    let mut other = World::new();
+    let id = other.reflect::<Delta>().unwrap();
+    let foreign = Field::<Delta>::new(&other, &other.path_handle(id, "0").unwrap()).unwrap();
+    other.spawn_batch([(Delta(100),), (Delta(200),)]).unwrap();
+    let mut elsewhere = QueryState::<&Delta>::new(&mut other).unwrap();
     q.each_slices(&mut w, |(rows, deltas)| {
-        let mut invalid = [p.column_mut(rows), d.column(&deltas[..0])];
-        assert!(add.columns(&mut invalid).is_err());
+        if rows.len() == 2 {
+            keep.columns(&mut [p.column_mut(rows), d.column(deltas)])
+                .unwrap();
+        }
     })
     .unwrap();
-    assert_eq!(w.changed_tick::<Sample>(a), last);
+    w.advance_tick();
+    let ticks = [a, b, c].map(|e| w.changed_tick::<Sample>(e));
+    for (field, error) in [(d, "another component"), (foreign, "foreign column")] {
+        q.each_slices(&mut w, |(rows, _)| {
+            if rows.len() != 2 {
+                return;
+            }
+            let mut rows = Some(rows);
+            elsewhere
+                .each_slices(&mut other, |deltas| {
+                    let mut mixed = [p.column_mut(rows.take().unwrap()), field.column(deltas)];
+                    let message = keep.columns(&mut mixed).unwrap_err().to_string();
+                    assert!(message.contains(error), "{message}");
+                })
+                .unwrap();
+        })
+        .unwrap();
+    }
+    assert_eq!([a, b, c].map(|e| w.changed_tick::<Sample>(e)), ticks);
+    let mut probe = inspect.scene(&w, &[c]).unwrap();
+    inspect.call("check", &mut w, &mut probe).unwrap();
     let mut groups = 0;
     q.each_slices(&mut w, |(rows, deltas)| {
         let mut columns = [p.column_mut(rows), d.column(deltas)];
