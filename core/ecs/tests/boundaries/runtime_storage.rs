@@ -1,4 +1,5 @@
 //! Script-declared storage must use the same world, file and editor lifecycle as native values.
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
 use tessera_ecs::{Component, DynamicBundle, Reflect, Storage, Value, World};
 
@@ -73,6 +74,51 @@ fn sparse_runtime_membership_follows_its_exact_owner_across_every_publication() 
         play.get_bytes(play.resolve(uid).unwrap(), id),
         Some(24u32.to_le_bytes().as_slice())
     );
+}
+
+/// Row captures of an entity carrying this component, counted through its `Clone`.
+static CLONES: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Component)]
+struct Cloned;
+impl Clone for Cloned {
+    fn clone(&self) -> Self {
+        CLONES.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+#[test]
+fn sparse_runtime_write_to_a_non_member_captures_nothing() {
+    let mut w = World::new();
+    let id = w
+        .reflect_dynamic_in("Health", health(), Storage::Sparse)
+        .unwrap();
+    let member = w.spawn((Cloned,)).unwrap();
+    w.insert_bytes(member, id, &5u32.to_le_bytes()).unwrap();
+    let stranger = w.spawn((Cloned,)).unwrap();
+    let hp = w.path_handle(id, "hp").unwrap();
+    let rows = |w: &World| {
+        w.stats()
+            .components
+            .iter()
+            .find(|c| c.component == id)
+            .unwrap()
+            .rows
+    };
+    w.begin_undo().unwrap();
+    let before = CLONES.load(Ordering::Relaxed);
+    assert!(w.write(stranger, &hp, Value::U32(9)).is_err());
+    assert_eq!(CLONES.load(Ordering::Relaxed), before);
+    assert_eq!(w.end_undo().unwrap(), 0);
+    assert!(w.write(stranger, &hp, Value::U32(9)).is_err());
+    assert!(w.get_bytes(stranger, id).is_none());
+    assert_eq!(rows(&w), 1);
+    w.begin_undo().unwrap();
+    w.write(member, &hp, Value::U32(9)).unwrap();
+    assert_eq!(CLONES.load(Ordering::Relaxed), before + 1);
+    assert_eq!(w.end_undo().unwrap(), 1);
+    assert_eq!(w.read(member, &hp), Some(Value::U32(9)));
 }
 
 #[repr(C)]

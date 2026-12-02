@@ -422,11 +422,7 @@ impl World {
                 .location;
             let key = handle.component.index as usize;
             let bytes = if self.auxiliary.contains_key(&key) {
-                self.touch(e);
-                self.auxiliary
-                    .get_mut(&key)
-                    .unwrap()
-                    .get_mut::<Box<[u8]>>(e, self.tick)
+                self.aux_mut::<Box<[u8]>>(e, key)
             } else {
                 self.dense_mut::<Box<[u8]>>(at, key)
             };

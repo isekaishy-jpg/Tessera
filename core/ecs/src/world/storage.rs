@@ -195,12 +195,19 @@ impl World {
         let at = self.live(entity)?.location;
         let id = self.registry.find::<T>()?.index as usize;
         if T::STORAGE != Storage::Dense {
-            if self.editing() && self.auxiliary.get(&id)?.row(entity).is_some() {
-                self.touch(entity);
-            }
-            return self.auxiliary.get_mut(&id)?.get_mut(entity, self.tick);
+            return self.aux_mut(entity, id);
         }
         self.dense_mut(at, id)
+    }
+
+    /// Borrow a non-dense value, capturing the undo image only for an existing member.
+    #[inline]
+    pub(super) fn aux_mut<T: 'static>(&mut self, entity: Entity, id: usize) -> Option<Mut<'_, T>> {
+        if self.editing() {
+            self.auxiliary.get(&id)?.row(entity)?;
+            self.touch(entity);
+        }
+        self.auxiliary.get_mut(&id)?.get_mut(entity, self.tick)
     }
 
     /// Borrow a dense component after resolving its live location and descriptor.
