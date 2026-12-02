@@ -132,8 +132,9 @@ impl World {
                     let end = rows.end.min(values.len());
                     let mapper = refs.bind(map);
                     for v in &mut values[rows.start..end] {
-                        v.remap_with(&mapper);
+                        v.remap_with(&mapper)?;
                     }
+                    Ok(())
                 })
             });
         }

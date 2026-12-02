@@ -4,8 +4,10 @@ use super::World;
 use crate::entity::WorldId;
 use crate::table::{Location, Shape};
 use crate::{Entity, StorageError};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use staging::Staged;
+use std::collections::{BTreeSet, HashMap, HashSet, hash_map::Entry};
 
+mod staging;
 #[cfg(test)]
 #[path = "../../tests/boundaries/transfer_cache.rs"]
 mod tests;
@@ -40,7 +42,8 @@ impl World {
     /// Move live entities to another world. UIDs and input order are preserved.
     /// Local references among moved components are remapped. Other handles retain their origin.
     /// Movement runs no logical removal hooks. Destination change tracking observes new additions.
-    /// Invalid inputs and conflicting runtime schemas leave both worlds unchanged.
+    /// Invalid inputs, conflicting runtime schemas and failed or unwinding remappers leave both
+    /// worlds unchanged. Remappers run on private copies before any row moves.
     pub fn move_to(
         &mut self,
         dest: &mut Self,
@@ -93,10 +96,13 @@ impl World {
             .zip(tickets.iter().map(|t| t.entity()))
             .collect();
         let map = |e| handles.get(&e).copied().unwrap_or(e);
-        let TransferPlan {
-            mut tables,
-            mut auxiliary,
-        } = self.prepare_transfer(dest, entities, &map, &graph_move)?;
+        let (
+            TransferPlan {
+                mut tables,
+                auxiliary,
+            },
+            mut staged,
+        ) = self.prepare_transfer(dest, entities, &map, &graph_move)?;
         if !self.external.uids.is_empty() {
             for (&token, &uid) in &self.external.uids {
                 dest.external.bind(token, uid);
@@ -113,11 +119,12 @@ impl World {
             }
         }
         let mut moved = Vec::with_capacity(entities.len());
-        for (&entity, ticket) in entities.iter().zip(tickets) {
+        for (input, (&entity, ticket)) in entities.iter().zip(tickets).enumerate() {
             let live = self.live(entity).unwrap();
             let at = live.location;
             let plan = &tables[&at.table];
             let new = ticket.entity();
+            staged.swap_in(self, input, entity, at);
             self.move_dense_row(dest, at, plan);
             for &(id, key) in &auxiliary {
                 let target = dest.auxiliary.get_mut(&key).unwrap();
@@ -155,39 +162,21 @@ impl World {
                 });
             }
         }
-        // Forward lists are engine-owned. Restore their handles and both worlds' indices
-        // before handing control to an application remapper, which may unwind.
-        let map = |e: Entity| handles.get(&e).copied().unwrap_or(e);
-        auxiliary.retain(|&(source, key)| {
-            if !self.graph.owns_list(source) {
-                return true;
-            }
-            let store = dest
-                .auxiliary
-                .get_mut(&key)
-                .expect("imported relation list");
-            let remap = &dest.remappers[&key];
-            for &entity in &moved {
-                if let Some(row) = store.value_row(entity) {
-                    remap(store.values_mut(), row..row + 1, &map);
-                }
-            }
-            false
-        });
-        graph_move.publish(self, dest, &handles, |dest| {
-            dest.remap_moved(&moved, &handles, &auxiliary);
-        });
+        graph_move.publish(self, dest, &handles);
+        // The displaced originals drop only once both worlds are published.
+        drop(staged);
         Ok(moved)
     }
 
-    /// Validate the entire input and prepare component, table and shared-key correspondence.
+    /// Validate the entire input, stage every remap and prepare component, table and shared-key
+    /// correspondence. Every fallible step runs before either world changes.
     fn prepare_transfer(
         &mut self,
         dest: &mut Self,
         entities: &[Entity],
         map: &dyn Fn(Entity) -> Entity,
         graph: &super::relation::GraphMove,
-    ) -> Result<TransferPlan, StorageError> {
+    ) -> Result<(TransferPlan, Staged), StorageError> {
         let mut seen = HashSet::with_capacity(entities.len());
         let mut tables = BTreeSet::new();
         for &entity in entities {
@@ -209,11 +198,16 @@ impl World {
             .filter(|(_, s)| entities.iter().any(|&e| s.row(e).is_some()))
             .map(|(&id, _)| id)
             .collect();
-        let keys = self.prepare_shared_keys(dest, &tables, map);
+        let keys = self
+            .prepare_shared_keys(dest, &tables, map)
+            .map_err(StorageError::Reflection)?;
+        let staged = self
+            .stage_remaps(dest, entities, map)
+            .map_err(StorageError::Reflection)?;
         let touches = self.prepare_touches(graph.edit_owners(entities));
         let layouts = self.transfer_layouts(dest, tables, aux, entities, None, keys)?;
         self.commit_touches(touches);
-        Ok(layouts)
+        Ok((layouts, staged))
     }
 
     /// Stage each distinct key before the destination creates tables or runs application code.
@@ -222,20 +216,20 @@ impl World {
         dest: &Self,
         tables: &BTreeSet<u32>,
         map: &dyn Fn(Entity) -> Entity,
-    ) -> crate::shared::PreparedKeys {
+    ) -> crate::reflect::Result<crate::shared::PreparedKeys> {
         let mut values = crate::shared::PreparedKeys::default();
         for &table in tables {
             for &(id, key) in &self.tables.list[table as usize].shape.shared {
-                values.entry((id, key)).or_insert_with(|| {
+                if let Entry::Vacant(slot) = values.entry((id, key)) {
                     let other = dest
                         .registry
                         .matching(self.registry.entry(id))
                         .and_then(|other| dest.shared.get(&(other.index as usize)));
-                    self.shared[&id].prepare_key(key, other.map(Box::as_ref), map)
-                });
+                    slot.insert(self.shared[&id].prepare_key(key, other.map(Box::as_ref), map)?);
+                }
             }
         }
-        values
+        Ok(values)
     }
 
     /// Rebind storage descriptors and shared keys once per participating archetype.
@@ -326,41 +320,6 @@ impl World {
             .collect();
         let auxiliary = aux.into_iter().map(|id| (id, mapping[&id])).collect();
         Ok(TransferPlan { tables, auxiliary })
-    }
-
-    /// Run application remappers after structural publication in both worlds.
-    fn remap_moved(
-        &mut self,
-        moved: &[Entity],
-        handles: &HashMap<Entity, Entity>,
-        auxiliary: &[(usize, usize)],
-    ) {
-        if self.remappers.is_empty() {
-            return;
-        }
-        let map = |e| handles.get(&e).copied().unwrap_or(e);
-        for &entity in moved {
-            let at = self.live(entity).unwrap().location;
-            let t = &mut self.tables.list[at.table as usize];
-            let row = at.row as usize;
-            for &id in &t.shape.dense {
-                if let Some(remap) = self.remappers.get(&id) {
-                    remap(
-                        self.tables.values.get_mut(id).column_mut(at.table as usize),
-                        row..row + 1,
-                        &map,
-                    );
-                }
-            }
-            for &(_, key) in auxiliary {
-                let store = self.auxiliary.get_mut(&key).unwrap();
-                if let Some(remap) = self.remappers.get(&key)
-                    && let Some(row) = store.value_row(entity)
-                {
-                    remap(store.values_mut(), row..row + 1, &map);
-                }
-            }
-        }
     }
 
     /// Move all dense values and repair the source hole before publishing destination ownership.

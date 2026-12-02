@@ -81,10 +81,15 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 -> ::core::option::Option<&dyn #root::Reflect>{#read}
             fn child_mut(&mut self, #step: &#root::reflect::PathStep)
                 -> ::core::option::Option<&mut dyn #root::Reflect> { #write }
-            fn remap(&mut self,#map:&dyn ::core::ops::Fn(#root::Entity)->#root::Entity){
-                #root::reflect::EntityMapper::apply(self, #map);
+            fn remap(&mut self,#map:&dyn ::core::ops::Fn(#root::Entity)->#root::Entity)
+                -> #root::reflect::Result<()> {
+                #root::reflect::EntityMapper::apply(self, #map)
             }
-            fn remap_with(&mut self,#map: &#root::reflect::EntityMapper<'_>){#remap}
+            fn remap_with(&mut self,#map: &#root::reflect::EntityMapper<'_>)
+                -> #root::reflect::Result<()> {
+                #remap
+                ::core::result::Result::Ok(())
+            }
             #leaf
         }
     ))
@@ -131,7 +136,7 @@ fn structure(root: &TokenStream, fields: &Members, locals: &Locals) -> Methods {
         missing: fields.default_value(&ty, root),
         read: access(false),
         write: access(true),
-        remap: quote!(#(#map.visit(&mut self.#members);)*),
+        remap: quote!(#(#map.visit(&mut self.#members)?;)*),
         leaf: quote!(),
     }
 }
@@ -197,7 +202,7 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
                 #(#indices=>::core::option::Option::Some(#vars),)* _=>::core::option::Option::None,
             }),
         );
-        moving.push(quote!(#pattern=>{#(#map.visit(#vars);)*}));
+        moving.push(quote!(#pattern=>{#(#map.visit(#vars)?;)*}));
         leaves.push(quote!(
             Self::#ident{..} => ::core::option::Option::Some(#root::Value::Enum(#name))
         ));
@@ -231,7 +236,7 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         missing: defaults.unwrap(),
         read: access.clone(),
         write: access,
-        remap: quote!(match self{#(#moving),*}),
+        remap: quote!(match self{#(#moving),*};),
         leaf: quote!(
             #aliases
             fn leaf(&self)->::core::option::Option<#root::Value<'_>>{match self{#(#leaves),*}}

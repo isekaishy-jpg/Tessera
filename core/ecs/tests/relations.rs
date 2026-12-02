@@ -502,7 +502,7 @@ fn ownership_cleanup_finishes_before_a_removal_hook_can_interrupt_it() {
 }
 
 #[test]
-fn panicking_application_remapper_leaves_both_relationship_graphs_consistent() {
+fn panicking_application_remapper_leaves_both_worlds_unchanged() {
     #[derive(Clone)]
     struct Interrupted;
     impl Component for Interrupted {
@@ -519,29 +519,37 @@ fn panicking_application_remapper_leaves_both_relationship_graphs_consistent() {
     w.relate::<Likes>(a, survivor).unwrap();
     w.relate::<Likes>(survivor, b).unwrap();
     w.relate::<ChildOf>(child, a).unwrap();
-    let (aid, bid) = (w.uid(a).unwrap(), w.uid(b).unwrap());
+    let counters = (w.counters(), dest.counters());
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             w.move_to(&mut dest, &[a, b]).unwrap();
         }))
         .is_err()
     );
-    let moved_a = dest.resolve(aid).unwrap();
-    let moved_b = dest.resolve(bid).unwrap();
-    assert_eq!(w.len(), 1);
+    assert_eq!(w.len(), 4);
+    assert!(dest.is_empty());
+    assert_eq!((w.counters(), dest.counters()), counters);
+    assert_eq!(w.lookup_path("root"), Some(a));
+    assert_eq!(w.targets::<Likes>(a).collect::<Vec<_>>(), [b, survivor]);
+    assert_eq!(w.targets::<Likes>(survivor).collect::<Vec<_>>(), [b]);
+    let mut sources: Vec<_> = w.related_to::<Likes>(b).iter().collect();
+    sources.sort_unstable_by_key(|&e| w.uid(e).unwrap());
+    assert_eq!(sources, [a, survivor]);
+    assert_eq!(w.target::<ChildOf>(child), Some(a));
+    assert_eq!(
+        w.related_to::<ChildOf>(a).iter().collect::<Vec<_>>(),
+        [child]
+    );
+
+    w.remove::<Interrupted>(a).unwrap();
+    let moved = w.move_to(&mut dest, &[a, b]).unwrap();
+    assert_eq!(dest.lookup_path("root"), Some(moved[0]));
+    assert_eq!(
+        dest.targets::<Likes>(moved[0]).collect::<Vec<_>>(),
+        [moved[1]]
+    );
+    assert!(!w.contains(child));
     assert_eq!(w.targets::<Likes>(survivor).count(), 0);
-    assert!(w.lookup_path("root").is_none());
-    assert_eq!(dest.lookup_path("root"), Some(moved_a));
-    assert_eq!(
-        dest.targets::<Likes>(moved_a).collect::<Vec<_>>(),
-        [moved_b]
-    );
-    assert_eq!(
-        dest.related_to::<Likes>(moved_b).iter().collect::<Vec<_>>(),
-        [moved_a]
-    );
-    dest.despawn(moved_b);
-    assert!(dest.target::<Likes>(moved_a).is_none());
 }
 
 #[test]

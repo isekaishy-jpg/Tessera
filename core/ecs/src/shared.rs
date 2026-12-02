@@ -1,7 +1,8 @@
 //! Shared table keys and table-local aggregates.
 
+use crate::reflect::{Result, error};
 use std::any::Any;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -42,17 +43,18 @@ pub(crate) trait Interned: Any + Send + Sync {
         key: usize,
         other: Option<&dyn Interned>,
         map: &dyn Fn(crate::Entity) -> crate::Entity,
-    ) -> PreparedKey;
+    ) -> Result<PreparedKey>;
     /// Empty interner of the same concrete type.
     fn empty(&self) -> Box<dyn Interned>;
     /// Release values absent from every remaining table.
     fn retain_keys(&mut self, live: &HashSet<usize>);
-    /// Clone this pool while preserving value indices.
-    fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Box<dyn Interned>;
+    /// Clone this pool while preserving value indices. Remapped values must stay distinct.
+    fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Result<Box<dyn Interned>>;
 }
 
 /// Registered reference traversal shared by snapshots and incoming key preparations.
-type KeyMap<T> = Arc<dyn Fn(&mut T, &dyn Fn(crate::Entity) -> crate::Entity) + Send + Sync>;
+type KeyMap<T> =
+    Arc<dyn Fn(&mut T, &dyn Fn(crate::Entity) -> crate::Entity) -> Result<()> + Send + Sync>;
 
 /// Stable value IDs and a reverse index. IDs can be recycled after all referencing tables retire.
 #[derive(Clone)]
@@ -120,7 +122,7 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
         key: usize,
         other: Option<&dyn Interned>,
         map: &dyn Fn(crate::Entity) -> crate::Entity,
-    ) -> PreparedKey {
+    ) -> Result<PreparedKey> {
         let other = other.and_then(|v| (v as &dyn Any).downcast_ref::<Self>());
         let remap = self
             .remap
@@ -129,15 +131,16 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
             .cloned();
         let mut value = self.get(key).clone();
         if let Some(visit) = &remap {
-            visit(&mut value.0, map);
+            visit(&mut value.0, map)?;
         }
-        Box::new(move |dest| {
+        // Interning may merge this key with an equal destination value; tables then share it.
+        Ok(Box::new(move |dest| {
             let dest = (dest as &mut dyn Any).downcast_mut::<Self>().unwrap();
             if dest.remap.is_none() {
                 dest.remap = remap;
             }
             dest.intern(value)
-        })
+        }))
     }
     fn empty(&self) -> Box<dyn Interned> {
         Box::new(Self {
@@ -155,24 +158,29 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
             }
         }
     }
-    fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Box<dyn Interned> {
+    fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Result<Box<dyn Interned>> {
         // Shared values can contain interior mutability. Clone T according to its own semantics.
         let mut copy = Self::new();
         copy.remap.clone_from(&self.remap);
         copy.free = self.free.clone();
         for (id, value) in self.values.iter().enumerate() {
-            let cloned = value.as_deref().map(|v| {
-                let mut v = v.clone();
-                if let Some(remap) = &self.remap {
-                    remap(&mut v.0, map);
-                }
-                Arc::new(v)
-            });
-            if let Some(v) = &cloned {
-                copy.ids.insert(Arc::clone(v), id);
+            let Some(value) = value.as_deref() else {
+                copy.values.push(None);
+                continue;
+            };
+            let mut value = value.clone();
+            if let Some(remap) = &self.remap {
+                remap(&mut value.0, map)?;
             }
-            copy.values.push(cloned);
+            let value = Arc::new(value);
+            match copy.ids.entry(Arc::clone(&value)) {
+                Entry::Vacant(slot) => {
+                    slot.insert(id);
+                }
+                Entry::Occupied(_) => return Err(error("remapped shared values collide")),
+            }
+            copy.values.push(Some(value));
         }
-        Box::new(copy)
+        Ok(Box::new(copy))
     }
 }

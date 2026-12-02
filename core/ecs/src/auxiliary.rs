@@ -338,7 +338,14 @@ impl Auxiliary {
             _ => unreachable!("a registered component has one storage policy"),
         }
     }
-    /// Access the typed vector for world-clone reference remapping.
+    /// Borrow the typed vector, for example to stage a remapped clone of one row.
+    pub(crate) fn values(&self) -> &dyn Values {
+        match self {
+            Self::Sparse(s) => s.values.as_ref(),
+            Self::Toggle(t) => t.value.as_ref(),
+        }
+    }
+    /// Access the typed vector to remap or exchange values in place.
     pub(crate) fn values_mut(&mut self) -> &mut dyn Values {
         match self {
             Self::Sparse(s) => s.values.as_mut(),

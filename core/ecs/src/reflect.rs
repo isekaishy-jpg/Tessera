@@ -200,9 +200,14 @@ pub trait Reflect: Send + Sync + 'static {
         None
     }
     /// Visit logical entity references during world cloning and transfers.
-    fn remap(&mut self, _: &dyn Fn(Entity) -> Entity) {}
+    ///
+    /// The value is always a private copy. An error aborts the whole operation before anything
+    /// is published, and the copy is discarded.
+    fn remap(&mut self, _: &dyn Fn(Entity) -> Entity) -> Result<()> {
+        Ok(())
+    }
     /// Visit the reference-bearing branches selected at registration.
-    fn remap_with(&mut self, mapper: &EntityMapper<'_>) {
-        self.remap(mapper.map);
+    fn remap_with(&mut self, mapper: &EntityMapper<'_>) -> Result<()> {
+        self.remap(mapper.map)
     }
 }

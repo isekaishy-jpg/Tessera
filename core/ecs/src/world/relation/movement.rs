@@ -139,14 +139,12 @@ impl GraphMove {
         w: &mut World,
         dest: &mut World,
         map: &HashMap<Entity, Entity>,
-        remap_components: impl FnOnce(&mut World),
     ) {
         if self.outgoing.is_empty()
             && self.incoming.is_empty()
             && self.names.is_empty()
             && self.schemas.is_empty()
         {
-            remap_components(dest);
             return;
         }
         let mut right = Notices::default();
@@ -182,7 +180,6 @@ impl GraphMove {
             );
         }
         let retired = w.retire_graph(self.retirement, &self.incoming);
-        remap_components(dest);
         let mut source_batch = Default::default();
         let mut dest_batch = Default::default();
         retired.publish(w, &mut source_batch);

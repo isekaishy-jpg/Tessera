@@ -2,9 +2,13 @@
 // Exercise legal generic names that previously captured generated names.
 #![allow(non_upper_case_globals)]
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, DefaultHasher};
-use tessera_ecs::{Assets, Component, Entity, Handle, Reflect, Schema, Value, World};
+use tessera_ecs::reflect::{Decoder, Encoder, EntityMapper, Kind, SchemaBuilder};
+use tessera_ecs::{
+    Assets, CloneError, Component, Entity, EntityRemapper, Handle, Reflect, ReflectError, Schema,
+    Value, World,
+};
 
 #[derive(Reflect)]
 struct Index<K> {
@@ -266,7 +270,7 @@ fn transfer_skips_scalar_maps_and_updates_values_without_hashing_scalar_keys() {
 #[test]
 fn shared_keys_reuse_the_registration_plan_in_snapshots_and_transfers() {
     use tessera_ecs::Shared;
-    use tessera_ecs::reflect::{Decoder, Encoder, Kind, Result, SchemaBuilder};
+    use tessera_ecs::reflect::Result;
     thread_local! { static BUILDS: Cell<usize> = const { Cell::new(0) }; }
     #[derive(Clone, Hash, PartialEq, Eq)]
     struct Counted(Entity);
@@ -281,8 +285,9 @@ fn shared_keys_reuse_the_registration_plan_in_snapshots_and_transfers() {
         fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self> {
             Entity::decode(input, plan).map(Self)
         }
-        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
+        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
             self.0 = map(self.0);
+            Ok(())
         }
     }
     #[derive(Clone, Hash, PartialEq, Eq, Reflect)]
@@ -300,4 +305,151 @@ fn shared_keys_reuse_the_registration_plan_in_snapshots_and_transfers() {
         assert_eq!(*target, e);
     }
     assert_eq!(BUILDS.with(Cell::get), 1);
+}
+
+/// Error every remap collision reports.
+fn collide() -> ReflectError {
+    ReflectError("remapped map keys collide".into())
+}
+
+/// Entity-keyed hash map whose remapper sends every key to the first one.
+#[derive(Clone, Reflect)]
+struct HashKeys(HashMap<Entity, u32>);
+impl Component for HashKeys {
+    const REMAP: Option<EntityRemapper<Self>> = Some(|keys, map| {
+        let anchor = *keys.0.keys().next().unwrap();
+        EntityMapper::apply(&mut keys.0, &|_| map(anchor))
+    });
+}
+
+/// An entity key with a total order, so it can key a `BTreeMap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Keyed(Entity);
+impl Ord for Keyed {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        format!("{:?}", self.0).cmp(&format!("{:?}", other.0))
+    }
+}
+impl PartialOrd for Keyed {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Reflect for Keyed {
+    fn describe(_: &mut SchemaBuilder) -> Kind {
+        Kind::Entity
+    }
+    fn encode(&self, out: &mut Encoder<'_>) -> tessera_ecs::reflect::Result<()> {
+        self.0.encode(out)
+    }
+    fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> tessera_ecs::reflect::Result<Self> {
+        Entity::decode(input, plan).map(Self)
+    }
+    fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> tessera_ecs::reflect::Result<()> {
+        self.0 = map(self.0);
+        Ok(())
+    }
+}
+
+/// Ordered map counterpart of `HashKeys`.
+#[derive(Clone, Reflect)]
+struct TreeKeys(BTreeMap<Keyed, u32>);
+impl Component for TreeKeys {
+    const REMAP: Option<EntityRemapper<Self>> = Some(|keys, map| {
+        let anchor = keys.0.keys().next().unwrap().0;
+        EntityMapper::apply(&mut keys.0, &|_| map(anchor))
+    });
+}
+
+#[test]
+fn colliding_map_keys_fail_the_clone_and_keep_every_source_entry() {
+    let mut hashed = World::new();
+    let (a, b) = (hashed.spawn_empty(), hashed.spawn_empty());
+    let row = hashed.spawn((HashKeys([(a, 1), (b, 2)].into()),)).unwrap();
+    assert_eq!(
+        hashed.clone_world().err(),
+        Some(CloneError::Remap(collide()))
+    );
+    assert_eq!(
+        hashed.get::<HashKeys>(row).unwrap().0,
+        [(a, 1), (b, 2)].into()
+    );
+
+    let mut ordered = World::new();
+    let (a, b) = (ordered.spawn_empty(), ordered.spawn_empty());
+    let keys: BTreeMap<_, _> = [(Keyed(a), 1), (Keyed(b), 2)].into();
+    let row = ordered.spawn((TreeKeys(keys.clone()),)).unwrap();
+    assert_eq!(
+        ordered.clone_world().err(),
+        Some(CloneError::Remap(collide()))
+    );
+    assert_eq!(ordered.get::<TreeKeys>(row).unwrap().0, keys);
+}
+
+#[test]
+fn derived_structs_and_enum_variants_propagate_a_key_collision() {
+    #[derive(Reflect)]
+    struct Holder {
+        label: u32,
+        keys: HashMap<Entity, u32>,
+    }
+    #[derive(Reflect)]
+    enum Choice {
+        Empty,
+        Held(HashMap<Entity, u32>),
+    }
+    let mut world = World::new();
+    let (a, b) = (world.spawn_empty(), world.spawn_empty());
+    let mut holder = Holder {
+        label: 7,
+        keys: [(a, 1), (b, 2)].into(),
+    };
+    assert_eq!(EntityMapper::apply(&mut holder, &|_| a), Err(collide()));
+    assert_eq!(holder.label, 7);
+    let mut held = Choice::Held([(a, 1), (b, 2)].into());
+    assert_eq!(EntityMapper::apply(&mut held, &|_| a), Err(collide()));
+    let mut empty = Choice::Empty;
+    assert_eq!(EntityMapper::apply(&mut empty, &|_| a), Ok(()));
+    let mut distinct = Choice::Held([(a, 1), (b, 2)].into());
+    assert_eq!(EntityMapper::apply(&mut distinct, &|e| e), Ok(()));
+    let Choice::Held(keys) = distinct else {
+        panic!("variant changed")
+    };
+    assert_eq!(keys, [(a, 1), (b, 2)].into());
+}
+
+#[test]
+fn shared_values_that_remap_to_one_value_fail_the_clone() {
+    use tessera_ecs::Shared;
+    thread_local! { static ANCHOR: Cell<Option<Entity>> = const { Cell::new(None) }; }
+    #[derive(Clone, Debug, Hash, PartialEq, Eq)]
+    struct Pinned(Entity);
+    impl Reflect for Pinned {
+        fn describe(_: &mut SchemaBuilder) -> Kind {
+            Kind::Entity
+        }
+        fn encode(&self, out: &mut Encoder<'_>) -> tessera_ecs::reflect::Result<()> {
+            self.0.encode(out)
+        }
+        fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> tessera_ecs::reflect::Result<Self> {
+            Entity::decode(input, plan).map(Self)
+        }
+        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> tessera_ecs::reflect::Result<()> {
+            self.0 = map(ANCHOR.get().unwrap());
+            Ok(())
+        }
+    }
+    let mut src = World::new();
+    src.persist_shared::<Pinned>().unwrap();
+    let (a, b) = (src.spawn_empty(), src.spawn_empty());
+    ANCHOR.set(Some(a));
+    src.set_shared(a, Shared(Pinned(a))).unwrap();
+    src.set_shared(b, Shared(Pinned(b))).unwrap();
+    assert_eq!(
+        src.clone_world().err(),
+        Some(CloneError::Remap(ReflectError(
+            "remapped shared values collide".into()
+        )))
+    );
+    assert_eq!(src.shared::<Pinned>(b), Some(&Shared(Pinned(b))));
 }

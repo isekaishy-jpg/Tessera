@@ -118,6 +118,7 @@ impl<R: Relation> Component for Targets<R> {
         for e in &mut list.values {
             *e = map(*e);
         }
+        Ok(())
     });
 }
 

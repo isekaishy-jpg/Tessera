@@ -33,6 +33,7 @@ pub use schedule::{
 };
 mod slots;
 mod snapshot;
+pub use snapshot::CloneError;
 mod stats;
 mod storage;
 pub use stats::{ComponentStats, TableStats, WorldStats};

@@ -279,3 +279,66 @@ fn weak_registry_and_hysteresis_have_explicit_lifetimes_and_boundaries() {
     assert_eq!(policy.tier(0, f32::NAN), None);
     assert!(LodPolicy::new(&[1, 0], &[(1., 2.)]).is_none());
 }
+
+/// Run a merge's preparation until it is ready or fails.
+fn prepare(merge: &mut Merge, main: &World) -> Result<(), ReflectError> {
+    while !merge.step(main, 1)? {}
+    Ok(())
+}
+
+#[test]
+fn translated_map_keys_that_collide_fail_the_merge_and_leave_main_unchanged() {
+    #[derive(Clone, Component, Reflect)]
+    #[component(reflect)]
+    struct Weights(HashMap<Entity, u32>);
+    let mut origin = World::new();
+    origin.persist::<Focus>().unwrap();
+    let outside = origin.spawn_empty();
+    let member = origin.spawn((Focus(outside),)).unwrap();
+    let mut main = World::new();
+    main.persist::<Focus>().unwrap();
+    let target = main.load(&origin.save_scene(&[outside]).unwrap()).unwrap()[0];
+    let mut side = World::new();
+    side.persist::<Focus>().unwrap();
+    let options = LoadOptions {
+        keep_external: true,
+        ..Default::default()
+    };
+    let file = origin.save_scene(&[member]).unwrap();
+    let row = side.load_with(&file, options).unwrap()[0];
+    let placeholder = side.get::<Focus>(row).unwrap().0;
+    side.insert(row, Weights([(placeholder, 1), (target, 2)].into()))
+        .unwrap();
+    let before = (main.len(), main.counters());
+    let mut merge = main.prepare_merge(side, None);
+    assert_eq!(
+        prepare(&mut merge, &main),
+        Err(ReflectError("remapped map keys collide".into()))
+    );
+    assert!(merge.step(&main, 1).is_err());
+    drop(merge);
+    assert_eq!((main.len(), main.counters()), before);
+    assert!(main.contains(target));
+}
+
+#[test]
+fn a_failed_translation_is_reported_before_the_remapper_error_it_causes() {
+    #[derive(Clone)]
+    struct Probe(Entity);
+    impl Component for Probe {
+        const REMAP: Option<EntityRemapper<Self>> = Some(|probe, map| {
+            map(probe.0);
+            Err(ReflectError("probe".into()))
+        });
+    }
+    let mut stranger = World::new();
+    let unknown = stranger.spawn_empty();
+    let mut side = World::new();
+    side.spawn((Probe(unknown),)).unwrap();
+    let main = World::new();
+    let mut merge = main.prepare_merge(side, None);
+    assert_eq!(
+        prepare(&mut merge, &main),
+        Err(ReflectError("unknown external reference".into()))
+    );
+}

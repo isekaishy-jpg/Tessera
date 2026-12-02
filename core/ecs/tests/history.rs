@@ -589,3 +589,29 @@ fn undo_preserves_prefab_requirements_for_instances_outside_the_step() {
     assert!(w.undo().unwrap());
     assert_eq!(w.target::<InstanceOf>(other), Some(base));
 }
+
+#[test]
+fn undoing_a_transfer_restores_the_unremapped_source_link() {
+    #[derive(Clone)]
+    struct Link(tessera_ecs::Entity);
+    impl Component for Link {
+        const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|link, map| {
+            link.0 = map(link.0);
+            Ok(())
+        });
+    }
+    let mut src = World::new();
+    let mut dest = World::new();
+    let a = src.spawn((Position(1),)).unwrap();
+    let b = src.spawn((Link(a),)).unwrap();
+    dest.begin_undo().unwrap();
+    src.begin_undo().unwrap();
+    let moved = src.move_to(&mut dest, &[b, a]).unwrap();
+    assert_eq!(dest.get::<Link>(moved[0]).unwrap().0, moved[1]);
+    src.end_undo().unwrap();
+    dest.end_undo().unwrap();
+    assert!(dest.undo().unwrap());
+    assert!(src.undo().unwrap());
+    assert_eq!(src.get::<Link>(b).unwrap().0, a);
+    assert_eq!(src.get::<Position>(a), Some(&Position(1)));
+}

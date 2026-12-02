@@ -297,7 +297,10 @@ fn runtime_bundles_validate_before_spawning() {
 #[derive(Clone)]
 struct Link(Entity);
 impl Component for Link {
-    const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|link, map| link.0 = map(link.0));
+    const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|link, map| {
+        link.0 = map(link.0);
+        Ok(())
+    });
 }
 
 #[test]
@@ -308,7 +311,10 @@ fn snapshot_isolates_rows_and_remaps_live_component_links() {
     let pending = w.reserve();
     w.set_shared(root, Shared(Partition(2))).unwrap();
     w.insert_resource(17u32);
-    assert!(w.clone_world().is_err());
+    assert_eq!(
+        w.clone_world().err(),
+        Some(CloneError::Unclonable(std::any::TypeId::of::<u32>()))
+    );
     w.insert_clone_resource(17u32);
     let mut play = w.clone_world().unwrap();
     let clone_root = play.resolve(w.uid(root).unwrap()).unwrap();
@@ -490,6 +496,52 @@ fn moves_remap_internal_links_and_preserve_identity_without_removal() {
         Some(&Shared(Partition(3)))
     );
     assert!(dest.move_to(&mut source, &moved).is_ok());
+}
+
+/// Dense handle whose remapper always refuses.
+#[derive(Clone, Debug, PartialEq)]
+struct Refused(Entity);
+impl Component for Refused {
+    const REMAP: Option<EntityRemapper<Self>> = Some(|_, _| Err(ReflectError("refused".into())));
+}
+/// Sparse handle whose remapper always refuses.
+#[derive(Clone, Debug, PartialEq)]
+struct RefusedSparse(Entity);
+impl Component for RefusedSparse {
+    const STORAGE: Storage = Storage::Sparse;
+    const REMAP: Option<EntityRemapper<Self>> = Some(|_, _| Err(ReflectError("refused".into())));
+}
+
+#[test]
+fn a_refusing_remapper_fails_the_move_before_either_world_changes() {
+    for sparse in [false, true] {
+        let mut source = World::new();
+        let mut dest = World::new();
+        let a = source.spawn((Position(1),)).unwrap();
+        let b = source.spawn((Position(2),)).unwrap();
+        if sparse {
+            source.insert(b, RefusedSparse(a)).unwrap();
+        } else {
+            source.insert(b, Refused(a)).unwrap();
+        }
+        let counters = (source.counters(), dest.counters());
+        assert_eq!(
+            source.move_to(&mut dest, &[a, b]),
+            Err(StorageError::Reflection(ReflectError("refused".into())))
+        );
+        assert_eq!((source.counters(), dest.counters()), counters);
+        assert_eq!((source.len(), dest.len()), (2, 0));
+        assert_eq!(source.get::<Position>(a), Some(&Position(1)));
+        assert_eq!(source.get::<Position>(b), Some(&Position(2)));
+        if sparse {
+            assert_eq!(source.get::<RefusedSparse>(b), Some(&RefusedSparse(a)));
+            assert!(dest.registry().find::<RefusedSparse>().is_none());
+        } else {
+            assert_eq!(source.get::<Refused>(b), Some(&Refused(a)));
+            assert!(dest.registry().find::<Refused>().is_none());
+        }
+        assert!(dest.registry().find::<Position>().is_none());
+    }
 }
 
 #[test]

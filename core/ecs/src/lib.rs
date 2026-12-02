@@ -88,10 +88,10 @@ pub use world::relation::{
     CascadeLevel, CascadeLevels, ChildOf, Cleanup, InstanceOf, Related, Relation, Target, Targets,
 };
 pub use world::{
-    Added, Bundle, Changed, ComponentKey, Disabled, DynamicBundle, DynamicSpawner, Enabled, Has,
-    History, HistoryError, IncludeDisabled, Inherit, InheritedSlice, LoadOptions, Lookup, Merge,
-    On, Or, Prefab, Query, QueryAccess, QueryData, QueryError, QueryFilter, QueryState,
-    RestoreReport, SliceMut, Up, With, Without, World, WorldCounters,
+    Added, Bundle, Changed, CloneError, ComponentKey, Disabled, DynamicBundle, DynamicSpawner,
+    Enabled, Has, History, HistoryError, IncludeDisabled, Inherit, InheritedSlice, LoadOptions,
+    Lookup, Merge, On, Or, Prefab, Query, QueryAccess, QueryData, QueryError, QueryFilter,
+    QueryState, RestoreReport, SliceMut, Up, With, Without, World, WorldCounters,
 };
 pub use world::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,

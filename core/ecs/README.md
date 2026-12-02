@@ -16,10 +16,18 @@ dereference of `Mut<T>` marks the row changed. Call `track_added` or `track_remo
 type. Removal callbacks receive the old value after row and identity indices have been repaired.
 
 `clone_world` clones component values, table data and shared values using their Rust clone
-implementations. Register snapshot-enabled resources with `insert_clone_resource`.
-`Component::REMAP` describes entity fields in dense or auxiliary values. Clones rebind live
-source handles. A transfer rebinds references among the entities moved in that call and carries
-their UIDs across worlds. Removal callbacks apply to logical removal and destruction.
+implementations. Register snapshot-enabled resources with `insert_clone_resource`. A resource
+without that policy makes `clone_world` return `CloneError::Unclonable`.
+`Component::REMAP` describes entity fields in dense or auxiliary values and returns a
+`reflect::Result`. Clones rebind live source handles. A transfer rebinds references among the
+entities moved in that call and carries their UIDs across worlds. Removal callbacks apply to
+logical removal and destruction.
+
+Every remap runs on a private copy before anything is published. A failed clone remap returns
+`CloneError::Remap`. A failed `move_to` remap returns `StorageError::Reflection`, and a failed or
+unwinding one leaves both worlds unchanged. A failed merge remap fails `step`. A remap that makes
+two keys of one map equal fails instead of dropping an entry. In `clone_world`, two shared values
+that remap to one value also fail. A move or merge interns them into one shared key instead.
 
 Replacing a component calls its removal hook with the previous value after the new value is
 installed. Removal logs track membership loss. `World::counters` counts spawns, logical

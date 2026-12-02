@@ -237,6 +237,9 @@ impl Merge {
     }
 
     /// Apply only typed remappers to this private row range.
+    ///
+    /// A failed translation makes `map` return the untranslated handle, which can cause a
+    /// secondary remapper error. The recorded translation error is reported first.
     fn remap_range(&mut self, dest: &World, end: usize) -> Result<()> {
         let failure: RefCell<Option<ReflectError>> = RefCell::new(None);
         let map = |e| match self
@@ -249,6 +252,8 @@ impl Merge {
                 e
             }
         };
+        let settle =
+            |result: Result<()>| result.map_err(|err| failure.borrow_mut().take().unwrap_or(err));
         let table = &self.source.tables.list[self.table];
         for id in &table.shape.dense {
             if let Some(remap) = self.remappers.get(id) {
@@ -258,14 +263,14 @@ impl Merge {
                     .values
                     .get_mut(*id)
                     .column_mut(self.table);
-                remap(column, self.row..end, &map);
+                settle(remap(column, self.row..end, &map))?;
             }
         }
         for (id, store) in &mut self.source.auxiliary {
             if let Some(remap) = self.remappers.get(id) {
                 for &e in &table.entities[self.row..end] {
                     if let Some(row) = store.value_row(e) {
-                        remap(store.values_mut(), row..row + 1, &map);
+                        settle(remap(store.values_mut(), row..row + 1, &map))?;
                     }
                 }
             }
@@ -303,6 +308,7 @@ impl Merge {
         if let Some(err) = failure.into_inner() {
             return Err(err);
         }
+        let keys = keys?;
         for &(uid, target) in self.translation.pinned.borrow().values() {
             if dest.resolve(uid) != Some(target) {
                 return Err(error("external target changed during merge"));

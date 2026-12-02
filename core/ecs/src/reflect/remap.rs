@@ -1,5 +1,5 @@
 //! Reference reachability for registered automatic entity traversal.
-use super::{Kind, Reflect, Schema};
+use super::{Kind, Reflect, Result, Schema};
 use crate::Entity;
 use rustc_hash::FxHashSet;
 use std::any::TypeId;
@@ -78,16 +78,22 @@ pub struct EntityMapper<'a> {
 
 impl EntityMapper<'_> {
     /// Apply a standalone translation. World registrations reuse their compiled plan.
-    pub fn apply<T: Reflect>(value: &mut T, map: &dyn Fn(Entity) -> Entity) {
+    ///
+    /// An error can leave the value partially remapped, and a map whose keys collide loses
+    /// its remaining entries. Discard the value on error, as world operations discard their
+    /// private copies.
+    pub fn apply<T: Reflect>(value: &mut T, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
         let (_, references, _) = Schema::planned::<T>();
-        references.bind(map).visit(value);
+        references.bind(map).visit(value)
     }
 
-    /// Visit a nested value only when its type can contain an entity.
-    pub fn visit<T: Reflect>(&self, value: &mut T) {
+    /// Visit a nested value only when its type can contain an entity. Errors leave the value
+    /// partially remapped, as in `apply`.
+    pub fn visit<T: Reflect>(&self, value: &mut T) -> Result<()> {
         if self.references.contains::<T>() {
-            value.remap_with(self);
+            value.remap_with(self)?;
         }
+        Ok(())
     }
 
     /// Classify the homogeneous element or key type before iterating its collection.

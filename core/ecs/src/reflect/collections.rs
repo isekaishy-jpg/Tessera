@@ -21,15 +21,16 @@ macro_rules! sequence_access {
             };
             self.get_mut(*i).map(|v| v as &mut dyn Reflect)
         }
-        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
-            EntityMapper::apply(self, map);
+        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
+            EntityMapper::apply(self, map)
         }
-        fn remap_with(&mut self, mapper: &EntityMapper<'_>) {
+        fn remap_with(&mut self, mapper: &EntityMapper<'_>) -> Result<()> {
             if mapper.contains::<T>() {
                 for item in self {
-                    item.remap_with(mapper);
+                    item.remap_with(mapper)?;
                 }
             }
+            Ok(())
         }
     };
 }
@@ -103,8 +104,10 @@ impl<T: Reflect, const N: usize> Reflect for [T; N] {
 }
 
 /// Both map types use canonical encoded key order, independent of the hash seed or comparator.
+/// A key remap re-inserts each entry through `$entry`, so two keys that become equal fail
+/// instead of silently dropping one value.
 macro_rules! map_body {
-    ($take_entries:expr) => {
+    ($take_entries:expr, $($entry:ident)::+) => {
         fn describe(b: &mut SchemaBuilder) -> Kind {
             Kind::Map(b.node::<K>(), b.node::<V>())
         }
@@ -167,32 +170,43 @@ macro_rules! map_body {
                 .find(|(k, _)| k.leaf() == Some(key.value()))
                 .map(|(_, v)| v as &mut dyn Reflect)
         }
-        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
-            EntityMapper::apply(self, map);
+        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
+            EntityMapper::apply(self, map)
         }
-        fn remap_with(&mut self, mapper: &EntityMapper<'_>) {
+        fn remap_with(&mut self, mapper: &EntityMapper<'_>) -> Result<()> {
             let values = mapper.contains::<V>();
             if mapper.contains::<K>() {
                 for (mut k, mut v) in ($take_entries)(self) {
-                    k.remap_with(mapper);
+                    k.remap_with(mapper)?;
                     if values {
-                        v.remap_with(mapper);
+                        v.remap_with(mapper)?;
                     }
-                    self.insert(k, v);
+                    match self.entry(k) {
+                        $($entry)::+::Vacant(slot) => {
+                            slot.insert(v);
+                        }
+                        $($entry)::+::Occupied(_) => {
+                            return Err(error("remapped map keys collide"));
+                        }
+                    }
                 }
             } else if values {
                 for v in self.values_mut() {
-                    v.remap_with(mapper);
+                    v.remap_with(mapper)?;
                 }
             }
+            Ok(())
         }
     };
 }
 impl<K: Reflect + Eq + Hash, V: Reflect, S: BuildHasher + Default + Send + Sync + 'static> Reflect
     for HashMap<K, V, S>
 {
-    map_body!(|map: &mut Self| map.drain().collect::<Vec<_>>());
+    map_body!(
+        |map: &mut Self| map.drain().collect::<Vec<_>>(),
+        std::collections::hash_map::Entry
+    );
 }
 impl<K: Reflect + Ord, V: Reflect> Reflect for BTreeMap<K, V> {
-    map_body!(std::mem::take);
+    map_body!(std::mem::take, std::collections::btree_map::Entry);
 }

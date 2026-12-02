@@ -137,13 +137,6 @@ pub(in crate::world) struct Graph {
 }
 
 impl Graph {
-    /// Whether this descriptor holds engine-owned entity handles in a sparse forward list.
-    pub(in crate::world) fn owns_list(&self, id: usize) -> bool {
-        self.kinds
-            .iter()
-            .any(|k| !k.ops.exclusive && k.forward == id)
-    }
-
     /// Record a physical row change for orders already requested by a caller.
     #[inline]
     pub(in crate::world) fn moved(&mut self, slot: u32) {

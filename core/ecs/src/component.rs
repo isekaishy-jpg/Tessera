@@ -21,7 +21,10 @@ pub enum Storage {
 }
 
 /// Rebind nested local handles when their targets move or the world is cloned.
-pub type EntityRemapper<T> = fn(&mut T, &dyn Fn(Entity) -> Entity);
+///
+/// The value is a private copy. An error aborts the clone, move or merge before anything is
+/// published.
+pub type EntityRemapper<T> = fn(&mut T, &dyn Fn(Entity) -> Entity) -> crate::reflect::Result<()>;
 
 /// A Rust value that can be stored, moved and cloned by a world.
 ///
@@ -49,7 +52,8 @@ pub trait Component: Clone + Send + Sync + 'static {
 /// Errors detected before applying a structural change.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StorageError {
-    /// Component reflection registration conflicts with another stable schema.
+    /// A reflection registration conflicts with another stable schema, or a transfer's
+    /// entity remap failed.
     Reflection(crate::ReflectError),
     /// A hierarchy or prefab definition would become its own ancestor.
     RelationCycle,

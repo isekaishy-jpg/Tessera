@@ -91,6 +91,10 @@ pub(crate) trait Values: Any + Send + Sync {
     fn copy(&self) -> Box<dyn Values>;
     /// Clone one value while its source is still intact.
     fn clone_at(&self, row: usize) -> Owned;
+    /// Append a clone of one row to another vector for this descriptor.
+    fn clone_to(&self, row: usize, target: &mut dyn Values);
+    /// Exchange one row with a row of another vector for this descriptor.
+    fn swap_with(&mut self, row: usize, other: &mut dyn Values, other_row: usize);
     /// Swap a value with its owned row image without allocating another box.
     fn swap_owned(&mut self, row: usize, value: &mut Owned);
     /// Append an owned value originally cloned or taken from this descriptor.
@@ -130,6 +134,14 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
     }
     fn clone_at(&self, row: usize) -> Owned {
         Box::new(self[row].clone())
+    }
+    fn clone_to(&self, row: usize, target: &mut dyn Values) {
+        let target = (target as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
+        target.push(self[row].clone());
+    }
+    fn swap_with(&mut self, row: usize, other: &mut dyn Values, other_row: usize) {
+        let other = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
+        std::mem::swap(&mut self[row], &mut other[other_row]);
     }
     fn swap_owned(&mut self, row: usize, value: &mut Owned) {
         std::mem::swap(

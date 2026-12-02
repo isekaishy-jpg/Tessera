@@ -133,8 +133,9 @@ impl Reflect for Entity {
             false
         }
     }
-    fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) {
+    fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
         *self = map(*self);
+        Ok(())
     }
 }
 /// Fixed float vectors retain their distinct logical type when saved.

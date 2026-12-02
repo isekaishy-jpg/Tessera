@@ -11,7 +11,10 @@ struct Explicit([u32; 2]);
 #[derive(Clone, Reflect)]
 struct Custom(u32);
 impl Component for Custom {
-    const REMAP: Option<EntityRemapper<Self>> = Some(|value, _| value.0 += 1);
+    const REMAP: Option<EntityRemapper<Self>> = Some(|value, _| {
+        value.0 += 1;
+        Ok(())
+    });
 }
 
 #[test]
