@@ -1,13 +1,18 @@
 //! Measure complete host-to-VM updates and validate every owner's resulting transform.
+
 use bytemuck::{Pod, Zeroable};
+use std::process::ExitCode;
 use std::time::Instant;
 use tessera_ecs::{Component, Entity, Quat, QueryState, Reflect, Vec3, World};
 use tessera_luau::{Execution, Field, Script, ScriptLimits};
+use timing::{ms, observe, report};
 
 // The ECS benches' reporter, so this target prints the same `qualify|` records.
 #[path = "../../../core/ecs/benches/common/timing.rs"]
 mod timing;
-use timing::{ms, observe, report};
+
+/// Timed passes per workload.
+const PASSES: usize = 23;
 
 /// Thirty-two byte pose used in both selected-row and whole-column workloads.
 #[repr(C)]
@@ -21,6 +26,7 @@ struct Transform {
     /// Scale must be preserved by all paths.
     scale: f32,
 }
+
 /// Twelve byte velocity column.
 #[repr(C)]
 #[derive(Clone, Copy, Component, Reflect, Pod, Zeroable)]
@@ -90,7 +96,6 @@ fn workload(execution: Execution, mode: &str, limit: f64) -> bool {
     let mut query = QueryState::<(&mut Transform, &Velocity)>::new(&mut world).unwrap();
     let fields = [pos.output().unwrap(), vel.input()];
     let mut times = Vec::new();
-    const PASSES: usize = 23;
     for i in 0..PASSES {
         let start = Instant::now();
         match mode {
@@ -118,7 +123,8 @@ fn workload(execution: Execution, mode: &str, limit: f64) -> bool {
     report(&format!("native.{mode}"), times, limit, "ms")
 }
 
-fn main() {
+/// Run every script workload under each available execution mode.
+fn main() -> ExitCode {
     let mut pass = true;
     for execution in [Execution::NativeIfAvailable, Execution::Interpreter] {
         if execution == Execution::NativeIfAvailable && !Execution::native_available() {
@@ -133,8 +139,9 @@ fn main() {
             pass &= workload(execution, name, limit);
         }
     }
-    assert!(
-        pass,
-        "one or more native workloads exceeded their acceptance limit"
-    );
+    if pass {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

@@ -9,7 +9,8 @@ use crate::generated::tables::InstanceTable;
 use crate::result::{self, Result};
 use crate::vk;
 use core::ffi::CStr;
-use core::{fmt, ptr};
+use core::fmt;
+use core::ptr;
 
 /// A loaded `VkInstance`: its handle and the instance and physical-device commands. It does not
 /// destroy the instance when dropped (`destroy_instance` does).
@@ -67,16 +68,16 @@ impl Instance {
         Instance::from_parts_with(instance, table, caps)
     }
 
-    /// Wrap a caller-built table with Vulkan 1.0 and no enabled extensions for child devices.
+    /// Wraps a caller-built table with Vulkan 1.0 and no enabled extensions for child devices.
     pub fn from_parts(handle: vk::Instance, table: InstanceTable) -> Instance {
-        Self::from_parts_with(
+        Instance::from_parts_with(
             handle,
             table,
             InstanceCapabilities::new(ApiVersion::V1_0, &[]),
         )
     }
 
-    /// Wrap a caller-built table with the creation capabilities used when loading child devices.
+    /// Wraps a caller-built table with the creation capabilities used when loading child devices.
     pub fn from_parts_with(
         handle: vk::Instance,
         table: InstanceTable,
@@ -110,14 +111,14 @@ impl Instance {
     ///
     /// `physical_device` belongs to this instance.
     ///
+    /// # Panics
+    ///
+    /// When `vkGetPhysicalDeviceProperties` is not loaded.
+    ///
     /// # Errors
     ///
     /// [`CapabilityError::InvalidVersion`] when the physical device reports a version that is not
     /// Vulkan.
-    ///
-    /// # Panics
-    ///
-    /// When `vkGetPhysicalDeviceProperties` is not loaded.
     pub unsafe fn device_capabilities(
         &self,
         physical_device: vk::PhysicalDevice,

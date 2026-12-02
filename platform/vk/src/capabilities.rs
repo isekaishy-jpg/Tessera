@@ -12,12 +12,16 @@ pub struct ApiVersion(u32);
 impl ApiVersion {
     /// Vulkan 1.0.
     pub const V1_0: ApiVersion = ApiVersion(vk::API_VERSION_1_0);
+
     /// Vulkan 1.1.
     pub const V1_1: ApiVersion = ApiVersion(vk::API_VERSION_1_1);
+
     /// Vulkan 1.2.
     pub const V1_2: ApiVersion = ApiVersion(vk::API_VERSION_1_2);
+
     /// Vulkan 1.3.
     pub const V1_3: ApiVersion = ApiVersion(vk::API_VERSION_1_3);
+
     /// Vulkan 1.4.
     pub const V1_4: ApiVersion = ApiVersion(vk::API_VERSION_1_4);
 

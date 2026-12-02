@@ -4,17 +4,18 @@ use super::World;
 use crate::column::{Owned, Values};
 use crate::entity::{Allocator, Pool};
 use crate::reflect::{ReflectError, Result};
-use crate::{Component, Entity};
+use crate::{Component, Entity, WorldCounters};
 use std::any::{Any, TypeId};
 use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
 
 /// Adapter for a cloneable resource.
 pub(super) type ResourceCloner = fn(&dyn Any) -> Owned;
+
 /// Adapter visiting every value of a typed component vector. It stops at the first error.
-pub(super) type Remapper = std::sync::Arc<
-    dyn Fn(&mut dyn Values, std::ops::Range<usize>, &dyn Fn(Entity) -> Entity) -> Result<()>
-        + Send
-        + Sync,
+pub(super) type Remapper = Arc<
+    dyn Fn(&mut dyn Values, Range<usize>, &dyn Fn(Entity) -> Entity) -> Result<()> + Send + Sync,
 >;
 
 /// Why a world could not be cloned. The source world is unchanged in every case.
@@ -40,7 +41,7 @@ impl std::error::Error for CloneError {}
 /// Apply a component's mapping logic using its real Rust type.
 pub(super) fn remap<T: Component>(
     values: &mut dyn Values,
-    rows: std::ops::Range<usize>,
+    rows: Range<usize>,
     map: &dyn Fn(Entity) -> Entity,
 ) -> Result<()> {
     let values = (values as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
@@ -84,7 +85,7 @@ impl World {
         copy.registry = self.registry.snapshot(id);
         copy.reflection.clone_from(&self.reflection);
         copy.tables = self.tables.clone();
-        copy.tables.counters = crate::WorldCounters {
+        copy.tables.counters = WorldCounters {
             tables_created: copy.tables.list.len() as u64,
             ..Default::default()
         };

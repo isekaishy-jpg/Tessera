@@ -1,11 +1,15 @@
 //! Archetype tables, structural edges and stable column lookups.
 
 use crate::column::{Changes, Owned};
-use crate::family::{Families, Family};
+use crate::family::{Factory, Families, Family};
 use crate::shared::Data;
-use crate::{Entity, Tick};
+use crate::{Entity, Tick, WorldCounters};
+use rustc_hash::FxHashMap;
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
+
+/// Descriptors whose column positions a table stores inline.
+const INLINE_POSITIONS: usize = 16;
 
 /// An entity's row within a world-local table.
 #[derive(Clone, Copy, Debug)]
@@ -46,12 +50,14 @@ pub(crate) struct Table {
     pub(crate) entities: Vec<Entity>,
     /// Column ownership, in the order of shape.dense.
     pub(crate) columns: Vec<Column>,
-    /// Positions for the first sixteen descriptors. The sorted shape puts these below sixteen.
-    positions: [u8; 16],
+    /// Positions for the first [`INLINE_POSITIONS`] descriptors, which sort first in a shape.
+    positions: [u8; INLINE_POSITIONS],
     /// Direct positions for any higher descriptors in this table.
     later_positions: Box<[Option<usize>]>,
     /// Single component transitions, indexed by component. Membership determines direction.
-    edges: HashMap<usize, u32>,
+    edges: FxHashMap<usize, u32>,
+    /// Shared value transitions, indexed by the (component, key) pair a row adopts.
+    keyed: FxHashMap<(usize, usize), u32>,
 }
 
 impl Clone for Table {
@@ -70,6 +76,7 @@ impl Clone for Table {
             positions: self.positions,
             later_positions: self.later_positions.clone(),
             edges: self.edges.clone(),
+            keyed: self.keyed.clone(),
         }
     }
 }
@@ -82,6 +89,7 @@ impl Table {
             .checked_add(1)
             .expect("row revision exhausted");
     }
+
     /// Return a column's position in this table.
     #[inline]
     pub(crate) fn position(&self, id: usize) -> Option<usize> {
@@ -110,9 +118,6 @@ impl Table {
     }
 }
 
-/// Factory for an empty column of a registered Rust or runtime data type.
-pub(crate) type Factory = fn() -> Box<dyn Family>;
-
 /// Construct an empty component vector.
 pub(crate) fn factory<T: Clone + Send + Sync + 'static>() -> Box<dyn Family> {
     Box::new(Vec::<Vec<T>>::new())
@@ -122,17 +127,15 @@ pub(crate) fn factory<T: Clone + Send + Sync + 'static>() -> Box<dyn Family> {
 #[derive(Clone)]
 pub(crate) struct Tables {
     /// Structural counts for the world that owns these tables.
-    pub(crate) counters: crate::WorldCounters,
+    pub(crate) counters: WorldCounters,
     /// Component-major vector headers make per-entity lookup independent of table allocation.
     pub(crate) values: Families,
     /// Stable table slots.
     pub(crate) list: Vec<Table>,
     /// Existing tables keyed by shape.
-    by_shape: rustc_hash::FxHashMap<Shape, u32>,
+    by_shape: FxHashMap<Shape, u32>,
     /// Table indices for each interned shared value, rebuilt when tables move.
-    by_shared: rustc_hash::FxHashMap<(usize, usize), Vec<u32>>,
-    /// Column constructors keyed by registry index.
-    factories: HashMap<usize, Factory>,
+    by_shared: FxHashMap<(usize, usize), Vec<u32>>,
     /// Types with opt-in add tracking.
     observing: HashSet<usize>,
 }
@@ -145,7 +148,6 @@ impl Default for Tables {
             list: Vec::new(),
             by_shape: Default::default(),
             by_shared: Default::default(),
-            factories: HashMap::new(),
             observing: HashSet::new(),
         };
         tables.resolve(Shape::default(), Tick::default());
@@ -154,9 +156,13 @@ impl Default for Tables {
 }
 
 impl Tables {
-    /// Resolve a table with one shared key added or replaced.
+    /// Follow or cache the table with one shared key added or replaced.
     pub(crate) fn keyed(&mut self, from: u32, id: usize, key: usize, now: Tick) -> u32 {
-        let shape = &self.list[from as usize].shape;
+        let source = &self.list[from as usize];
+        if let Some(&dest) = source.keyed.get(&(id, key)) {
+            return dest;
+        }
+        let shape = &source.shape;
         let pos = shape
             .shared
             .binary_search_by_key(&id, |&(component, _)| component);
@@ -168,7 +174,9 @@ impl Tables {
             Ok(i) => shape.shared[i].1 = key,
             Err(i) => shape.shared.insert(i, (id, key)),
         }
-        self.resolve(shape, now)
+        let dest = self.resolve(shape, now);
+        self.list[from as usize].keyed.insert((id, key), dest);
+        dest
     }
 
     /// All tables containing an interned shared value.
@@ -178,11 +186,11 @@ impl Tables {
 
     /// Column constructor for a registered dense component.
     pub(crate) fn constructor(&self, id: usize) -> Option<Factory> {
-        self.factories.get(&id).copied()
+        self.values.constructor(id)
     }
+
     /// Register the ability to allocate columns for a component.
     pub(crate) fn register(&mut self, id: usize, make: Factory) {
-        self.factories.entry(id).or_insert(make);
         self.values.register(id, make);
     }
 
@@ -193,7 +201,7 @@ impl Tables {
         }
         let table = u32::try_from(self.list.len()).expect("exhausted archetypes");
         assert_ne!(table, u32::MAX, "exhausted archetypes");
-        let mut positions = [u8::MAX; 16];
+        let mut positions = [u8::MAX; INLINE_POSITIONS];
         let count = shape.dense.last().map_or(0, |id| id + 1);
         let mut later_positions =
             vec![None; count.saturating_sub(positions.len())].into_boxed_slice();
@@ -228,7 +236,8 @@ impl Tables {
             positions,
             later_positions,
             entities: Vec::new(),
-            edges: HashMap::new(),
+            edges: Default::default(),
+            keyed: Default::default(),
         });
         self.counters.tables_created += 1;
         table
@@ -390,6 +399,7 @@ impl Tables {
         self.by_shared.clear();
         for (index, t) in self.list.iter_mut().enumerate() {
             t.edges.clear();
+            t.keyed.clear();
             self.by_shape.insert(t.shape.clone(), index as u32);
             for &key in &t.shape.shared {
                 self.by_shared.entry(key).or_default().push(index as u32);

@@ -1,4 +1,5 @@
 //! Working set of the current process on the Windows reference host.
+
 /// Ask the host for this process's current working set, outside timed operations.
 #[cfg(windows)]
 pub(crate) fn memory_mib() -> Option<f64> {

@@ -1,7 +1,6 @@
 //! Exercise packed and full-width locations at the encoding boundaries.
 
 use super::*;
-use crate::entity::WorldId;
 
 #[test]
 fn outliers_preserve_full_generation_and_table_domain_during_relocation() {
@@ -13,8 +12,8 @@ fn outliers_preserve_full_generation_and_table_domain_during_relocation() {
     };
     for (generation, table) in [
         (0, 1),
-        (4094, TABLE_MASK),
-        (4095, 7),
+        (PACKED_GENERATIONS - 1, TABLE_MASK),
+        (PACKED_GENERATIONS, 7),
         (u32::MAX, u32::MAX - 1),
         (2, TABLE_MASK + 1),
         (2, 1),

@@ -1,12 +1,12 @@
 error[E0597]: `chain` does not live long enough
-  --> tests/compile_fail/output_chain_expires.rs:8:80
+  --> tests/compile_fail/output_chain_expires.rs:10:80
    |
- 7 |         let mut chain = vk::PhysicalDeviceLayeredApiVulkanPropertiesKHR::default();
+ 9 |         let mut chain = vk::PhysicalDeviceLayeredApiVulkanPropertiesKHR::default();
    |             --------- binding `chain` declared here
- 8 |         rows = [vk::PhysicalDeviceLayeredApiPropertiesKHR::default().push_next(&mut chain)];
+10 |         rows = [vk::PhysicalDeviceLayeredApiPropertiesKHR::default().push_next(&mut chain)];
    |                                                                                ^^^^^^^^^^ borrowed value does not live long enough
- 9 |         info = vk::PhysicalDeviceLayeredApiPropertiesListKHR::default().layered_apis(&mut rows);
-10 |     }
+11 |         info = vk::PhysicalDeviceLayeredApiPropertiesListKHR::default().layered_apis(&mut rows);
+12 |     }
    |     - `chain` dropped here while still borrowed
-11 |     std::hint::black_box(info);
+13 |     std::hint::black_box(info);
    |                          ---- borrow later used here

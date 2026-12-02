@@ -1,12 +1,15 @@
+//! Deferred relationship edges across loads, merges and moves between independent worlds.
+
 use super::*;
 
 #[test]
 fn imports_publish_each_resident_reciprocal_component_once() {
-    use std::sync::Mutex;
     struct Friends;
+
     impl Relation for Friends {
         const SYMMETRIC: bool = true;
     }
+
     for populated in [false, true] {
         let mut author = World::new();
         author.persist_relation::<Friends>().unwrap();
@@ -50,15 +53,7 @@ fn imports_publish_each_resident_reciprocal_component_once() {
             let rows = if merge {
                 let mut worker = World::new();
                 worker.persist_relation::<Friends>().unwrap();
-                worker
-                    .load_with(
-                        &file,
-                        LoadOptions {
-                            keep_external: true,
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+                worker.load_with(&file, keep_external()).unwrap();
                 dest.merge(worker).unwrap()
             } else {
                 dest.load(&file).unwrap()
@@ -81,14 +76,19 @@ fn imports_publish_each_resident_reciprocal_component_once() {
 #[test]
 fn independently_loaded_reciprocal_edges_publish_once() {
     struct Friends;
+
     impl Relation for Friends {
         const SYMMETRIC: bool = true;
     }
+
     struct Partners;
+
     impl Relation for Partners {
         const SYMMETRIC: bool = true;
+
         const EXCLUSIVE: bool = true;
     }
+
     fn check<R: Relation>() {
         let mut author = World::new();
         author.persist_relation::<R>().unwrap();
@@ -100,10 +100,7 @@ fn independently_loaded_reciprocal_edges_publish_once() {
             let mut hub = World::new();
             hub.persist_relation::<R>().unwrap();
             for file in &files {
-                let options = LoadOptions {
-                    keep_external: true,
-                    ..Default::default()
-                };
+                let options = keep_external();
                 if independent {
                     let mut side = World::new();
                     side.persist_relation::<R>().unwrap();
@@ -125,6 +122,7 @@ fn independently_loaded_reciprocal_edges_publish_once() {
             }
         }
     }
+
     check::<Friends>();
     check::<Partners>();
 }
@@ -182,9 +180,11 @@ fn resident_and_deferred_parent_scopes_agree_at_transfer_and_export() {
 #[test]
 fn partial_move_preserves_a_symmetric_edge_when_the_later_loaded_target_sorts_first() {
     struct Ally;
+
     impl Relation for Ally {
         const SYMMETRIC: bool = true;
     }
+
     let mut author = World::new();
     author.persist_relation::<Ally>().unwrap();
     let target = author.spawn_empty();
@@ -195,15 +195,7 @@ fn partial_move_preserves_a_symmetric_edge_when_the_later_loaded_target_sorts_fi
     let target_file = author.save_scene(&[target]).unwrap();
     let mut worker = World::new();
     worker.persist_relation::<Ally>().unwrap();
-    let source_rows = worker
-        .load_with(
-            &selection,
-            LoadOptions {
-                keep_external: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    let source_rows = worker.load_with(&selection, keep_external()).unwrap();
     let mut side = World::new();
     let moved = worker.move_to(&mut side, &source_rows).unwrap()[0];
     let arrived = side.load(&target_file).unwrap()[0];
@@ -218,14 +210,17 @@ fn partial_move_preserves_a_symmetric_edge_when_the_later_loaded_target_sorts_fi
 #[test]
 fn repeated_material_keys_are_cloned_only_once_during_a_whole_merge() {
     static COPIES: AtomicUsize = AtomicUsize::new(0);
+
     #[derive(Reflect, Eq, PartialEq, Hash)]
     struct Counted(u32);
+
     impl Clone for Counted {
         fn clone(&self) -> Self {
             COPIES.fetch_add(1, Ordering::Relaxed);
             Self(self.0)
         }
     }
+
     let mut src = World::new();
     src.persist_shared::<Counted>().unwrap();
     let a = src.spawn_empty();
@@ -243,18 +238,11 @@ fn repeated_material_keys_are_cloned_only_once_during_a_whole_merge() {
     );
 }
 
+/// A worker world holding the loaded scene `bytes`, unresolved references kept, and its first row.
 fn worker(bytes: &[u8]) -> (World, Entity) {
     let mut world = World::new();
     world.persist::<Focus>().unwrap();
-    let rows = world
-        .load_with(
-            bytes,
-            LoadOptions {
-                keep_external: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    let rows = world.load_with(bytes, keep_external()).unwrap();
     (world, rows[0])
 }
 
@@ -340,10 +328,13 @@ fn independently_valid_scenes_cannot_join_into_a_hierarchy_cycle() {
 #[test]
 fn two_deferred_exclusive_partners_reject_before_either_reaches_the_resident() {
     struct Partner;
+
     impl Relation for Partner {
         const EXCLUSIVE: bool = true;
+
         const SYMMETRIC: bool = true;
     }
+
     let mut author = World::new();
     author.persist_relation::<Partner>().unwrap();
     let resident = author.spawn_empty();
@@ -357,14 +348,7 @@ fn two_deferred_exclusive_partners_reject_before_either_reaches_the_resident() {
     let mut side = World::new();
     side.persist_relation::<Partner>().unwrap();
     for file in files {
-        side.load_with(
-            &file,
-            LoadOptions {
-                keep_external: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        side.load_with(&file, keep_external()).unwrap();
     }
     let mut dest = World::new();
     let r = dest.load(&resident_file).unwrap()[0];

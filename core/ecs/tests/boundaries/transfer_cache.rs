@@ -1,4 +1,5 @@
 //! Cache eligibility for automatic and application-defined reflection visitors.
+
 use crate::{Component, EntityRemapper, Reflect, World};
 
 #[derive(Clone, Component, Reflect)]
@@ -10,6 +11,7 @@ struct Explicit([u32; 2]);
 
 #[derive(Clone, Reflect)]
 struct Custom(u32);
+
 impl Component for Custom {
     const REMAP: Option<EntityRemapper<Self>> = Some(|value, _| {
         value.0 += 1;

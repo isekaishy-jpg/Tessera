@@ -1,8 +1,10 @@
 //! Reusable runtime bundle assembly for loading many entities with variable component sets.
 
 use super::World;
+use crate::entity::WorldId;
 use crate::table::Shape;
 use crate::{Component, ComponentId, Entity, Shared, Storage, StorageError};
+use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::hash::Hash;
 use std::marker::PhantomData;
@@ -14,7 +16,9 @@ pub struct ComponentKey<T> {
     /// Invariance prevents covariance from changing the key's concrete Rust type.
     marker: PhantomData<fn(T) -> T>,
 }
+
 impl<T> Copy for ComponentKey<T> {}
+
 impl<T> Clone for ComponentKey<T> {
     fn clone(&self) -> Self {
         *self
@@ -25,19 +29,23 @@ impl<T> Clone for ComponentKey<T> {
 trait Pending: Any {
     /// Publish the initialized slot to a validated entity row.
     fn append(&mut self, world: &mut World, entity: Entity, table: u32, id: usize);
+
     /// Whether this type contributes to the dense shape.
     fn dense(&self) -> bool;
+
     /// Drop the value staged in this slot.
     fn reset(&mut self);
 }
 
 impl<T: Component> Pending for Option<T> {
-    fn append(&mut self, world: &mut World, e: Entity, t: u32, id: usize) {
-        world.push_value(e, t, id, self.take().unwrap());
+    fn append(&mut self, world: &mut World, entity: Entity, table: u32, id: usize) {
+        world.push_value(entity, table, id, self.take().unwrap());
     }
+
     fn dense(&self) -> bool {
         T::STORAGE == Storage::Dense
     }
+
     fn reset(&mut self) {
         self.take();
     }
@@ -53,12 +61,14 @@ struct Bytes {
 }
 
 impl Pending for Bytes {
-    fn append(&mut self, world: &mut World, e: Entity, table: u32, id: usize) {
-        world.push_bytes(e, table, id, self.value.take().unwrap());
+    fn append(&mut self, world: &mut World, entity: Entity, table: u32, id: usize) {
+        world.push_bytes(entity, table, id, self.value.take().unwrap());
     }
+
     fn dense(&self) -> bool {
         self.dense
     }
+
     fn reset(&mut self) {
         self.value.take();
     }
@@ -70,21 +80,19 @@ pub struct DynamicSpawner<'a> {
     /// Exclusive world borrow permits structural publication and observer callbacks.
     world: &'a mut World,
     /// Provenance of the cached descriptor indices.
-    origin: crate::entity::WorldId,
+    origin: WorldId,
     /// Compaction by an observer invalidates cached table and shared key indices.
     revision: u64,
     /// One reusable typed cell per registered descriptor.
     slots: Vec<Option<Box<dyn Pending>>>,
     /// Pending descriptors in insertion order.
     active: Vec<usize>,
-    /// Dense signature for common schemas with at most 64 component indices.
-    mask: u64,
-    /// Whether every dense descriptor in the current bundle fits in mask.
-    small: bool,
+    /// Dense signature: one bit per staged dense descriptor index, any width.
+    mask: Vec<u64>,
     /// Configured shared values in descriptor order, with their current world-local keys.
     group: Vec<Group>,
-    /// Tables for observed small signatures in this grouping.
-    shapes: rustc_hash::FxHashMap<u64, u32>,
+    /// Tables for observed dense signatures in this grouping, keyed by [DynamicSpawner::signature].
+    shapes: FxHashMap<Box<[u64]>, u32>,
 }
 
 /// Rebind a shared value after table compaction or world replacement.
@@ -107,8 +115,7 @@ impl World {
             world: self,
             slots: Vec::new(),
             active: Vec::new(),
-            mask: 0,
-            small: true,
+            mask: Vec::new(),
             group: Vec::new(),
             shapes: Default::default(),
         }
@@ -188,11 +195,11 @@ impl DynamicSpawner<'_> {
     fn mark(&mut self, id: usize, dense: bool) {
         self.active.push(id);
         if dense {
-            if id < 64 {
-                self.mask |= 1 << id;
-            } else {
-                self.small = false;
+            let word = id / u64::BITS as usize;
+            if self.mask.len() <= word {
+                self.mask.resize(word + 1, 0);
             }
+            self.mask[word] |= 1 << (id % u64::BITS as usize);
         }
     }
 
@@ -239,18 +246,25 @@ impl DynamicSpawner<'_> {
         for id in self.active.drain(..) {
             self.slots[id].as_mut().unwrap().reset();
         }
-        self.mask = 0;
-        self.small = true;
+        self.mask.fill(0);
+    }
+
+    /// The dense signature without trailing empty words, so equal shapes share one cache key.
+    fn signature(&self) -> &[u64] {
+        let used = self
+            .mask
+            .iter()
+            .rposition(|&word| word != 0)
+            .map_or(0, |i| i + 1);
+        &self.mask[..used]
     }
 
     /// Publish one row and return its live entity. The next row starts empty.
     pub fn spawn(&mut self) -> Entity {
         self.refresh_group();
-        let cached = self
-            .small
-            .then(|| self.shapes.get(&self.mask).copied())
-            .flatten();
-        let table = cached.unwrap_or_else(|| {
+        let table = if let Some(&table) = self.shapes.get(self.signature()) {
+            table
+        } else {
             let mut shape = Shape {
                 dense: self
                     .active
@@ -261,12 +275,10 @@ impl DynamicSpawner<'_> {
                 shared: self.group.iter().map(|g| g.pair).collect(),
             };
             shape.dense.sort_unstable();
-            let t = self.world.tables.resolve(shape, self.world.tick);
-            if self.small {
-                self.shapes.insert(self.mask, t);
-            }
-            t
-        });
+            let table = self.world.tables.resolve(shape, self.world.tick);
+            self.shapes.insert(self.signature().into(), table);
+            table
+        };
         let entity = self.world.spawn_at(table);
         for id in self.active.drain(..) {
             self.slots[id]
@@ -274,8 +286,7 @@ impl DynamicSpawner<'_> {
                 .unwrap()
                 .append(self.world, entity, table, id);
         }
-        self.mask = 0;
-        self.small = true;
+        self.mask.fill(0);
         self.world.observe_spawns(&[entity]);
         entity
     }

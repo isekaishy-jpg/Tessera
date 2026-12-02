@@ -1,3 +1,5 @@
+//! A struct holding an output array cannot outlive the array its setter borrowed.
+
 use tessera_vk::vk;
 
 fn main() {

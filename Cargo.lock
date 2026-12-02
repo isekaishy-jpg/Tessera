@@ -485,6 +485,7 @@ dependencies = [
 name = "tessera-ecs-smoke"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
  "tessera-ecs",
  "tessera-luau",
 ]
@@ -495,6 +496,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "mlua",
+ "rustc-hash",
  "tessera-ecs",
 ]
 
@@ -502,6 +504,7 @@ dependencies = [
 name = "tessera-vk"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
  "trybuild",
 ]
 

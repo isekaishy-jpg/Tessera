@@ -1,20 +1,24 @@
 //! Selective rollback frames, bound to one world and its exact entity incarnations.
+
 use super::World;
 use crate::entity::WorldId;
 use crate::table::Location;
 use crate::{Component, Entity, Storage};
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::Arc;
 
 /// Name a violated rollback or editor-history precondition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HistoryError(pub(crate) &'static str);
-impl std::fmt::Display for HistoryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+
+impl fmt::Display for HistoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0)
     }
 }
+
 impl std::error::Error for HistoryError {}
 
 /// Number of selected component values restored and values whose original owners are absent.
@@ -30,11 +34,14 @@ pub struct RestoreReport {
 trait Saved: Send + Sync {
     /// Copy all values back into the original table in order.
     fn bulk(&self, world: &mut World, key: usize, table: usize);
+
     /// Restore a value whose original owner may now be in a different table.
     fn one(&self, world: &mut World, key: usize, old: usize, at: Location) -> bool;
+
     /// Inline payload size of this captured allocation.
     fn bytes(&self) -> usize;
 }
+
 impl<T: Component + Copy> Saved for Vec<T> {
     fn bulk(&self, world: &mut World, key: usize, table: usize) {
         let values = world.tables.values.typed_mut::<T>(key, table);
@@ -46,6 +53,7 @@ impl<T: Component + Copy> Saved for Vec<T> {
         changes.latest = world.tick;
         changes.written.fill(world.tick);
     }
+
     fn one(&self, world: &mut World, key: usize, old: usize, at: Location) -> bool {
         let Some(mut value) = world.dense_mut::<T>(at, key) else {
             return false;
@@ -53,6 +61,7 @@ impl<T: Component + Copy> Saved for Vec<T> {
         *value = self[old];
         true
     }
+
     fn bytes(&self) -> usize {
         std::mem::size_of_val(self.as_slice())
     }
@@ -123,6 +132,7 @@ impl History {
             frames: VecDeque::new(),
         })
     }
+
     /// Enroll a plain dense component before recording. Returns false for repeated enrollment.
     pub fn track<T: Component + Copy>(&mut self, world: &mut World) -> Result<bool, HistoryError> {
         if self.world.is_some_and(|id| id != world.id) {
@@ -149,6 +159,7 @@ impl History {
         });
         Ok(true)
     }
+
     /// Record a frame. Recording at an earlier number replaces that frame and its successors.
     pub fn record(&mut self, world: &World, number: u64) -> Result<(), HistoryError> {
         if self.world != Some(world.id) {
@@ -212,6 +223,7 @@ impl History {
         });
         Ok(())
     }
+
     /// Restore a retained frame at the live tick. New or recycled rows keep their current values.
     pub fn restore(&self, world: &mut World, number: u64) -> Result<RestoreReport, HistoryError> {
         if self.world != Some(world.id) {
@@ -262,6 +274,7 @@ impl History {
         }
         Ok(report)
     }
+
     /// Bytes of retained value and owner arrays, counting allocations shared across frames once.
     pub fn bytes(&self) -> usize {
         let mut seen = FxHashSet::default();

@@ -1,4 +1,5 @@
 //! On-demand logical storage and population reports for editor and runtime inspection.
+
 use super::{World, WorldCounters};
 use crate::{ComponentId, Partition, Shared};
 use rustc_hash::FxHashSet;
@@ -43,6 +44,7 @@ pub struct WorldStats {
     /// Lifetime structural activity for this world.
     pub counters: WorldCounters,
 }
+
 impl World {
     /// Inspect component occupancy, table populations, partition count and structural activity.
     pub fn stats(&self) -> WorldStats {
@@ -90,11 +92,6 @@ impl World {
                         c.bytes += self.registry.entry(key).layout().size();
                     }
                 }
-                for (&key, store) in &self.auxiliary {
-                    if table.entities.iter().any(|&e| store.row(e).is_some()) {
-                        components[key].tables += 1;
-                    }
-                }
             }
             tables.push(TableStats {
                 rows,
@@ -102,10 +99,20 @@ impl World {
                 partition,
             });
         }
+        // Each store counts its tables from its own members, never by scanning table rows.
+        let mut reached = vec![false; self.tables.list.len()];
         for (&key, store) in &self.auxiliary {
+            reached.fill(false);
+            for slot in store.member_slots() {
+                if let Some(live) = self.slots.get(slot) {
+                    reached[live.location.table as usize] = true;
+                }
+            }
             let (rows, bytes) = store.population_bytes(self.registry.entry(key).layout().size());
-            components[key].rows = rows;
-            components[key].bytes = bytes;
+            let c = &mut components[key];
+            c.rows = rows;
+            c.tables = reached.iter().filter(|&&table| table).count();
+            c.bytes = bytes;
         }
         WorldStats {
             entities: self.len(),

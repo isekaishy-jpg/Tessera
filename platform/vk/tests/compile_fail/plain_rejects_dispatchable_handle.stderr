@@ -1,10 +1,10 @@
 error[E0277]: the trait bound `tessera_vk::vk::Device: Plain` is not satisfied
-  --> tests/compile_fail/plain_rejects_dispatchable_handle.rs:14:13
+  --> tests/compile_fail/plain_rejects_dispatchable_handle.rs:15:13
    |
- 9 |         device.cmd_push_constants(
+10 |         device.cmd_push_constants(
    |                ------------------ required by a bound introduced by this call
 ...
-14 |             &[vk::Device::null()],
+15 |             &[vk::Device::null()],
    |             ^^^^^^^^^^^^^^^^^^^^^ the trait `Plain` is not implemented for `tessera_vk::vk::Device`
    |
    = help: the following other types implement trait `Plain`:

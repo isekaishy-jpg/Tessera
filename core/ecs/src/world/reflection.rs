@@ -1,14 +1,22 @@
 //! World-bound field operations and persistent type registrations.
-use super::World;
-use crate::reflect::{ByteLayout, PathStep, Result, RuntimeSchema, error};
-use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Value};
-use rustc_hash::FxHashMap;
-use std::{collections::BTreeMap, sync::Arc};
 
-/// Borrow a typed component as its logical field interface.
-type Read = crate::reflect::FieldRead;
-/// Edit a validated path through the component's tracked mutable borrow.
-type Write = crate::reflect::FieldWrite;
+use super::World;
+use super::persist::graph::RelationCodec;
+use super::persist::{Codec, Role};
+use super::snapshot::remap;
+use crate::auxiliary::Auxiliary;
+use crate::reflect::{
+    ByteLayout, FieldRead, FieldWrite, NativeField, PathStep, Result, RuntimeSchema,
+    VariantAliases, error,
+};
+use crate::table::{Location, factory};
+use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Storage, Value};
+use rustc_hash::FxHashMap;
+use std::alloc::Layout;
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::sync::Arc;
 
 /// Type-specific operations installed once on registration.
 #[derive(Clone)]
@@ -18,7 +26,7 @@ pub(super) struct Descriptor {
     /// Pinned logical schema for compiled paths.
     pub(super) schema: Arc<Schema>,
     /// Previous enum names accepted when this component is persisted.
-    pub(super) aliases: crate::reflect::VariantAliases,
+    pub(super) aliases: VariantAliases,
     /// Operations matching the component's storage representation.
     access: Access,
 }
@@ -26,21 +34,22 @@ pub(super) struct Descriptor {
 /// Native Rust projections or checked access to runtime bytes.
 #[derive(Clone)]
 enum Access {
-    /// Borrow a Rust component or update it with a tracked write.
-    Typed(Read, Write),
+    /// Borrow a Rust component as its logical fields, or edit a validated path through the
+    /// component's tracked mutable borrow.
+    Typed(FieldRead, FieldWrite),
     /// Compiled layout of a byte-backed component.
     Bytes(Arc<ByteLayout>),
 }
 
 /// Component descriptors keyed both by local ID and stable names.
 #[derive(Default, Clone)]
-pub(super) struct Catalogue {
+pub(super) struct Catalog {
     /// Wire name for each enrolled shared component descriptor.
     pub(super) shared: FxHashMap<usize, String>,
     /// Registered relationship markers with stable names.
-    pub(super) relations: BTreeMap<String, super::persist::graph::RelationCodec>,
+    pub(super) relations: BTreeMap<String, RelationCodec>,
     /// Explicitly persisted component and resource codecs in wire-name order.
-    pub(super) codecs: BTreeMap<(super::persist::Role, String), super::persist::Codec>,
+    pub(super) codecs: BTreeMap<(Role, String), Codec>,
     /// Typed field operations by descriptor.
     pub(super) components: FxHashMap<usize, Descriptor>,
     /// Resolve stable names without storing qualified handles in a clone.
@@ -51,11 +60,11 @@ pub(super) struct Catalogue {
 fn read<'w, T: Component + Reflect>(
     w: &'w World,
     e: Entity,
-    at: crate::table::Location,
+    at: Location,
     id: usize,
     path: &[PathStep],
 ) -> Option<Value<'w>> {
-    let root = if T::STORAGE == crate::Storage::Dense {
+    let root = if T::STORAGE == Storage::Dense {
         w.tables
             .values
             .typed::<T>(id)?
@@ -73,6 +82,7 @@ fn read<'w, T: Component + Reflect>(
     }
     value.leaf()
 }
+
 /// Use unique typed projections only for the duration of the checked write.
 fn set<T: Component + Reflect>(
     world: &mut World,
@@ -81,7 +91,7 @@ fn set<T: Component + Reflect>(
     path: &[PathStep],
     value: Value<'_>,
 ) -> bool {
-    let component = if T::STORAGE == crate::Storage::Dense && !T::MANAGED {
+    let component = if T::STORAGE == Storage::Dense && !T::MANAGED {
         world
             .live(e)
             .and_then(|row| world.dense_mut::<T>(row.location, id))
@@ -102,6 +112,7 @@ fn set<T: Component + Reflect>(
         target.assign(value)
     })
 }
+
 impl World {
     /// Expose a Rust component schema and typed field operations in this world.
     pub fn reflect<T: Component + Reflect>(&mut self) -> Result<ComponentId> {
@@ -122,13 +133,11 @@ impl World {
         if T::REMAP.is_some() {
             self.remappers
                 .entry(id.index as usize)
-                .or_insert_with(|| Arc::new(super::snapshot::remap::<T>));
+                .or_insert_with(|| Arc::new(remap::<T>));
         } else if refs.contains::<T>() {
             self.remappers.entry(id.index as usize).or_insert_with(|| {
                 Arc::new(move |values, rows, map| {
-                    let values = (values as &mut dyn std::any::Any)
-                        .downcast_mut::<Vec<T>>()
-                        .unwrap();
+                    let values = (values as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
                     let end = rows.end.min(values.len());
                     let mapper = refs.bind(map);
                     for v in &mut values[rows.start..end] {
@@ -154,24 +163,27 @@ impl World {
         self.table_revision = self.table_revision.wrapping_add(1);
         Ok(id)
     }
+
     /// Declare checked fields on a fixed byte layout and include it in world files.
     pub fn reflect_dynamic(&mut self, name: &str, schema: RuntimeSchema) -> Result<ComponentId> {
-        self.reflect_dynamic_in(name, schema, crate::Storage::Dense)
+        self.reflect_dynamic_in(name, schema, Storage::Dense)
     }
+
     /// Register a fixed-size runtime record with dense or sparse membership.
     pub fn reflect_dynamic_in(
         &mut self,
         name: &str,
         schema: RuntimeSchema,
-        storage: crate::Storage,
+        storage: Storage,
     ) -> Result<ComponentId> {
-        if storage == crate::Storage::Toggle {
+        if storage == Storage::Toggle {
             return Err(error("runtime records require dense or sparse storage"));
         }
-        let layout = Arc::new(ByteLayout::new(schema, storage == crate::Storage::Sparse)?);
+        let layout = Arc::new(ByteLayout::new(schema, storage == Storage::Sparse)?);
         self.check_dynamic(name, &layout)?;
         Ok(self.install_dynamic(name, layout))
     }
+
     /// Reject incompatible names, layouts or existing values before registering a runtime schema.
     pub(super) fn check_dynamic(&self, name: &str, layout: &ByteLayout) -> Result<()> {
         if name.trim().is_empty() {
@@ -202,21 +214,21 @@ impl World {
         }
         Ok(())
     }
+
     /// Install a prevalidated runtime declaration and its column factory.
     pub(super) fn install_dynamic(&mut self, name: &str, layout: Arc<ByteLayout>) -> ComponentId {
         if let Some(id) = self.reflected_component(name) {
             return id;
         }
-        let native =
-            std::alloc::Layout::from_size_align(layout.spec.size, layout.spec.align).unwrap();
+        let native = Layout::from_size_align(layout.spec.size, layout.spec.align).unwrap();
         let id = self.register_dynamic(name, native).unwrap();
         if layout.sparse {
             self.auxiliary
                 .entry(id.index as usize)
-                .or_insert_with(crate::auxiliary::Auxiliary::sparse::<Box<[u8]>>);
+                .or_insert_with(Auxiliary::sparse::<Box<[u8]>>);
         } else {
             self.tables
-                .register(id.index as usize, crate::table::factory::<Box<[u8]>>);
+                .register(id.index as usize, factory::<Box<[u8]>>);
         }
         self.reflection
             .names
@@ -234,6 +246,7 @@ impl World {
         self.table_revision = self.table_revision.wrapping_add(1);
         id
     }
+
     /// Resolve an installed runtime layout.
     pub(super) fn byte_layout(&self, id: ComponentId) -> Option<&Arc<ByteLayout>> {
         if id.world != self.id {
@@ -244,6 +257,7 @@ impl World {
             _ => None,
         }
     }
+
     /// Validate typed names and any runtime bytes which will acquire a new layout.
     pub(super) fn check_transfer_schema(
         &self,
@@ -253,7 +267,7 @@ impl World {
     ) -> Result<()> {
         let info = self.registry.entry(index);
         if let Some(name) = self.reflection.shared.get(&index) {
-            let wire = (super::persist::Role::Shared, name.clone());
+            let wire = (Role::Shared, name.clone());
             if dest
                 .reflection
                 .codecs
@@ -295,10 +309,11 @@ impl World {
         }
         Ok(())
     }
+
     /// Bind the incoming descriptor and component persistence policy to the destination's index.
     pub(super) fn copy_transfer_schema(&self, dest: &mut Self, index: usize, key: usize) {
         if let Some(name) = self.reflection.shared.get(&index) {
-            let wire = (super::persist::Role::Shared, name.clone());
+            let wire = (Role::Shared, name.clone());
             dest.reflection.shared.insert(key, name.clone());
             dest.reflection
                 .codecs
@@ -308,15 +323,13 @@ impl World {
         let Some(desc) = self.reflection.components.get(&index) else {
             return;
         };
-        if let std::collections::hash_map::Entry::Vacant(slot) =
-            dest.reflection.components.entry(key)
-        {
+        if let Entry::Vacant(slot) = dest.reflection.components.entry(key) {
             slot.insert(desc.clone());
             dest.table_revision = dest.table_revision.wrapping_add(1);
             dest.single_transfer = None;
         }
         dest.reflection.names.insert(desc.name.clone(), key);
-        let wire = (super::persist::Role::Component, desc.name.clone());
+        let wire = (Role::Component, desc.name.clone());
         if let Some(codec) = self.reflection.codecs.get(&wire) {
             dest.reflection
                 .codecs
@@ -324,6 +337,7 @@ impl World {
                 .or_insert_with(|| codec.clone());
         }
     }
+
     /// Find a component descriptor by its stable field-schema name.
     pub fn reflected_component(&self, name: &str) -> Option<ComponentId> {
         Some(ComponentId {
@@ -331,6 +345,7 @@ impl World {
             index: *self.reflection.names.get(name)? as u32,
         })
     }
+
     /// Bind a field path. An empty path selects a scalar component or an enum's variant name.
     pub fn path_handle(&self, id: ComponentId, path: &str) -> Result<FieldHandle> {
         self.registry
@@ -358,11 +373,12 @@ impl World {
             node,
         })
     }
+
     /// Resolve a fixed native leaf for this registered Rust component and build.
     pub fn native_field<T: Component + Reflect>(
         &self,
         handle: &FieldHandle,
-    ) -> Option<crate::reflect::NativeField> {
+    ) -> Option<NativeField> {
         if self.registry.find::<T>()? != handle.component {
             return None;
         }
@@ -381,6 +397,7 @@ impl World {
             .get(&(handle.component.index as usize))
             .filter(|d| Arc::ptr_eq(&d.schema, &handle.schema))
     }
+
     /// Read a checked leaf. Missing rows, inactive variants and invalid indices yield None.
     #[inline]
     pub fn read<'w>(&'w self, e: Entity, handle: &FieldHandle) -> Option<Value<'w>> {
@@ -393,6 +410,7 @@ impl World {
         }
         handle.byte?.read(self.get_bytes(e, handle.component)?)
     }
+
     /// Assign a compatible leaf and stamp the owning row on success.
     pub fn write(&mut self, e: Entity, handle: &FieldHandle, value: Value<'_>) -> Result<()> {
         if let Value::Entity(target) = value

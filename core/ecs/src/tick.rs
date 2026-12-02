@@ -7,6 +7,7 @@ pub struct Tick(u32);
 impl Tick {
     /// Oldest age that still participates in comparisons.
     pub const MAX_AGE: u32 = 1 << 30;
+
     /// Distance between sweeps of stored observation ticks.
     pub const SWEEP_INTERVAL: u32 = 1 << 29;
 

@@ -1,14 +1,14 @@
 //! A compound edit publishes its history only after all application-owned images exist.
 
-use crate::{Component, World};
+use crate::{ChildOf, Component, LoadOptions, Relation, Shared, World};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Sample(Arc<AtomicBool>);
+
 impl Component for Sample {}
+
 impl Clone for Sample {
     fn clone(&self) -> Self {
         assert!(!self.0.load(Ordering::Relaxed), "injected capture failure");
@@ -18,9 +18,10 @@ impl Clone for Sample {
 
 #[test]
 fn retirement_captures_transitive_sources_before_either_world_changes() {
-    use crate::{ChildOf, Relation, Shared};
     enum Refers {}
+
     impl Relation for Refers {}
+
     let mut world = World::new();
     let mut destination = World::new();
     let [root, child, leaf] = std::array::from_fn(|_| world.spawn_empty());
@@ -60,10 +61,13 @@ fn retirement_captures_transitive_sources_before_either_world_changes() {
 #[test]
 fn replacing_partners_prepares_both_displaced_owners() {
     enum Pair {}
-    impl crate::Relation for Pair {
+
+    impl Relation for Pair {
         const SYMMETRIC: bool = true;
+
         const EXCLUSIVE: bool = true;
     }
+
     let mut world = World::new();
     let switches = std::array::from_fn::<_, 4, _>(|_| Arc::new(AtomicBool::new(false)));
     let [a, b, c, d] = switches
@@ -102,14 +106,17 @@ fn replacing_partners_prepares_both_displaced_owners() {
 
 #[test]
 fn import_prepares_resident_reciprocal_owners_before_adding_rows() {
-    use crate::{LoadOptions, Relation};
     #[derive(Clone)]
     struct Arriving;
+
     impl Component for Arriving {}
+
     enum Friends {}
+
     impl Relation for Friends {
         const SYMMETRIC: bool = true;
     }
+
     let mut author = World::new();
     author.persist_relation::<Friends>().unwrap();
     let resident = author.spawn_empty();

@@ -1,4 +1,6 @@
 //! Validate relationships at section boundaries and transfer complete reverse lists.
+
+use super::{ChildOf, InstanceOf, Notices, Relation};
 use crate::reflect::{Result, error};
 use crate::{Entity, World};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -104,26 +106,23 @@ impl World {
             }
             if let Some(local) = local_target {
                 edge.codec.check_external(self, local, Some(edge.source))?;
-                if edge.codec.ty == TypeId::of::<super::ChildOf>() {
+                if edge.codec.ty == TypeId::of::<ChildOf>() {
                     parents.insert(edge.source, local);
                 }
-                if edge.codec.ty == TypeId::of::<super::InstanceOf>() {
+                if edge.codec.ty == TypeId::of::<InstanceOf>() {
                     prototypes.insert(edge.source, local);
                 }
             } else {
                 edge.codec.check_external(dest, target, None)?;
             }
         }
-        self.validate_joined_tree::<super::ChildOf>(&parents)?;
-        self.validate_joined_tree::<super::InstanceOf>(&prototypes)?;
+        self.validate_joined_tree::<ChildOf>(&parents)?;
+        self.validate_joined_tree::<InstanceOf>(&prototypes)?;
         Ok(())
     }
 
     /// A path can alternate between live and formerly external edges loaded from different files.
-    fn validate_joined_tree<R: super::Relation>(
-        &self,
-        pending: &FxHashMap<Entity, Entity>,
-    ) -> Result<()> {
+    fn validate_joined_tree<R: Relation>(&self, pending: &FxHashMap<Entity, Entity>) -> Result<()> {
         let mut visited = FxHashMap::default();
         for &root in pending.keys() {
             let mut cursor = root;
@@ -154,7 +153,7 @@ impl World {
         dest: &mut World,
         owners: &[Entity],
         map: &dyn Fn(Entity) -> Entity,
-        notices: &mut super::Notices,
+        notices: &mut Notices,
     ) {
         for (name, codec) in &self.reflection.relations {
             dest.reflection

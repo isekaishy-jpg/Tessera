@@ -1,26 +1,14 @@
 //! Launch the dist consumer's normal entry point and compare deterministic stage output.
-use std::{env, fs, path::PathBuf, process::Command, time::SystemTime};
 
-/// Clean up this test's empty directory on assertion failure as well as success.
-struct WorkingDirectory(PathBuf);
-impl Drop for WorkingDirectory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
-    }
-}
+use std::fs;
+use std::process::Command;
 
 #[test]
 fn playback_matches_the_known_scene_in_both_schedulers_and_vms() {
-    let timestamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let directory = WorkingDirectory(env::temp_dir().join(format!(
-        "ecs-smoke-playback-{}-{timestamp}",
-        std::process::id()
-    )));
-    fs::create_dir(&directory.0).unwrap();
-
+    let directory = tempfile::Builder::new()
+        .prefix("ecs-smoke-playback-")
+        .tempdir()
+        .unwrap();
     for flags in [
         &[][..],
         &["--sequential"],
@@ -28,7 +16,7 @@ fn playback_matches_the_known_scene_in_both_schedulers_and_vms() {
         &["--sequential", "--interpreter"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_tessera-ecs-smoke"))
-            .current_dir(&directory.0)
+            .current_dir(directory.path())
             .args(flags)
             .output()
             .unwrap();
@@ -65,7 +53,7 @@ fn playback_matches_the_known_scene_in_both_schedulers_and_vms() {
         assert!((1..=4).contains(&tables));
     }
     // The runnable fixture is self-contained and leaves no output in its working directory.
-    assert!(fs::read_dir(&directory.0).unwrap().next().is_none());
+    assert!(fs::read_dir(directory.path()).unwrap().next().is_none());
 }
 
 #[test]

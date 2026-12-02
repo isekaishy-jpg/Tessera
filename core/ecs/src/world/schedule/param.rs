@@ -1,22 +1,23 @@
 //! System parameter declarations and their lifetime-bounded runtime values.
 
-mod dispatch;
-pub(super) use dispatch::{run_batch, run_pinned};
-
 use super::commands::{CommandQueue, CommandWriter, Commands};
 use super::events::Events;
 use super::{ScheduleError, World};
 use crate::entity::{Allocator, WorldId};
-use crate::world::query::{
-    Query,
-    system::{Demand, Directory, Selection},
-};
+use crate::world::query::Query;
+use crate::world::query::system::{Demand, Directory, Selection};
+use crate::world::workers::Workers;
 use crate::{Component, Entity, QueryAccess, QueryData, QueryFilter, QueryState, Tick};
+use bumpalo::Bump;
+use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId, type_name};
-use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+
+mod dispatch;
+
+pub(super) use dispatch::{run_batch, run_pinned};
 
 /// Immutable row ranges selected for one dispatch while table membership is pinned.
 type Rows = Arc<Selection>;
@@ -99,7 +100,7 @@ pub(super) struct Inputs<'w> {
     /// Selections transferred exactly once to each query parameter in declaration order.
     selections: Vec<Option<Rows>>,
     /// Workers admitted to parallel row iteration within this function.
-    workers: crate::world::workers::Workers<'w>,
+    workers: Workers<'w>,
     /// Allocation directory pinned by the enclosing batch.
     directory: &'w Directory<'w>,
     /// Origin for additional entity reservations.
@@ -113,7 +114,7 @@ pub(super) struct Inputs<'w> {
     /// Stable previous-frame event channels.
     pub(super) events: &'w Events,
     /// Explicit removal logs throughout this batch.
-    pub(super) removed: &'w HashMap<usize, Vec<Entity>>,
+    pub(super) removed: &'w FxHashMap<usize, Vec<Entity>>,
     /// Changes on an explicit clear of removal history.
     pub(super) removal_epoch: u64,
 }
@@ -137,29 +138,36 @@ pub trait SystemParam: sealed::Parameter + 'static {
     /// Data retained by this system across frames.
     #[doc(hidden)]
     type State: Send + 'static;
+
     /// Borrowed parameter value passed to the user's function.
     #[doc(hidden)]
     type Item<'w>;
+
     /// Register access and construct private state.
     #[doc(hidden)]
     fn init(world: &mut World, access: &mut Access) -> Result<Self::State, ScheduleError>;
+
     /// Contribute the exact eligible rows before storage is borrowed by workers.
     #[doc(hidden)]
     fn select(_: &mut Self::State, _: &World, _: &mut Vec<Rows>) -> Result<(), ScheduleError> {
         Ok(())
     }
+
     /// Borrow from this invocation's grants.
     #[doc(hidden)]
     fn fetch<'w>(
         state: &'w mut Self::State,
         context: &mut Context<'w>,
     ) -> Result<Self::Item<'w>, ScheduleError>;
+
     /// Commit private cursors after successful execution and publication.
     #[doc(hidden)]
     fn finish(_: &mut Self::State) {}
+
     /// Publish after the batch, in system order.
     #[doc(hidden)]
     fn publish(_: &mut Self::State, _: &mut World) {}
+
     /// Discard unplayed output after an error.
     #[doc(hidden)]
     fn discard(_: &mut Self::State) {}
@@ -167,18 +175,25 @@ pub trait SystemParam: sealed::Parameter + 'static {
 
 /// Immutable typed resource parameter.
 pub struct Res<'w, T>(&'w T);
+
 /// Exclusive typed resource parameter.
 pub struct ResMut<'w, T>(&'w mut T);
+
 /// Persistent private system state. Initialized with Default on registration.
 pub struct Local<'w, T>(&'w mut T);
+
 /// Read access to a structurally pinned world.
 pub struct WorldRef<'w>(&'w World);
+
 /// Temporary allocations scoped to a single system invocation.
-pub struct FrameAlloc<'w>(&'w bumpalo::Bump);
+pub struct FrameAlloc<'w>(&'w Bump);
+
 /// Typed writes published to the next frame in system order.
 pub struct EventWriter<'w, T>(&'w mut Vec<T>);
+
 /// Current frame's events of one type.
 pub struct EventReader<'w, T>(&'w [T]);
+
 /// Removed entity incarnations since this system's last successful invocation.
 pub struct RemovedComponents<'w, T>(&'w [Entity], PhantomData<fn() -> T>);
 
@@ -187,12 +202,14 @@ macro_rules! deref {
     ($name:ident, $target:ty) => {
         impl<T> Deref for $name<'_, T> {
             type Target = $target;
+
             fn deref(&self) -> &Self::Target {
                 self.0
             }
         }
     };
 }
+
 deref!(Res, T);
 deref!(ResMut, T);
 deref!(Local, T);
@@ -204,23 +221,28 @@ impl<T> DerefMut for ResMut<'_, T> {
         self.0
     }
 }
+
 impl<T> DerefMut for Local<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         self.0
     }
 }
+
 impl Deref for WorldRef<'_> {
     type Target = World;
+
     fn deref(&self) -> &World {
         self.0
     }
 }
+
 impl<T> EventWriter<'_, T> {
     /// Append one event to this system's ordered output.
     pub fn send(&mut self, event: T) {
         self.0.push(event);
     }
 }
+
 impl FrameAlloc<'_> {
     /// Allocate a frame-local copyable value. Owned destructors stay with ordinary Rust owners.
     pub fn alloc<T: Copy>(&self, value: T) -> &mut T {
@@ -234,12 +256,16 @@ impl FrameAlloc<'_> {
 }
 
 impl<T: Send + Sync + 'static> sealed::Parameter for Res<'static, T> {}
+
 impl<T: Send + Sync + 'static> SystemParam for Res<'static, T> {
     type State = ();
+
     type Item<'w> = Res<'w, T>;
+
     fn init(_: &mut World, access: &mut Access) -> Result<(), ScheduleError> {
         access.resource::<T>(false)
     }
+
     fn fetch<'w>(_: &'w mut (), ctx: &mut Context<'w>) -> Result<Res<'w, T>, ScheduleError> {
         let loan = ctx
             .inputs
@@ -254,12 +280,16 @@ impl<T: Send + Sync + 'static> SystemParam for Res<'static, T> {
 }
 
 impl<T: Send + Sync + 'static> sealed::Parameter for ResMut<'static, T> {}
+
 impl<T: Send + Sync + 'static> SystemParam for ResMut<'static, T> {
     type State = ();
+
     type Item<'w> = ResMut<'w, T>;
+
     fn init(_: &mut World, access: &mut Access) -> Result<(), ScheduleError> {
         access.resource::<T>(true)
     }
+
     fn fetch<'w>(_: &'w mut (), ctx: &mut Context<'w>) -> Result<ResMut<'w, T>, ScheduleError> {
         let resources = &mut ctx.inputs.resources;
         let i = resources
@@ -274,21 +304,28 @@ impl<T: Send + Sync + 'static> SystemParam for ResMut<'static, T> {
 }
 
 impl<T: Default + Send + 'static> sealed::Parameter for Local<'static, T> {}
+
 impl<T: Default + Send + 'static> SystemParam for Local<'static, T> {
     type State = T;
+
     type Item<'w> = Local<'w, T>;
+
     fn init(_: &mut World, _: &mut Access) -> Result<T, ScheduleError> {
         Ok(T::default())
     }
+
     fn fetch<'w>(state: &'w mut T, _: &mut Context<'w>) -> Result<Local<'w, T>, ScheduleError> {
         Ok(Local(state))
     }
 }
 
 impl sealed::Parameter for WorldRef<'static> {}
+
 impl SystemParam for WorldRef<'static> {
     type State = ();
+
     type Item<'w> = WorldRef<'w>;
+
     fn init(_: &mut World, access: &mut Access) -> Result<(), ScheduleError> {
         if access.writes_world() {
             return Err(ScheduleError::Conflict("WorldRef".into()));
@@ -296,18 +333,23 @@ impl SystemParam for WorldRef<'static> {
         access.world = true;
         Ok(())
     }
+
     fn fetch<'w>(_: &'w mut (), ctx: &mut Context<'w>) -> Result<WorldRef<'w>, ScheduleError> {
         Ok(WorldRef(ctx.inputs.world.expect("world read validated")))
     }
 }
 
 impl sealed::Parameter for FrameAlloc<'static> {}
+
 impl SystemParam for FrameAlloc<'static> {
-    type State = bumpalo::Bump;
+    type State = Bump;
+
     type Item<'w> = FrameAlloc<'w>;
+
     fn init(_: &mut World, _: &mut Access) -> Result<Self::State, ScheduleError> {
-        Ok(bumpalo::Bump::new())
+        Ok(Bump::new())
     }
+
     fn fetch<'w>(
         arena: &'w mut Self::State,
         _: &mut Context<'w>,
@@ -318,9 +360,12 @@ impl SystemParam for FrameAlloc<'static> {
 }
 
 impl sealed::Parameter for &'static mut Commands<'static> {}
+
 impl SystemParam for &'static mut Commands<'static> {
     type State = ();
+
     type Item<'w> = &'w mut Commands<'w>;
+
     fn init(_: &mut World, access: &mut Access) -> Result<(), ScheduleError> {
         if access.commands {
             return Err(ScheduleError::Conflict("Commands".into()));
@@ -328,18 +373,23 @@ impl SystemParam for &'static mut Commands<'static> {
         access.commands = true;
         Ok(())
     }
+
     fn fetch<'w>(_: &'w mut (), ctx: &mut Context<'w>) -> Result<Self::Item<'w>, ScheduleError> {
         Ok(ctx.commands.take().expect("one command writer per system"))
     }
 }
 
 impl<T: Send + Sync + 'static> sealed::Parameter for EventReader<'static, T> {}
+
 impl<T: Send + Sync + 'static> SystemParam for EventReader<'static, T> {
     type State = ();
+
     type Item<'w> = EventReader<'w, T>;
+
     fn init(_: &mut World, _: &mut Access) -> Result<(), ScheduleError> {
         Ok(())
     }
+
     fn fetch<'w>(
         _: &'w mut (),
         ctx: &mut Context<'w>,
@@ -349,22 +399,28 @@ impl<T: Send + Sync + 'static> SystemParam for EventReader<'static, T> {
 }
 
 impl<T: Send + Sync + 'static> sealed::Parameter for EventWriter<'static, T> {}
+
 impl<T: Send + Sync + 'static> SystemParam for EventWriter<'static, T> {
     type State = Vec<T>;
+
     type Item<'w> = EventWriter<'w, T>;
+
     fn init(_: &mut World, access: &mut Access) -> Result<Self::State, ScheduleError> {
         access.emits_events = true;
         Ok(Vec::new())
     }
+
     fn fetch<'w>(
         state: &'w mut Self::State,
         _: &mut Context<'w>,
     ) -> Result<EventWriter<'w, T>, ScheduleError> {
         Ok(EventWriter(state))
     }
+
     fn publish(state: &mut Self::State, world: &mut World) {
         world.events.publish(state);
     }
+
     fn discard(state: &mut Self::State) {
         state.clear();
     }
@@ -381,9 +437,12 @@ pub struct RemovalCursor {
 }
 
 impl<T: Component> sealed::Parameter for RemovedComponents<'static, T> {}
+
 impl<T: Component> SystemParam for RemovedComponents<'static, T> {
     type State = RemovalCursor;
+
     type Item<'w> = RemovedComponents<'w, T>;
+
     fn init(w: &mut World, _: &mut Access) -> Result<Self::State, ScheduleError> {
         w.track_removed::<T>();
         let key = w.register::<T>().index as usize;
@@ -394,6 +453,7 @@ impl<T: Component> SystemParam for RemovedComponents<'static, T> {
             next: last,
         })
     }
+
     fn fetch<'w>(
         state: &'w mut Self::State,
         ctx: &mut Context<'w>,
@@ -408,6 +468,7 @@ impl<T: Component> SystemParam for RemovedComponents<'static, T> {
         state.next = (epoch, log.len());
         Ok(RemovedComponents(&log[first..], PhantomData))
     }
+
     fn finish(state: &mut Self::State) {
         state.last = state.next;
     }
@@ -424,14 +485,18 @@ pub struct ScheduledState<D: QueryData, F: QueryFilter> {
     /// Observation time captured before command publication.
     pending: (Tick, u64),
 }
+
 impl<D: QueryData + 'static, F: QueryFilter + 'static> sealed::Parameter for Query<'static, D, F> {}
+
 impl<D: QueryData + 'static, F: QueryFilter + 'static> SystemParam for Query<'static, D, F>
 where
     D::Plan: Send + 'static,
     F::Plan: Send + 'static,
 {
     type State = ScheduledState<D, F>;
+
     type Item<'w> = Query<'w, D, F>;
+
     fn init(w: &mut World, access: &mut Access) -> Result<Self::State, ScheduleError> {
         let state = QueryState::new(w)?;
         let a = state.access();
@@ -448,6 +513,7 @@ where
             pending: (w.tick, w.elapsed_ticks),
         })
     }
+
     fn select(
         state: &mut Self::State,
         w: &World,
@@ -457,6 +523,7 @@ where
         state.pending = (w.tick, w.elapsed_ticks);
         Ok(())
     }
+
     fn fetch<'w>(
         state: &'w mut Self::State,
         ctx: &mut Context<'w>,
@@ -472,6 +539,7 @@ where
                 .bind(&state.state, &selected, ctx.inputs.workers)
         })
     }
+
     fn finish(state: &mut Self::State) {
         state.state.observed(state.pending.0, state.pending.1);
     }
@@ -481,12 +549,16 @@ where
 pub(super) trait Invoke: Send {
     /// Freeze exact query ranges before lending mutable values and change ticks.
     fn select(&mut self, w: &World, output: &mut Vec<Rows>) -> Result<(), ScheduleError>;
+
     /// Execute one function on its admitted inputs.
     fn run<'w>(&'w mut self, context: &mut Context<'w>) -> Result<(), ScheduleError>;
+
     /// Commit private parameter cursors.
     fn finish(&mut self);
+
     /// Commit parameter-specific outputs.
     fn publish(&mut self, world: &mut World);
+
     /// Discard unpublished parameter outputs.
     fn discard(&mut self);
 }
@@ -514,6 +586,7 @@ impl Registered {
             commands: Some(&mut writer),
         })
     }
+
     /// Publish buffered work in the schedule's established order.
     pub(super) fn publish(&mut self, world: &mut World) -> Result<(), ScheduleError> {
         self.commands.apply(world)?;
@@ -521,6 +594,7 @@ impl Registered {
         self.invoke.finish();
         Ok(())
     }
+
     /// Release all unpublished state after an interrupted batch.
     pub(super) fn discard(&mut self) {
         self.commands.discard();
@@ -552,12 +626,16 @@ impl<F: FnMut() + Send> Invoke for Function<F, (), fn()> {
     fn select(&mut self, _: &World, _: &mut Vec<Rows>) -> Result<(), ScheduleError> {
         Ok(())
     }
+
     fn run<'w>(&'w mut self, _: &mut Context<'w>) -> Result<(), ScheduleError> {
         (self.0)();
         Ok(())
     }
+
     fn finish(&mut self) {}
+
     fn publish(&mut self, _: &mut World) {}
+
     fn discard(&mut self) {}
 }
 
@@ -578,29 +656,37 @@ macro_rules! function {
                 })
             }
         }
+
         impl<Func, $($param: SystemParam,)*> Invoke
             for Function<Func, ($($param::State,)*), fn($($param),*)>
         where
             Func: for<'w> FnMut($($param::Item<'w>),*) + Send + 'static,
         {
-            fn select(&mut self, w:&World, output:&mut Vec<Rows>)->Result<(),ScheduleError> {
+            fn select(&mut self, w: &World, output: &mut Vec<Rows>) -> Result<(), ScheduleError> {
                 $($param::select(&mut self.1.$i, w, output)?;)*
                 Ok(())
             }
+
             fn run<'w>(&'w mut self, context: &mut Context<'w>) -> Result<(), ScheduleError> {
                 (self.0)($($param::fetch(&mut self.1.$i, context)?),*);
                 Ok(())
             }
-            fn finish(&mut self) { $($param::finish(&mut self.1.$i);)* }
+
+            fn finish(&mut self) {
+                $($param::finish(&mut self.1.$i);)*
+            }
+
             fn publish(&mut self, world: &mut World) {
                 $($param::publish(&mut self.1.$i, world);)*
             }
+
             fn discard(&mut self) {
                 $($param::discard(&mut self.1.$i);)*
             }
         }
     };
 }
+
 function!(A 0);
 function!(A 0, B 1);
 function!(A 0, B 1, C 2);

@@ -16,15 +16,18 @@ use crate::validation::Collector;
 use core::cell::Cell;
 use core::mem::ManuallyDrop;
 use core::ops::Deref;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use tessera_vk::{Device, Instance, vk};
-
-/// Abandons the parent if control leaves an operation without proof of completion.
-struct Unsettled<'i>(Option<&'i Cell<bool>>);
+use std::thread;
+use tessera_vk::vk;
+use tessera_vk::{Device, Instance};
 
 #[cfg(test)]
 #[path = "../tests/ownership/guard.rs"]
-mod guard_tests;
+mod tests;
+
+/// Abandons the parent if control leaves an operation without proof of completion.
+struct Unsettled<'i>(Option<&'i Cell<bool>>);
 
 impl Unsettled<'_> {
     /// The operation completed, or its rejection guarantees it issued no work.
@@ -93,9 +96,9 @@ impl<H: Copy> Drop for Owned<'_, H> {
         // created on the device, and that nothing else does; this is the one call. The device
         // is not abandoned, so every submit it made completed (`OwnedDevice::submit_and_wait`).
         let destroy = || unsafe { (self.destroy)(&self.device.device, self.handle) };
-        if std::thread::panicking() {
+        if thread::panicking() {
             // An outer unwind is already cleaning up. Preserve its cause if cleanup also fails.
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(destroy)).is_err() {
+            if catch_unwind(AssertUnwindSafe(destroy)).is_err() {
                 return;
             }
         } else {
@@ -108,7 +111,8 @@ impl<H: Copy> Drop for Owned<'_, H> {
 
 /// The destroy functions [`Owned::new`] takes, one per handle type.
 pub mod destroy {
-    use tessera_vk::{Device, vk};
+    use tessera_vk::Device;
+    use tessera_vk::vk;
 
     /// One `unsafe fn(&Device, H)` per entry, calling the device's destroy command.
     macro_rules! destroy {
@@ -211,7 +215,7 @@ impl<'i> OwnedDevice<'i> {
     /// # Safety
     ///
     /// The caller upholds `vkQueueSubmit2`'s valid usage: `queue` and `fence` belong to this
-    /// device, the fence is unsignalled, and every command buffer in `submits` was recorded on
+    /// device, the fence is unsignaled, and every command buffer in `submits` was recorded on
     /// this device.
     pub unsafe fn submit_and_wait(
         &self,
@@ -363,7 +367,7 @@ impl OwnedInstance {
         }
     }
 
-    /// Keep the callback allocation alive until instance destruction has returned.
+    /// Keeps the callback allocation alive until instance destruction has returned.
     ///
     /// # Safety
     ///
@@ -399,12 +403,12 @@ impl OwnedInstance {
         self.abandoned.get()
     }
 
-    /// Protect every owner until this operation's outcome is known.
+    /// Protects every owner until this operation's outcome is known.
     fn unsettled(&self) -> Unsettled<'_> {
         Unsettled(Some(&self.abandoned))
     }
 
-    /// Track a child while its handle is live. Loss of an exact count protects the parent.
+    /// Tracks a child while its handle is live. Loss of an exact count protects the parent.
     fn adopt(&self, children: &Cell<usize>) {
         if let Some(count) = children.get().checked_add(1) {
             children.set(count);

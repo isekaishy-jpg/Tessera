@@ -1,4 +1,5 @@
 //! Native SDK and filesystem checks for per-invocation compiler work.
+
 use super::{SPIRV_MAGIC, compile_in, slangc};
 use std::fs;
 use std::sync::Barrier;

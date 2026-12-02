@@ -1067,7 +1067,8 @@ impl<'a> DeviceQueueCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_queue_priorities` and `queue_count` from the slice length.
+    /// Sets `p_queue_priorities` and `queue_count` from the slice length. Panics when `queue_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_priorities(mut self, value: &'a [f32]) -> Self {
@@ -1172,7 +1173,8 @@ impl<'a> DeviceCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_queue_create_infos` and `queue_create_info_count` from the slice length.
+    /// Sets `p_queue_create_infos` and `queue_create_info_count` from the slice length. Panics when
+    /// `queue_create_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_create_infos(mut self, value: &'a [DeviceQueueCreateInfo<'a>]) -> Self {
@@ -1182,7 +1184,8 @@ impl<'a> DeviceCreateInfo<'a> {
         self
     }
 
-    /// Sets `pp_enabled_layer_names` and `enabled_layer_count` from the slice length.
+    /// Sets `pp_enabled_layer_names` and `enabled_layer_count` from the slice length. Panics when
+    /// `enabled_layer_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn enabled_layer_names(mut self, value: &'a [*const c_char]) -> Self {
@@ -1193,6 +1196,7 @@ impl<'a> DeviceCreateInfo<'a> {
     }
 
     /// Sets `pp_enabled_extension_names` and `enabled_extension_count` from the slice length.
+    /// Panics when `enabled_extension_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn enabled_extension_names(mut self, value: &'a [*const c_char]) -> Self {
@@ -1321,7 +1325,8 @@ impl<'a> InstanceCreateInfo<'a> {
         self
     }
 
-    /// Sets `pp_enabled_layer_names` and `enabled_layer_count` from the slice length.
+    /// Sets `pp_enabled_layer_names` and `enabled_layer_count` from the slice length. Panics when
+    /// `enabled_layer_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn enabled_layer_names(mut self, value: &'a [*const c_char]) -> Self {
@@ -1332,6 +1337,7 @@ impl<'a> InstanceCreateInfo<'a> {
     }
 
     /// Sets `pp_enabled_extension_names` and `enabled_extension_count` from the slice length.
+    /// Panics when `enabled_extension_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn enabled_extension_names(mut self, value: &'a [*const c_char]) -> Self {
@@ -2306,7 +2312,8 @@ impl<'a> WriteDescriptorSet<'a> {
     }
 
     /// Sets `p_image_info` and `descriptor_count` from the slice length, and nulls `p_buffer_info`,
-    /// `p_texel_buffer_view`: the arrays are alternatives.
+    /// `p_texel_buffer_view`: the arrays are alternatives. Panics when `descriptor_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn image_info(mut self, value: &'a [DescriptorImageInfo]) -> Self {
@@ -2318,7 +2325,8 @@ impl<'a> WriteDescriptorSet<'a> {
     }
 
     /// Sets `p_buffer_info` and `descriptor_count` from the slice length, and nulls `p_image_info`,
-    /// `p_texel_buffer_view`: the arrays are alternatives.
+    /// `p_texel_buffer_view`: the arrays are alternatives. Panics when `descriptor_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn buffer_info(mut self, value: &'a [DescriptorBufferInfo]) -> Self {
@@ -2330,7 +2338,8 @@ impl<'a> WriteDescriptorSet<'a> {
     }
 
     /// Sets `p_texel_buffer_view` and `descriptor_count` from the slice length, and nulls
-    /// `p_image_info`, `p_buffer_info`: the arrays are alternatives.
+    /// `p_image_info`, `p_buffer_info`: the arrays are alternatives. Panics when `descriptor_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn texel_buffer_view(mut self, value: &'a [BufferView]) -> Self {
@@ -2682,7 +2691,8 @@ impl<'a> BufferCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length.
+    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length. Panics
+    /// when `queue_family_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_family_indices(mut self, value: &'a [u32]) -> Self {
@@ -3673,7 +3683,8 @@ impl<'a> ImageCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length.
+    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length. Panics
+    /// when `queue_family_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_family_indices(mut self, value: &'a [u32]) -> Self {
@@ -4452,7 +4463,8 @@ impl<'a> SparseBufferMemoryBindInfo<'a> {
         self
     }
 
-    /// Sets `p_binds` and `bind_count` from the slice length.
+    /// Sets `p_binds` and `bind_count` from the slice length. Panics when `bind_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn binds(mut self, value: &'a [SparseMemoryBind]) -> Self {
@@ -4512,7 +4524,8 @@ impl<'a> SparseImageOpaqueMemoryBindInfo<'a> {
         self
     }
 
-    /// Sets `p_binds` and `bind_count` from the slice length.
+    /// Sets `p_binds` and `bind_count` from the slice length. Panics when `bind_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn binds(mut self, value: &'a [SparseMemoryBind]) -> Self {
@@ -4578,7 +4591,8 @@ impl<'a> SparseImageMemoryBindInfo<'a> {
         self
     }
 
-    /// Sets `p_binds` and `bind_count` from the slice length.
+    /// Sets `p_binds` and `bind_count` from the slice length. Panics when `bind_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn binds(mut self, value: &'a [SparseImageMemoryBind]) -> Self {
@@ -4649,7 +4663,8 @@ pub struct BindSparseInfo<'a> {
 }
 
 impl<'a> BindSparseInfo<'a> {
-    /// Sets `p_wait_semaphores` and `wait_semaphore_count` from the slice length.
+    /// Sets `p_wait_semaphores` and `wait_semaphore_count` from the slice length. Panics when
+    /// `wait_semaphore_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphores(mut self, value: &'a [Semaphore]) -> Self {
@@ -4659,7 +4674,8 @@ impl<'a> BindSparseInfo<'a> {
         self
     }
 
-    /// Sets `p_buffer_binds` and `buffer_bind_count` from the slice length.
+    /// Sets `p_buffer_binds` and `buffer_bind_count` from the slice length. Panics when
+    /// `buffer_bind_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn buffer_binds(mut self, value: &'a [SparseBufferMemoryBindInfo<'a>]) -> Self {
@@ -4669,7 +4685,8 @@ impl<'a> BindSparseInfo<'a> {
         self
     }
 
-    /// Sets `p_image_opaque_binds` and `image_opaque_bind_count` from the slice length.
+    /// Sets `p_image_opaque_binds` and `image_opaque_bind_count` from the slice length. Panics when
+    /// `image_opaque_bind_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn image_opaque_binds(mut self, value: &'a [SparseImageOpaqueMemoryBindInfo<'a>]) -> Self {
@@ -4679,7 +4696,8 @@ impl<'a> BindSparseInfo<'a> {
         self
     }
 
-    /// Sets `p_image_binds` and `image_bind_count` from the slice length.
+    /// Sets `p_image_binds` and `image_bind_count` from the slice length. Panics when
+    /// `image_bind_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn image_binds(mut self, value: &'a [SparseImageMemoryBindInfo<'a>]) -> Self {
@@ -4689,7 +4707,8 @@ impl<'a> BindSparseInfo<'a> {
         self
     }
 
-    /// Sets `p_signal_semaphores` and `signal_semaphore_count` from the slice length.
+    /// Sets `p_signal_semaphores` and `signal_semaphore_count` from the slice length. Panics when
+    /// `signal_semaphore_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn signal_semaphores(mut self, value: &'a [Semaphore]) -> Self {
@@ -5515,7 +5534,8 @@ impl<'a> CopyMemoryToImageIndirectInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_image_subresources` and `copy_count` from the slice length.
+    /// Sets `p_image_subresources` and `copy_count` from the slice length. Panics when `copy_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn image_subresources(mut self, value: &'a [ImageSubresourceLayers]) -> Self {
@@ -5847,7 +5867,8 @@ impl<'a> DescriptorSetLayoutBinding<'a> {
         self
     }
 
-    /// Sets `p_immutable_samplers` and `descriptor_count` from the slice length.
+    /// Sets `p_immutable_samplers` and `descriptor_count` from the slice length. Panics when
+    /// `descriptor_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn immutable_samplers(mut self, value: &'a [Sampler]) -> Self {
@@ -5927,7 +5948,8 @@ impl<'a> DescriptorSetLayoutCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_bindings` and `binding_count` from the slice length.
+    /// Sets `p_bindings` and `binding_count` from the slice length. Panics when `binding_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn bindings(mut self, value: &'a [DescriptorSetLayoutBinding<'a>]) -> Self {
@@ -6084,7 +6106,8 @@ impl<'a> DescriptorPoolCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_pool_sizes` and `pool_size_count` from the slice length.
+    /// Sets `p_pool_sizes` and `pool_size_count` from the slice length. Panics when
+    /// `pool_size_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pool_sizes(mut self, value: &'a [DescriptorPoolSize]) -> Self {
@@ -6177,7 +6200,8 @@ impl<'a> DescriptorSetAllocateInfo<'a> {
         self
     }
 
-    /// Sets `p_set_layouts` and `descriptor_set_count` from the slice length.
+    /// Sets `p_set_layouts` and `descriptor_set_count` from the slice length. Panics when
+    /// `descriptor_set_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn set_layouts(mut self, value: &'a [DescriptorSetLayout]) -> Self {
@@ -6343,7 +6367,8 @@ pub struct SpecializationInfo<'a> {
 }
 
 impl<'a> SpecializationInfo<'a> {
-    /// Sets `p_map_entries` and `map_entry_count` from the slice length.
+    /// Sets `p_map_entries` and `map_entry_count` from the slice length. Panics when
+    /// `map_entry_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn map_entries(mut self, value: &'a [SpecializationMapEntry]) -> Self {
@@ -7026,7 +7051,8 @@ impl<'a> PipelineVertexInputStateCreateInfo<'a> {
     }
 
     /// Sets `p_vertex_binding_descriptions` and `vertex_binding_description_count` from the slice
-    /// length.
+    /// length. Panics when `vertex_binding_description_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn vertex_binding_descriptions(
@@ -7041,7 +7067,8 @@ impl<'a> PipelineVertexInputStateCreateInfo<'a> {
     }
 
     /// Sets `p_vertex_attribute_descriptions` and `vertex_attribute_description_count` from the
-    /// slice length.
+    /// slice length. Panics when `vertex_attribute_description_count` cannot hold the length (more
+    /// than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn vertex_attribute_descriptions(
@@ -7321,7 +7348,8 @@ impl<'a> PipelineViewportStateCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_viewports` and `viewport_count` from the slice length.
+    /// Sets `p_viewports` and `viewport_count` from the slice length. Panics when `viewport_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn viewports(mut self, value: &'a [Viewport]) -> Self {
@@ -7340,7 +7368,8 @@ impl<'a> PipelineViewportStateCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_scissors` and `scissor_count` from the slice length.
+    /// Sets `p_scissors` and `scissor_count` from the slice length. Panics when `scissor_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn scissors(mut self, value: &'a [Rect2D]) -> Self {
@@ -7964,7 +7993,8 @@ impl<'a> PipelineColorBlendStateCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_attachments` and `attachment_count` from the slice length.
+    /// Sets `p_attachments` and `attachment_count` from the slice length. Panics when
+    /// `attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachments(mut self, value: &'a [PipelineColorBlendAttachmentState]) -> Self {
@@ -8070,7 +8100,8 @@ impl<'a> PipelineDynamicStateCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_dynamic_states` and `dynamic_state_count` from the slice length.
+    /// Sets `p_dynamic_states` and `dynamic_state_count` from the slice length. Panics when
+    /// `dynamic_state_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn dynamic_states(mut self, value: &'a [DynamicState]) -> Self {
@@ -8500,7 +8531,8 @@ impl<'a> GraphicsPipelineCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_stages` and `stage_count` from the slice length.
+    /// Sets `p_stages` and `stage_count` from the slice length. Panics when `stage_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stages(mut self, value: &'a [PipelineShaderStageCreateInfo<'a>]) -> Self {
@@ -9198,7 +9230,8 @@ impl<'a> PipelineBinaryHandlesInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_pipeline_binaries` and `pipeline_binary_count` from the slice length.
+    /// Sets `p_pipeline_binaries` and `pipeline_binary_count` from the slice length. Panics when
+    /// `pipeline_binary_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pipeline_binaries(mut self, value: &'a mut [PipelineBinaryKHR]) -> Self {
@@ -9313,7 +9346,8 @@ pub struct PipelineBinaryKeysAndDataKHR<'a> {
 
 impl<'a> PipelineBinaryKeysAndDataKHR<'a> {
     /// Sets `p_pipeline_binary_keys`, `p_pipeline_binary_data` and `binary_count` from the slice
-    /// length.
+    /// length. Panics when the slices differ in length, or when `binary_count` cannot hold the
+    /// length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pipeline_binary_keys(
@@ -9453,7 +9487,8 @@ pub struct PipelineBinaryInfoKHR<'a> {
 }
 
 impl<'a> PipelineBinaryInfoKHR<'a> {
-    /// Sets `p_pipeline_binaries` and `binary_count` from the slice length.
+    /// Sets `p_pipeline_binaries` and `binary_count` from the slice length. Panics when
+    /// `binary_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pipeline_binaries(mut self, value: &'a [PipelineBinaryKHR]) -> Self {
@@ -9715,7 +9750,8 @@ impl<'a> PipelineLayoutCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_set_layouts` and `set_layout_count` from the slice length.
+    /// Sets `p_set_layouts` and `set_layout_count` from the slice length. Panics when
+    /// `set_layout_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn set_layouts(mut self, value: &'a [DescriptorSetLayout]) -> Self {
@@ -9725,7 +9761,8 @@ impl<'a> PipelineLayoutCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_push_constant_ranges` and `push_constant_range_count` from the slice length.
+    /// Sets `p_push_constant_ranges` and `push_constant_range_count` from the slice length. Panics
+    /// when `push_constant_range_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn push_constant_ranges(mut self, value: &'a [PushConstantRange]) -> Self {
@@ -10494,7 +10531,8 @@ impl<'a> RenderPassBeginInfo<'a> {
         self
     }
 
-    /// Sets `p_clear_values` and `clear_value_count` from the slice length.
+    /// Sets `p_clear_values` and `clear_value_count` from the slice length. Panics when
+    /// `clear_value_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn clear_values(mut self, value: &'a [ClearValue]) -> Self {
@@ -10955,7 +10993,8 @@ impl<'a> SubpassDescription<'a> {
         self
     }
 
-    /// Sets `p_input_attachments` and `input_attachment_count` from the slice length.
+    /// Sets `p_input_attachments` and `input_attachment_count` from the slice length. Panics when
+    /// `input_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn input_attachments(mut self, value: &'a [AttachmentReference]) -> Self {
@@ -10966,7 +11005,8 @@ impl<'a> SubpassDescription<'a> {
     }
 
     /// Sets `p_color_attachments`, `p_resolve_attachments` and `color_attachment_count` from the
-    /// slice length.
+    /// slice length. Panics when the slices differ in length, or when `color_attachment_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachments(
@@ -10995,7 +11035,8 @@ impl<'a> SubpassDescription<'a> {
         self
     }
 
-    /// Sets `p_preserve_attachments` and `preserve_attachment_count` from the slice length.
+    /// Sets `p_preserve_attachments` and `preserve_attachment_count` from the slice length. Panics
+    /// when `preserve_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn preserve_attachments(mut self, value: &'a [u32]) -> Self {
@@ -11231,7 +11272,8 @@ impl<'a> RenderPassCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_attachments` and `attachment_count` from the slice length.
+    /// Sets `p_attachments` and `attachment_count` from the slice length. Panics when
+    /// `attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachments(mut self, value: &'a [AttachmentDescription]) -> Self {
@@ -11241,7 +11283,8 @@ impl<'a> RenderPassCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_subpasses` and `subpass_count` from the slice length.
+    /// Sets `p_subpasses` and `subpass_count` from the slice length. Panics when `subpass_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn subpasses(mut self, value: &'a [SubpassDescription<'a>]) -> Self {
@@ -11251,7 +11294,8 @@ impl<'a> RenderPassCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_dependencies` and `dependency_count` from the slice length.
+    /// Sets `p_dependencies` and `dependency_count` from the slice length. Panics when
+    /// `dependency_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn dependencies(mut self, value: &'a [SubpassDependency]) -> Self {
@@ -13388,7 +13432,8 @@ impl<'a> FramebufferCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_attachments` and `attachment_count` from the slice length.
+    /// Sets `p_attachments` and `attachment_count` from the slice length. Panics when
+    /// `attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachments(mut self, value: &'a [ImageView]) -> Self {
@@ -13905,7 +13950,8 @@ pub struct SubmitInfo<'a> {
 
 impl<'a> SubmitInfo<'a> {
     /// Sets `p_wait_semaphores`, `p_wait_dst_stage_mask` and `wait_semaphore_count` from the slice
-    /// length.
+    /// length. Panics when the slices differ in length, or when `wait_semaphore_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphores(
@@ -13925,7 +13971,8 @@ impl<'a> SubmitInfo<'a> {
         self
     }
 
-    /// Sets `p_command_buffers` and `command_buffer_count` from the slice length.
+    /// Sets `p_command_buffers` and `command_buffer_count` from the slice length. Panics when
+    /// `command_buffer_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn command_buffers(mut self, value: &'a [CommandBuffer]) -> Self {
@@ -13935,7 +13982,8 @@ impl<'a> SubmitInfo<'a> {
         self
     }
 
-    /// Sets `p_signal_semaphores` and `signal_semaphore_count` from the slice length.
+    /// Sets `p_signal_semaphores` and `signal_semaphore_count` from the slice length. Panics when
+    /// `signal_semaphore_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn signal_semaphores(mut self, value: &'a [Semaphore]) -> Self {
@@ -15133,7 +15181,8 @@ impl<'a> SwapchainCreateInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length.
+    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length. Panics
+    /// when `queue_family_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_family_indices(mut self, value: &'a [u32]) -> Self {
@@ -15308,7 +15357,8 @@ pub struct PresentInfoKHR<'a> {
 }
 
 impl<'a> PresentInfoKHR<'a> {
-    /// Sets `p_wait_semaphores` and `wait_semaphore_count` from the slice length.
+    /// Sets `p_wait_semaphores` and `wait_semaphore_count` from the slice length. Panics when
+    /// `wait_semaphore_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphores(mut self, value: &'a [Semaphore]) -> Self {
@@ -15319,7 +15369,8 @@ impl<'a> PresentInfoKHR<'a> {
     }
 
     /// Sets `p_swapchains`, `p_image_indices`, `p_results` and `swapchain_count` from the slice
-    /// length.
+    /// length. Panics when the slices differ in length, or when `swapchain_count` cannot hold the
+    /// length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn swapchains(
@@ -15531,7 +15582,8 @@ pub struct ValidationFlagsEXT<'a> {
 
 impl<'a> ValidationFlagsEXT<'a> {
     /// Sets `p_disabled_validation_checks` and `disabled_validation_check_count` from the slice
-    /// length.
+    /// length. Panics when `disabled_validation_check_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn disabled_validation_checks(mut self, value: &'a [ValidationCheckEXT]) -> Self {
@@ -15625,7 +15677,8 @@ pub struct ValidationFeaturesEXT<'a> {
 
 impl<'a> ValidationFeaturesEXT<'a> {
     /// Sets `p_enabled_validation_features` and `enabled_validation_feature_count` from the slice
-    /// length.
+    /// length. Panics when `enabled_validation_feature_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn enabled_validation_features(mut self, value: &'a [ValidationFeatureEnableEXT]) -> Self {
@@ -15637,7 +15690,8 @@ impl<'a> ValidationFeaturesEXT<'a> {
     }
 
     /// Sets `p_disabled_validation_features` and `disabled_validation_feature_count` from the slice
-    /// length.
+    /// length. Panics when `disabled_validation_feature_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn disabled_validation_features(
@@ -15735,7 +15789,8 @@ pub struct LayerSettingsCreateInfoEXT<'a> {
 }
 
 impl<'a> LayerSettingsCreateInfoEXT<'a> {
-    /// Sets `p_settings` and `setting_count` from the slice length.
+    /// Sets `p_settings` and `setting_count` from the slice length. Panics when `setting_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn settings(mut self, value: &'a [LayerSettingEXT<'a>]) -> Self {
@@ -15838,7 +15893,8 @@ impl<'a> LayerSettingEXT<'a> {
         self
     }
 
-    /// Sets `p_values` and `value_count` from the slice length in elements.
+    /// Sets `p_values` and `value_count` from the slice length in elements. Panics when
+    /// `value_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn values<T: crate::Plain>(mut self, value: &'a [T]) -> Self {
@@ -16840,7 +16896,8 @@ pub struct Win32KeyedMutexAcquireReleaseInfoNV<'a> {
 
 impl<'a> Win32KeyedMutexAcquireReleaseInfoNV<'a> {
     /// Sets `p_acquire_syncs`, `p_acquire_keys`, `p_acquire_timeout_milliseconds` and
-    /// `acquire_count` from the slice length.
+    /// `acquire_count` from the slice length. Panics when the slices differ in length, or when
+    /// `acquire_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn acquire_syncs(
@@ -16867,7 +16924,9 @@ impl<'a> Win32KeyedMutexAcquireReleaseInfoNV<'a> {
         self
     }
 
-    /// Sets `p_release_syncs`, `p_release_keys` and `release_count` from the slice length.
+    /// Sets `p_release_syncs`, `p_release_keys` and `release_count` from the slice length. Panics
+    /// when the slices differ in length, or when `release_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn release_syncs(
@@ -19605,7 +19664,8 @@ pub struct GraphicsShaderGroupCreateInfoNV<'a> {
 }
 
 impl<'a> GraphicsShaderGroupCreateInfoNV<'a> {
-    /// Sets `p_stages` and `stage_count` from the slice length.
+    /// Sets `p_stages` and `stage_count` from the slice length. Panics when `stage_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stages(mut self, value: &'a [PipelineShaderStageCreateInfo<'a>]) -> Self {
@@ -19703,7 +19763,8 @@ pub struct GraphicsPipelineShaderGroupsCreateInfoNV<'a> {
 }
 
 impl<'a> GraphicsPipelineShaderGroupsCreateInfoNV<'a> {
-    /// Sets `p_groups` and `group_count` from the slice length.
+    /// Sets `p_groups` and `group_count` from the slice length. Panics when `group_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn groups(mut self, value: &'a [GraphicsShaderGroupCreateInfoNV<'a>]) -> Self {
@@ -19713,7 +19774,8 @@ impl<'a> GraphicsPipelineShaderGroupsCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_pipelines` and `pipeline_count` from the slice length.
+    /// Sets `p_pipelines` and `pipeline_count` from the slice length. Panics when `pipeline_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pipelines(mut self, value: &'a [Pipeline]) -> Self {
@@ -20179,6 +20241,8 @@ impl<'a> IndirectCommandsLayoutTokenNV<'a> {
     }
 
     /// Sets `p_index_types`, `p_index_type_values` and `index_type_count` from the slice length.
+    /// Panics when the slices differ in length, or when `index_type_count` cannot hold the length
+    /// (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn index_types(
@@ -20321,7 +20385,8 @@ impl<'a> IndirectCommandsLayoutCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_tokens` and `token_count` from the slice length.
+    /// Sets `p_tokens` and `token_count` from the slice length. Panics when `token_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn tokens(mut self, value: &'a [IndirectCommandsLayoutTokenNV<'a>]) -> Self {
@@ -20331,7 +20396,8 @@ impl<'a> IndirectCommandsLayoutCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_stream_strides` and `stream_count` from the slice length.
+    /// Sets `p_stream_strides` and `stream_count` from the slice length. Panics when `stream_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stream_strides(mut self, value: &'a [u32]) -> Self {
@@ -20455,7 +20521,8 @@ impl<'a> GeneratedCommandsInfoNV<'a> {
         self
     }
 
-    /// Sets `p_streams` and `stream_count` from the slice length.
+    /// Sets `p_streams` and `stream_count` from the slice length. Panics when `stream_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn streams(mut self, value: &'a [IndirectCommandsStreamNV]) -> Self {
@@ -21723,7 +21790,8 @@ impl<'a> PresentRegionsKHR<'a> {
         self
     }
 
-    /// Sets `p_regions` and `swapchain_count` from the slice length.
+    /// Sets `p_regions` and `swapchain_count` from the slice length. Panics when `swapchain_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [PresentRegionKHR<'a>]) -> Self {
@@ -21806,7 +21874,8 @@ impl<'a> PresentRegionKHR<'a> {
         self
     }
 
-    /// Sets `p_rectangles` and `rectangle_count` from the slice length.
+    /// Sets `p_rectangles` and `rectangle_count` from the slice length. Panics when
+    /// `rectangle_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn rectangles(mut self, value: &'a [RectLayerKHR]) -> Self {
@@ -23128,7 +23197,8 @@ pub struct Win32KeyedMutexAcquireReleaseInfoKHR<'a> {
 
 impl<'a> Win32KeyedMutexAcquireReleaseInfoKHR<'a> {
     /// Sets `p_acquire_syncs`, `p_acquire_keys`, `p_acquire_timeouts` and `acquire_count` from the
-    /// slice length.
+    /// slice length. Panics when the slices differ in length, or when `acquire_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn acquire_syncs(
@@ -23155,7 +23225,9 @@ impl<'a> Win32KeyedMutexAcquireReleaseInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_release_syncs`, `p_release_keys` and `release_count` from the slice length.
+    /// Sets `p_release_syncs`, `p_release_keys` and `release_count` from the slice length. Panics
+    /// when the slices differ in length, or when `release_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn release_syncs(
@@ -23666,6 +23738,7 @@ impl<'a> D3D12FenceSubmitInfoKHR<'a> {
     }
 
     /// Sets `p_wait_semaphore_values` and `wait_semaphore_values_count` from the slice length.
+    /// Panics when `wait_semaphore_values_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphore_values(mut self, value: &'a [u64]) -> Self {
@@ -23685,6 +23758,7 @@ impl<'a> D3D12FenceSubmitInfoKHR<'a> {
     }
 
     /// Sets `p_signal_semaphore_values` and `signal_semaphore_values_count` from the slice length.
+    /// Panics when `signal_semaphore_values_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn signal_semaphore_values(mut self, value: &'a [u64]) -> Self {
@@ -24809,7 +24883,8 @@ pub struct RenderPassMultiviewCreateInfo<'a> {
 }
 
 impl<'a> RenderPassMultiviewCreateInfo<'a> {
-    /// Sets `p_view_masks` and `subpass_count` from the slice length.
+    /// Sets `p_view_masks` and `subpass_count` from the slice length. Panics when `subpass_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn view_masks(mut self, value: &'a [u32]) -> Self {
@@ -24819,7 +24894,8 @@ impl<'a> RenderPassMultiviewCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_view_offsets` and `dependency_count` from the slice length.
+    /// Sets `p_view_offsets` and `dependency_count` from the slice length. Panics when
+    /// `dependency_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn view_offsets(mut self, value: &'a [i32]) -> Self {
@@ -24829,7 +24905,8 @@ impl<'a> RenderPassMultiviewCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_correlation_masks` and `correlation_mask_count` from the slice length.
+    /// Sets `p_correlation_masks` and `correlation_mask_count` from the slice length. Panics when
+    /// `correlation_mask_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn correlation_masks(mut self, value: &'a [u32]) -> Self {
@@ -25508,7 +25585,8 @@ pub struct BindBufferMemoryDeviceGroupInfo<'a> {
 }
 
 impl<'a> BindBufferMemoryDeviceGroupInfo<'a> {
-    /// Sets `p_device_indices` and `device_index_count` from the slice length.
+    /// Sets `p_device_indices` and `device_index_count` from the slice length. Panics when
+    /// `device_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn device_indices(mut self, value: &'a [u32]) -> Self {
@@ -25682,7 +25760,8 @@ pub struct BindImageMemoryDeviceGroupInfo<'a> {
 }
 
 impl<'a> BindImageMemoryDeviceGroupInfo<'a> {
-    /// Sets `p_device_indices` and `device_index_count` from the slice length.
+    /// Sets `p_device_indices` and `device_index_count` from the slice length. Panics when
+    /// `device_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn device_indices(mut self, value: &'a [u32]) -> Self {
@@ -25693,7 +25772,8 @@ impl<'a> BindImageMemoryDeviceGroupInfo<'a> {
     }
 
     /// Sets `p_split_instance_bind_regions` and `split_instance_bind_region_count` from the slice
-    /// length.
+    /// length. Panics when `split_instance_bind_region_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn split_instance_bind_regions(mut self, value: &'a [Rect2D]) -> Self {
@@ -25785,7 +25865,8 @@ impl<'a> DeviceGroupRenderPassBeginInfo<'a> {
         self
     }
 
-    /// Sets `p_device_render_areas` and `device_render_area_count` from the slice length.
+    /// Sets `p_device_render_areas` and `device_render_area_count` from the slice length. Panics
+    /// when `device_render_area_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn device_render_areas(mut self, value: &'a [Rect2D]) -> Self {
@@ -25942,6 +26023,7 @@ pub struct DeviceGroupSubmitInfo<'a> {
 
 impl<'a> DeviceGroupSubmitInfo<'a> {
     /// Sets `p_wait_semaphore_device_indices` and `wait_semaphore_count` from the slice length.
+    /// Panics when `wait_semaphore_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphore_device_indices(mut self, value: &'a [u32]) -> Self {
@@ -25952,6 +26034,7 @@ impl<'a> DeviceGroupSubmitInfo<'a> {
     }
 
     /// Sets `p_command_buffer_device_masks` and `command_buffer_count` from the slice length.
+    /// Panics when `command_buffer_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn command_buffer_device_masks(mut self, value: &'a [u32]) -> Self {
@@ -25962,6 +26045,7 @@ impl<'a> DeviceGroupSubmitInfo<'a> {
     }
 
     /// Sets `p_signal_semaphore_device_indices` and `signal_semaphore_count` from the slice length.
+    /// Panics when `signal_semaphore_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn signal_semaphore_device_indices(mut self, value: &'a [u32]) -> Self {
@@ -26439,7 +26523,8 @@ pub struct DeviceGroupPresentInfoKHR<'a> {
 }
 
 impl<'a> DeviceGroupPresentInfoKHR<'a> {
-    /// Sets `p_device_masks` and `swapchain_count` from the slice length.
+    /// Sets `p_device_masks` and `swapchain_count` from the slice length. Panics when
+    /// `swapchain_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn device_masks(mut self, value: &'a [u32]) -> Self {
@@ -26525,7 +26610,8 @@ pub struct DeviceGroupDeviceCreateInfo<'a> {
 }
 
 impl<'a> DeviceGroupDeviceCreateInfo<'a> {
-    /// Sets `p_physical_devices` and `physical_device_count` from the slice length.
+    /// Sets `p_physical_devices` and `physical_device_count` from the slice length. Panics when
+    /// `physical_device_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn physical_devices(mut self, value: &'a [PhysicalDevice]) -> Self {
@@ -26821,7 +26907,8 @@ impl<'a> DescriptorUpdateTemplateCreateInfo<'a> {
     }
 
     /// Sets `p_descriptor_update_entries` and `descriptor_update_entry_count` from the slice
-    /// length.
+    /// length. Panics when `descriptor_update_entry_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn descriptor_update_entries(mut self, value: &'a [DescriptorUpdateTemplateEntry]) -> Self {
@@ -27083,7 +27170,8 @@ impl<'a> PresentIdKHR<'a> {
         self
     }
 
-    /// Sets `p_present_ids` and `swapchain_count` from the slice length.
+    /// Sets `p_present_ids` and `swapchain_count` from the slice length. Panics when
+    /// `swapchain_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn present_ids(mut self, value: &'a [u64]) -> Self {
@@ -27243,7 +27331,8 @@ impl<'a> PresentId2KHR<'a> {
         self
     }
 
-    /// Sets `p_present_ids` and `swapchain_count` from the slice length.
+    /// Sets `p_present_ids` and `swapchain_count` from the slice length. Panics when
+    /// `swapchain_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn present_ids(mut self, value: &'a [u64]) -> Self {
@@ -28123,7 +28212,8 @@ impl<'a> PresentTimingsInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_timing_infos` and `swapchain_count` from the slice length.
+    /// Sets `p_timing_infos` and `swapchain_count` from the slice length. Panics when
+    /// `swapchain_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn timing_infos(mut self, value: &'a [PresentTimingInfoEXT<'a>]) -> Self {
@@ -28896,7 +28986,8 @@ impl<'a> PresentTimesInfoGOOGLE<'a> {
         self
     }
 
-    /// Sets `p_times` and `swapchain_count` from the slice length.
+    /// Sets `p_times` and `swapchain_count` from the slice length. Panics when `swapchain_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn times(mut self, value: &'a [PresentTimeGOOGLE]) -> Self {
@@ -29098,7 +29189,8 @@ impl<'a> PipelineViewportWScalingStateCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_viewport_w_scalings` and `viewport_count` from the slice length.
+    /// Sets `p_viewport_w_scalings` and `viewport_count` from the slice length. Panics when
+    /// `viewport_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn viewport_w_scalings(mut self, value: &'a [ViewportWScalingNV]) -> Self {
@@ -29263,7 +29355,8 @@ impl<'a> PipelineViewportSwizzleStateCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_viewport_swizzles` and `viewport_count` from the slice length.
+    /// Sets `p_viewport_swizzles` and `viewport_count` from the slice length. Panics when
+    /// `viewport_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn viewport_swizzles(mut self, value: &'a [ViewportSwizzleNV]) -> Self {
@@ -29421,7 +29514,8 @@ impl<'a> PipelineDiscardRectangleStateCreateInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_discard_rectangles` and `discard_rectangle_count` from the slice length.
+    /// Sets `p_discard_rectangles` and `discard_rectangle_count` from the slice length. Panics when
+    /// `discard_rectangle_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn discard_rectangles(mut self, value: &'a [Rect2D]) -> Self {
@@ -29643,7 +29737,8 @@ pub struct RenderPassInputAttachmentAspectCreateInfo<'a> {
 }
 
 impl<'a> RenderPassInputAttachmentAspectCreateInfo<'a> {
-    /// Sets `p_aspect_references` and `aspect_reference_count` from the slice length.
+    /// Sets `p_aspect_references` and `aspect_reference_count` from the slice length. Panics when
+    /// `aspect_reference_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn aspect_references(mut self, value: &'a [InputAttachmentAspectReference]) -> Self {
@@ -32731,7 +32826,8 @@ impl<'a> SampleLocationsInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_sample_locations` and `sample_locations_count` from the slice length.
+    /// Sets `p_sample_locations` and `sample_locations_count` from the slice length. Panics when
+    /// `sample_locations_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn sample_locations(mut self, value: &'a [SampleLocationEXT]) -> Self {
@@ -32941,7 +33037,8 @@ pub struct RenderPassSampleLocationsBeginInfoEXT<'a> {
 
 impl<'a> RenderPassSampleLocationsBeginInfoEXT<'a> {
     /// Sets `p_attachment_initial_sample_locations` and `attachment_initial_sample_locations_count`
-    /// from the slice length.
+    /// from the slice length. Panics when `attachment_initial_sample_locations_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachment_initial_sample_locations(
@@ -32956,7 +33053,8 @@ impl<'a> RenderPassSampleLocationsBeginInfoEXT<'a> {
     }
 
     /// Sets `p_post_subpass_sample_locations` and `post_subpass_sample_locations_count` from the
-    /// slice length.
+    /// slice length. Panics when `post_subpass_sample_locations_count` cannot hold the length (more
+    /// than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn post_subpass_sample_locations(
@@ -33798,7 +33896,8 @@ pub struct WriteDescriptorSetInlineUniformBlock<'a> {
 }
 
 impl<'a> WriteDescriptorSetInlineUniformBlock<'a> {
-    /// Sets `p_data` and `data_size` from the slice length in bytes.
+    /// Sets `p_data` and `data_size` from the slice length in bytes. Panics when `data_size` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn data<T: crate::Plain>(mut self, value: &'a [T]) -> Self {
@@ -33979,7 +34078,8 @@ impl<'a> PipelineCoverageModulationStateCreateInfoNV<'a> {
     }
 
     /// Sets `p_coverage_modulation_table` and `coverage_modulation_table_count` from the slice
-    /// length.
+    /// length. Panics when `coverage_modulation_table_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn coverage_modulation_table(mut self, value: &'a [f32]) -> Self {
@@ -34066,7 +34166,8 @@ pub struct ImageFormatListCreateInfo<'a> {
 }
 
 impl<'a> ImageFormatListCreateInfo<'a> {
-    /// Sets `p_view_formats` and `view_format_count` from the slice length.
+    /// Sets `p_view_formats` and `view_format_count` from the slice length. Panics when
+    /// `view_format_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn view_formats(mut self, value: &'a [Format]) -> Self {
@@ -34951,7 +35052,8 @@ impl<'a> PhysicalDeviceLayeredApiPropertiesListKHR<'a> {
         self
     }
 
-    /// Sets `p_layered_apis` and `layered_api_count` from the slice length.
+    /// Sets `p_layered_apis` and `layered_api_count` from the slice length. Panics when
+    /// `layered_api_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn layered_apis(
@@ -35706,7 +35808,8 @@ impl<'a> RenderingAreaInfo<'a> {
         self
     }
 
-    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length.
+    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length. Panics
+    /// when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_formats(mut self, value: &'a [Format]) -> Self {
@@ -37061,7 +37164,8 @@ impl<'a> DebugUtilsMessengerCallbackDataEXT<'a> {
         self
     }
 
-    /// Sets `p_queue_labels` and `queue_label_count` from the slice length.
+    /// Sets `p_queue_labels` and `queue_label_count` from the slice length. Panics when
+    /// `queue_label_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_labels(mut self, value: &'a [DebugUtilsLabelEXT<'a>]) -> Self {
@@ -37071,7 +37175,8 @@ impl<'a> DebugUtilsMessengerCallbackDataEXT<'a> {
         self
     }
 
-    /// Sets `p_cmd_buf_labels` and `cmd_buf_label_count` from the slice length.
+    /// Sets `p_cmd_buf_labels` and `cmd_buf_label_count` from the slice length. Panics when
+    /// `cmd_buf_label_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn cmd_buf_labels(mut self, value: &'a [DebugUtilsLabelEXT<'a>]) -> Self {
@@ -37081,7 +37186,8 @@ impl<'a> DebugUtilsMessengerCallbackDataEXT<'a> {
         self
     }
 
-    /// Sets `p_objects` and `object_count` from the slice length.
+    /// Sets `p_objects` and `object_count` from the slice length. Panics when `object_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn objects(mut self, value: &'a [DebugUtilsObjectNameInfoEXT<'a>]) -> Self {
@@ -38598,7 +38704,8 @@ pub struct DescriptorSetLayoutBindingFlagsCreateInfo<'a> {
 }
 
 impl<'a> DescriptorSetLayoutBindingFlagsCreateInfo<'a> {
-    /// Sets `p_binding_flags` and `binding_count` from the slice length.
+    /// Sets `p_binding_flags` and `binding_count` from the slice length. Panics when
+    /// `binding_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn binding_flags(mut self, value: &'a [DescriptorBindingFlags]) -> Self {
@@ -38674,7 +38781,8 @@ pub struct DescriptorSetVariableDescriptorCountAllocateInfo<'a> {
 }
 
 impl<'a> DescriptorSetVariableDescriptorCountAllocateInfo<'a> {
-    /// Sets `p_descriptor_counts` and `descriptor_set_count` from the slice length.
+    /// Sets `p_descriptor_counts` and `descriptor_set_count` from the slice length. Panics when
+    /// `descriptor_set_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn descriptor_counts(mut self, value: &'a [u32]) -> Self {
@@ -39120,7 +39228,8 @@ impl<'a> SubpassDescription2<'a> {
         self
     }
 
-    /// Sets `p_input_attachments` and `input_attachment_count` from the slice length.
+    /// Sets `p_input_attachments` and `input_attachment_count` from the slice length. Panics when
+    /// `input_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn input_attachments(mut self, value: &'a [AttachmentReference2<'a>]) -> Self {
@@ -39131,7 +39240,8 @@ impl<'a> SubpassDescription2<'a> {
     }
 
     /// Sets `p_color_attachments`, `p_resolve_attachments` and `color_attachment_count` from the
-    /// slice length.
+    /// slice length. Panics when the slices differ in length, or when `color_attachment_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachments(
@@ -39160,7 +39270,8 @@ impl<'a> SubpassDescription2<'a> {
         self
     }
 
-    /// Sets `p_preserve_attachments` and `preserve_attachment_count` from the slice length.
+    /// Sets `p_preserve_attachments` and `preserve_attachment_count` from the slice length. Panics
+    /// when `preserve_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn preserve_attachments(mut self, value: &'a [u32]) -> Self {
@@ -39444,7 +39555,8 @@ impl<'a> RenderPassCreateInfo2<'a> {
         self
     }
 
-    /// Sets `p_attachments` and `attachment_count` from the slice length.
+    /// Sets `p_attachments` and `attachment_count` from the slice length. Panics when
+    /// `attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachments(mut self, value: &'a [AttachmentDescription2<'a>]) -> Self {
@@ -39454,7 +39566,8 @@ impl<'a> RenderPassCreateInfo2<'a> {
         self
     }
 
-    /// Sets `p_subpasses` and `subpass_count` from the slice length.
+    /// Sets `p_subpasses` and `subpass_count` from the slice length. Panics when `subpass_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn subpasses(mut self, value: &'a [SubpassDescription2<'a>]) -> Self {
@@ -39464,7 +39577,8 @@ impl<'a> RenderPassCreateInfo2<'a> {
         self
     }
 
-    /// Sets `p_dependencies` and `dependency_count` from the slice length.
+    /// Sets `p_dependencies` and `dependency_count` from the slice length. Panics when
+    /// `dependency_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn dependencies(mut self, value: &'a [SubpassDependency2<'a>]) -> Self {
@@ -39475,6 +39589,7 @@ impl<'a> RenderPassCreateInfo2<'a> {
     }
 
     /// Sets `p_correlated_view_masks` and `correlated_view_mask_count` from the slice length.
+    /// Panics when `correlated_view_mask_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn correlated_view_masks(mut self, value: &'a [u32]) -> Self {
@@ -39906,6 +40021,7 @@ impl<'a> TimelineSemaphoreSubmitInfo<'a> {
     }
 
     /// Sets `p_wait_semaphore_values` and `wait_semaphore_value_count` from the slice length.
+    /// Panics when `wait_semaphore_value_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphore_values(mut self, value: &'a [u64]) -> Self {
@@ -39925,6 +40041,7 @@ impl<'a> TimelineSemaphoreSubmitInfo<'a> {
     }
 
     /// Sets `p_signal_semaphore_values` and `signal_semaphore_value_count` from the slice length.
+    /// Panics when `signal_semaphore_value_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn signal_semaphore_values(mut self, value: &'a [u64]) -> Self {
@@ -40016,7 +40133,9 @@ impl<'a> SemaphoreWaitInfo<'a> {
         self
     }
 
-    /// Sets `p_semaphores`, `p_values` and `semaphore_count` from the slice length.
+    /// Sets `p_semaphores`, `p_values` and `semaphore_count` from the slice length. Panics when the
+    /// slices differ in length, or when `semaphore_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn semaphores(mut self, semaphores: &'a [Semaphore], values: &'a [u64]) -> Self {
@@ -40218,6 +40337,7 @@ pub struct PipelineVertexInputDivisorStateCreateInfo<'a> {
 
 impl<'a> PipelineVertexInputDivisorStateCreateInfo<'a> {
     /// Sets `p_vertex_binding_divisors` and `vertex_binding_divisor_count` from the slice length.
+    /// Panics when `vertex_binding_divisor_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn vertex_binding_divisors(
@@ -42304,7 +42424,8 @@ pub struct PipelineViewportExclusiveScissorStateCreateInfoNV<'a> {
 }
 
 impl<'a> PipelineViewportExclusiveScissorStateCreateInfoNV<'a> {
-    /// Sets `p_exclusive_scissors` and `exclusive_scissor_count` from the slice length.
+    /// Sets `p_exclusive_scissors` and `exclusive_scissor_count` from the slice length. Panics when
+    /// `exclusive_scissor_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn exclusive_scissors(mut self, value: &'a [Rect2D]) -> Self {
@@ -43066,7 +43187,8 @@ pub struct ShadingRatePaletteNV<'a> {
 
 impl<'a> ShadingRatePaletteNV<'a> {
     /// Sets `p_shading_rate_palette_entries` and `shading_rate_palette_entry_count` from the slice
-    /// length.
+    /// length. Panics when `shading_rate_palette_entry_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn shading_rate_palette_entries(mut self, value: &'a [ShadingRatePaletteEntryNV]) -> Self {
@@ -43136,7 +43258,8 @@ impl<'a> PipelineViewportShadingRateImageStateCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_shading_rate_palettes` and `viewport_count` from the slice length.
+    /// Sets `p_shading_rate_palettes` and `viewport_count` from the slice length. Panics when
+    /// `viewport_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn shading_rate_palettes(mut self, value: &'a [ShadingRatePaletteNV<'a>]) -> Self {
@@ -43515,7 +43638,8 @@ impl<'a> CoarseSampleOrderCustomNV<'a> {
         self
     }
 
-    /// Sets `p_sample_locations` and `sample_location_count` from the slice length.
+    /// Sets `p_sample_locations` and `sample_location_count` from the slice length. Panics when
+    /// `sample_location_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn sample_locations(mut self, value: &'a [CoarseSampleLocationNV]) -> Self {
@@ -43590,7 +43714,8 @@ impl<'a> PipelineViewportCoarseSampleOrderStateCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_custom_sample_orders` and `custom_sample_order_count` from the slice length.
+    /// Sets `p_custom_sample_orders` and `custom_sample_order_count` from the slice length. Panics
+    /// when `custom_sample_order_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn custom_sample_orders(mut self, value: &'a [CoarseSampleOrderCustomNV<'a>]) -> Self {
@@ -44574,7 +44699,8 @@ impl<'a> RayTracingPipelineCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_stages` and `stage_count` from the slice length.
+    /// Sets `p_stages` and `stage_count` from the slice length. Panics when `stage_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stages(mut self, value: &'a [PipelineShaderStageCreateInfo<'a>]) -> Self {
@@ -44584,7 +44710,8 @@ impl<'a> RayTracingPipelineCreateInfoNV<'a> {
         self
     }
 
-    /// Sets `p_groups` and `group_count` from the slice length.
+    /// Sets `p_groups` and `group_count` from the slice length. Panics when `group_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn groups(mut self, value: &'a [RayTracingShaderGroupCreateInfoNV<'a>]) -> Self {
@@ -44750,7 +44877,8 @@ impl<'a> RayTracingPipelineCreateInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_stages` and `stage_count` from the slice length.
+    /// Sets `p_stages` and `stage_count` from the slice length. Panics when `stage_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stages(mut self, value: &'a [PipelineShaderStageCreateInfo<'a>]) -> Self {
@@ -44760,7 +44888,8 @@ impl<'a> RayTracingPipelineCreateInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_groups` and `group_count` from the slice length.
+    /// Sets `p_groups` and `group_count` from the slice length. Panics when `group_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn groups(mut self, value: &'a [RayTracingShaderGroupCreateInfoKHR<'a>]) -> Self {
@@ -45368,7 +45497,8 @@ impl<'a> AccelerationStructureInfoNV<'a> {
         self
     }
 
-    /// Sets `p_geometries` and `geometry_count` from the slice length.
+    /// Sets `p_geometries` and `geometry_count` from the slice length. Panics when `geometry_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn geometries(mut self, value: &'a [GeometryNV<'a>]) -> Self {
@@ -45555,7 +45685,8 @@ impl<'a> BindAccelerationStructureMemoryInfoNV<'a> {
         self
     }
 
-    /// Sets `p_device_indices` and `device_index_count` from the slice length.
+    /// Sets `p_device_indices` and `device_index_count` from the slice length. Panics when
+    /// `device_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn device_indices(mut self, value: &'a [u32]) -> Self {
@@ -45636,6 +45767,7 @@ pub struct WriteDescriptorSetAccelerationStructureKHR<'a> {
 
 impl<'a> WriteDescriptorSetAccelerationStructureKHR<'a> {
     /// Sets `p_acceleration_structures` and `acceleration_structure_count` from the slice length.
+    /// Panics when `acceleration_structure_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn acceleration_structures(mut self, value: &'a [AccelerationStructureKHR]) -> Self {
@@ -45713,6 +45845,7 @@ pub struct WriteDescriptorSetAccelerationStructureNV<'a> {
 
 impl<'a> WriteDescriptorSetAccelerationStructureNV<'a> {
     /// Sets `p_acceleration_structures` and `acceleration_structure_count` from the slice length.
+    /// Panics when `acceleration_structure_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn acceleration_structures(mut self, value: &'a [AccelerationStructureNV]) -> Self {
@@ -47015,7 +47148,8 @@ impl<'a> PhysicalDeviceImageDrmFormatModifierInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length.
+    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length. Panics
+    /// when `queue_family_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_family_indices(mut self, value: &'a [u32]) -> Self {
@@ -47097,7 +47231,8 @@ pub struct ImageDrmFormatModifierListCreateInfoEXT<'a> {
 }
 
 impl<'a> ImageDrmFormatModifierListCreateInfoEXT<'a> {
-    /// Sets `p_drm_format_modifiers` and `drm_format_modifier_count` from the slice length.
+    /// Sets `p_drm_format_modifiers` and `drm_format_modifier_count` from the slice length. Panics
+    /// when `drm_format_modifier_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn drm_format_modifiers(mut self, value: &'a [u64]) -> Self {
@@ -47182,7 +47317,8 @@ impl<'a> ImageDrmFormatModifierExplicitCreateInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_plane_layouts` and `drm_format_modifier_plane_count` from the slice length.
+    /// Sets `p_plane_layouts` and `drm_format_modifier_plane_count` from the slice length. Panics
+    /// when `drm_format_modifier_plane_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn plane_layouts(mut self, value: &'a [SubresourceLayout]) -> Self {
@@ -48025,6 +48161,7 @@ pub struct RenderPassFragmentDensityMapOffsetEndInfoEXT<'a> {
 
 impl<'a> RenderPassFragmentDensityMapOffsetEndInfoEXT<'a> {
     /// Sets `p_fragment_density_offsets` and `fragment_density_offset_count` from the slice length.
+    /// Panics when `fragment_density_offset_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn fragment_density_offsets(mut self, value: &'a [Offset2D]) -> Self {
@@ -49303,6 +49440,7 @@ pub struct FramebufferAttachmentsCreateInfo<'a> {
 
 impl<'a> FramebufferAttachmentsCreateInfo<'a> {
     /// Sets `p_attachment_image_infos` and `attachment_image_info_count` from the slice length.
+    /// Panics when `attachment_image_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachment_image_infos(
@@ -49430,7 +49568,8 @@ impl<'a> FramebufferAttachmentImageInfo<'a> {
         self
     }
 
-    /// Sets `p_view_formats` and `view_format_count` from the slice length.
+    /// Sets `p_view_formats` and `view_format_count` from the slice length. Panics when
+    /// `view_format_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn view_formats(mut self, value: &'a [Format]) -> Self {
@@ -49527,7 +49666,8 @@ pub struct RenderPassAttachmentBeginInfo<'a> {
 }
 
 impl<'a> RenderPassAttachmentBeginInfo<'a> {
-    /// Sets `p_attachments` and `attachment_count` from the slice length.
+    /// Sets `p_attachments` and `attachment_count` from the slice length. Panics when
+    /// `attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn attachments(mut self, value: &'a [ImageView]) -> Self {
@@ -50158,7 +50298,8 @@ impl<'a> PipelineCreationFeedbackCreateInfo<'a> {
     }
 
     /// Sets `p_pipeline_stage_creation_feedbacks` and `pipeline_stage_creation_feedback_count` from
-    /// the slice length.
+    /// the slice length. Panics when `pipeline_stage_creation_feedback_count` cannot hold the
+    /// length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pipeline_stage_creation_feedbacks(
@@ -50932,7 +51073,8 @@ impl<'a> QueryPoolPerformanceCreateInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_counter_indices` and `counter_index_count` from the slice length.
+    /// Sets `p_counter_indices` and `counter_index_count` from the slice length. Panics when
+    /// `counter_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn counter_indices(mut self, value: &'a [u32]) -> Self {
@@ -57185,7 +57327,8 @@ impl<'a> GpaSampleBeginInfoAMD<'a> {
         self
     }
 
-    /// Sets `p_perf_counters` and `perf_counter_count` from the slice length.
+    /// Sets `p_perf_counters` and `perf_counter_count` from the slice length. Panics when
+    /// `perf_counter_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn perf_counters(mut self, value: &'a [GpaPerfCounterAMD]) -> Self {
@@ -58833,7 +58976,8 @@ impl<'a> AccelerationStructureBuildGeometryInfoKHR<'a> {
     }
 
     /// Sets `p_geometries` and `geometry_count` from the slice length, and nulls `pp_geometries`:
-    /// the arrays are alternatives.
+    /// the arrays are alternatives. Panics when `geometry_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn geometries(mut self, value: &'a [AccelerationStructureGeometryKHR<'a>]) -> Self {
@@ -58844,7 +58988,8 @@ impl<'a> AccelerationStructureBuildGeometryInfoKHR<'a> {
     }
 
     /// Sets `pp_geometries` and `geometry_count` from the slice length, and nulls `p_geometries`:
-    /// the arrays are alternatives.
+    /// the arrays are alternatives. Panics when `geometry_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pp_geometries(
@@ -59931,7 +60076,8 @@ pub struct PipelineLibraryCreateInfoKHR<'a> {
 }
 
 impl<'a> PipelineLibraryCreateInfoKHR<'a> {
-    /// Sets `p_libraries` and `library_count` from the slice length.
+    /// Sets `p_libraries` and `library_count` from the slice length. Panics when `library_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn libraries(mut self, value: &'a [Pipeline]) -> Self {
@@ -61739,6 +61885,7 @@ pub struct WriteDescriptorSetPartitionedAccelerationStructureNV<'a> {
 
 impl<'a> WriteDescriptorSetPartitionedAccelerationStructureNV<'a> {
     /// Sets `p_acceleration_structures` and `acceleration_structure_count` from the slice length.
+    /// Panics when `acceleration_structure_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn acceleration_structures(mut self, value: &'a [DeviceAddress]) -> Self {
@@ -63547,7 +63694,8 @@ impl<'a> CopyBufferInfo2<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [BufferCopy2<'a>]) -> Self {
@@ -63658,7 +63806,8 @@ impl<'a> CopyImageInfo2<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [ImageCopy2<'a>]) -> Self {
@@ -63777,7 +63926,8 @@ impl<'a> BlitImageInfo2<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [ImageBlit2<'a>]) -> Self {
@@ -63904,7 +64054,8 @@ impl<'a> CopyBufferToImageInfo2<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [BufferImageCopy2<'a>]) -> Self {
@@ -64009,7 +64160,8 @@ impl<'a> CopyImageToBufferInfo2<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [BufferImageCopy2<'a>]) -> Self {
@@ -64123,7 +64275,8 @@ impl<'a> ResolveImageInfo2<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [ImageResolve2<'a>]) -> Self {
@@ -65533,7 +65686,8 @@ pub struct MutableDescriptorTypeListEXT<'a> {
 }
 
 impl<'a> MutableDescriptorTypeListEXT<'a> {
-    /// Sets `p_descriptor_types` and `descriptor_type_count` from the slice length.
+    /// Sets `p_descriptor_types` and `descriptor_type_count` from the slice length. Panics when
+    /// `descriptor_type_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn descriptor_types(mut self, value: &'a [DescriptorType]) -> Self {
@@ -65594,7 +65748,8 @@ pub struct MutableDescriptorTypeCreateInfoEXT<'a> {
 
 impl<'a> MutableDescriptorTypeCreateInfoEXT<'a> {
     /// Sets `p_mutable_descriptor_type_lists` and `mutable_descriptor_type_list_count` from the
-    /// slice length.
+    /// slice length. Panics when `mutable_descriptor_type_list_count` cannot hold the length (more
+    /// than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn mutable_descriptor_type_lists(
@@ -65934,7 +66089,8 @@ impl<'a> CustomResolveCreateInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length.
+    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length. Panics
+    /// when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_formats(mut self, value: &'a [Format]) -> Self {
@@ -66301,7 +66457,8 @@ pub struct GeneratedCommandsShaderInfoEXT<'a> {
 }
 
 impl<'a> GeneratedCommandsShaderInfoEXT<'a> {
-    /// Sets `p_shaders` and `shader_count` from the slice length.
+    /// Sets `p_shaders` and `shader_count` from the slice length. Panics when `shader_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn shaders(mut self, value: &'a [ShaderEXT]) -> Self {
@@ -66555,7 +66712,8 @@ pub struct IndirectExecutionSetShaderLayoutInfoEXT<'a> {
 }
 
 impl<'a> IndirectExecutionSetShaderLayoutInfoEXT<'a> {
-    /// Sets `p_set_layouts` and `set_layout_count` from the slice length.
+    /// Sets `p_set_layouts` and `set_layout_count` from the slice length. Panics when
+    /// `set_layout_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn set_layouts(mut self, value: &'a [DescriptorSetLayout]) -> Self {
@@ -66633,6 +66791,8 @@ pub struct IndirectExecutionSetShaderInfoEXT<'a> {
 
 impl<'a> IndirectExecutionSetShaderInfoEXT<'a> {
     /// Sets `p_initial_shaders`, `p_set_layout_infos` and `shader_count` from the slice length.
+    /// Panics when the slices differ in length, or when `shader_count` cannot hold the length (more
+    /// than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn initial_shaders(
@@ -66657,7 +66817,8 @@ impl<'a> IndirectExecutionSetShaderInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_push_constant_ranges` and `push_constant_range_count` from the slice length.
+    /// Sets `p_push_constant_ranges` and `push_constant_range_count` from the slice length. Panics
+    /// when `push_constant_range_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn push_constant_ranges(mut self, value: &'a [PushConstantRange]) -> Self {
@@ -67171,7 +67332,8 @@ impl<'a> IndirectCommandsLayoutCreateInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_tokens` and `token_count` from the slice length.
+    /// Sets `p_tokens` and `token_count` from the slice length. Panics when `token_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn tokens(mut self, value: &'a [IndirectCommandsLayoutTokenEXT<'a>]) -> Self {
@@ -68487,7 +68649,8 @@ pub struct PipelineColorWriteCreateInfoEXT<'a> {
 }
 
 impl<'a> PipelineColorWriteCreateInfoEXT<'a> {
-    /// Sets `p_color_write_enables` and `attachment_count` from the slice length.
+    /// Sets `p_color_write_enables` and `attachment_count` from the slice length. Panics when
+    /// `attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_write_enables(mut self, value: &'a [Bool32]) -> Self {
@@ -69110,7 +69273,8 @@ impl<'a> DependencyInfo<'a> {
         self
     }
 
-    /// Sets `p_memory_barriers` and `memory_barrier_count` from the slice length.
+    /// Sets `p_memory_barriers` and `memory_barrier_count` from the slice length. Panics when
+    /// `memory_barrier_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn memory_barriers(mut self, value: &'a [MemoryBarrier2<'a>]) -> Self {
@@ -69121,6 +69285,7 @@ impl<'a> DependencyInfo<'a> {
     }
 
     /// Sets `p_buffer_memory_barriers` and `buffer_memory_barrier_count` from the slice length.
+    /// Panics when `buffer_memory_barrier_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn buffer_memory_barriers(mut self, value: &'a [BufferMemoryBarrier2<'a>]) -> Self {
@@ -69131,6 +69296,7 @@ impl<'a> DependencyInfo<'a> {
     }
 
     /// Sets `p_image_memory_barriers` and `image_memory_barrier_count` from the slice length.
+    /// Panics when `image_memory_barrier_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn image_memory_barriers(mut self, value: &'a [ImageMemoryBarrier2<'a>]) -> Self {
@@ -69419,7 +69585,8 @@ impl<'a> SubmitInfo2<'a> {
         self
     }
 
-    /// Sets `p_wait_semaphore_infos` and `wait_semaphore_info_count` from the slice length.
+    /// Sets `p_wait_semaphore_infos` and `wait_semaphore_info_count` from the slice length. Panics
+    /// when `wait_semaphore_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn wait_semaphore_infos(mut self, value: &'a [SemaphoreSubmitInfo<'a>]) -> Self {
@@ -69429,7 +69596,8 @@ impl<'a> SubmitInfo2<'a> {
         self
     }
 
-    /// Sets `p_command_buffer_infos` and `command_buffer_info_count` from the slice length.
+    /// Sets `p_command_buffer_infos` and `command_buffer_info_count` from the slice length. Panics
+    /// when `command_buffer_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn command_buffer_infos(mut self, value: &'a [CommandBufferSubmitInfo<'a>]) -> Self {
@@ -69440,6 +69608,7 @@ impl<'a> SubmitInfo2<'a> {
     }
 
     /// Sets `p_signal_semaphore_infos` and `signal_semaphore_info_count` from the slice length.
+    /// Panics when `signal_semaphore_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn signal_semaphore_infos(mut self, value: &'a [SemaphoreSubmitInfo<'a>]) -> Self {
@@ -69886,7 +70055,8 @@ impl<'a> PhysicalDeviceHostImageCopyProperties<'a> {
         self
     }
 
-    /// Sets `p_copy_src_layouts` and `copy_src_layout_count` from the slice length.
+    /// Sets `p_copy_src_layouts` and `copy_src_layout_count` from the slice length. Panics when
+    /// `copy_src_layout_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn copy_src_layouts(mut self, value: &'a mut [ImageLayout]) -> Self {
@@ -69905,7 +70075,8 @@ impl<'a> PhysicalDeviceHostImageCopyProperties<'a> {
         self
     }
 
-    /// Sets `p_copy_dst_layouts` and `copy_dst_layout_count` from the slice length.
+    /// Sets `p_copy_dst_layouts` and `copy_dst_layout_count` from the slice length. Panics when
+    /// `copy_dst_layout_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn copy_dst_layouts(mut self, value: &'a mut [ImageLayout]) -> Self {
@@ -70278,7 +70449,8 @@ impl<'a> CopyMemoryToImageInfo<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [MemoryToImageCopy<'a>]) -> Self {
@@ -70383,7 +70555,8 @@ impl<'a> CopyImageToMemoryInfo<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [ImageToMemoryCopy<'a>]) -> Self {
@@ -70506,7 +70679,8 @@ impl<'a> CopyImageToImageInfo<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [ImageCopy2<'a>]) -> Self {
@@ -75422,7 +75596,8 @@ impl<'a> PipelineRenderingCreateInfo<'a> {
         self
     }
 
-    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length.
+    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length. Panics
+    /// when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_formats(mut self, value: &'a [Format]) -> Self {
@@ -75559,7 +75734,8 @@ impl<'a> RenderingInfo<'a> {
         self
     }
 
-    /// Sets `p_color_attachments` and `color_attachment_count` from the slice length.
+    /// Sets `p_color_attachments` and `color_attachment_count` from the slice length. Panics when
+    /// `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachments(mut self, value: &'a [RenderingAttachmentInfo<'a>]) -> Self {
@@ -76139,7 +76315,8 @@ impl<'a> CommandBufferInheritanceRenderingInfo<'a> {
         self
     }
 
-    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length.
+    /// Sets `p_color_attachment_formats` and `color_attachment_count` from the slice length. Panics
+    /// when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_formats(mut self, value: &'a [Format]) -> Self {
@@ -76253,7 +76430,8 @@ pub struct AttachmentSampleCountInfoAMD<'a> {
 }
 
 impl<'a> AttachmentSampleCountInfoAMD<'a> {
-    /// Sets `p_color_attachment_samples` and `color_attachment_count` from the slice length.
+    /// Sets `p_color_attachment_samples` and `color_attachment_count` from the slice length. Panics
+    /// when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_samples(mut self, value: &'a [SampleCountFlagBits]) -> Self {
@@ -77984,7 +78162,8 @@ pub struct PipelineShaderStageModuleIdentifierCreateInfoEXT<'a> {
 }
 
 impl<'a> PipelineShaderStageModuleIdentifierCreateInfoEXT<'a> {
-    /// Sets `p_identifier` and `identifier_size` from the slice length.
+    /// Sets `p_identifier` and `identifier_size` from the slice length. Panics when
+    /// `identifier_size` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn identifier(mut self, value: &'a [u8]) -> Self {
@@ -78128,6 +78307,7 @@ impl<'a> ImageCompressionControlEXT<'a> {
     }
 
     /// Sets `p_fixed_rate_flags` and `compression_control_plane_count` from the slice length.
+    /// Panics when `compression_control_plane_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn fixed_rate_flags(mut self, value: &'a mut [ImageCompressionFixedRateFlagsEXT]) -> Self {
@@ -78963,7 +79143,8 @@ impl<'a> MicromapBuildInfoEXT<'a> {
     }
 
     /// Sets `p_usage_counts` and `usage_counts_count` from the slice length, and nulls
-    /// `pp_usage_counts`: the arrays are alternatives.
+    /// `pp_usage_counts`: the arrays are alternatives. Panics when `usage_counts_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn usage_counts(mut self, value: &'a [MicromapUsageEXT]) -> Self {
@@ -78974,7 +79155,8 @@ impl<'a> MicromapBuildInfoEXT<'a> {
     }
 
     /// Sets `pp_usage_counts` and `usage_counts_count` from the slice length, and nulls
-    /// `p_usage_counts`: the arrays are alternatives.
+    /// `p_usage_counts`: the arrays are alternatives. Panics when `usage_counts_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pp_usage_counts(mut self, value: &'a [*const MicromapUsageEXT]) -> Self {
@@ -79119,7 +79301,8 @@ impl<'a> AccelerationStructureGeometryMicromapDataKHR<'a> {
     }
 
     /// Sets `p_usage_counts` and `usage_counts_count` from the slice length, and nulls
-    /// `pp_usage_counts`: the arrays are alternatives.
+    /// `pp_usage_counts`: the arrays are alternatives. Panics when `usage_counts_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn usage_counts(mut self, value: &'a [MicromapUsageKHR]) -> Self {
@@ -79130,7 +79313,8 @@ impl<'a> AccelerationStructureGeometryMicromapDataKHR<'a> {
     }
 
     /// Sets `pp_usage_counts` and `usage_counts_count` from the slice length, and nulls
-    /// `p_usage_counts`: the arrays are alternatives.
+    /// `p_usage_counts`: the arrays are alternatives. Panics when `usage_counts_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pp_usage_counts(mut self, value: &'a [*const MicromapUsageKHR]) -> Self {
@@ -80435,7 +80619,8 @@ impl<'a> AccelerationStructureTrianglesOpacityMicromapEXT<'a> {
     }
 
     /// Sets `p_usage_counts` and `usage_counts_count` from the slice length, and nulls
-    /// `pp_usage_counts`: the arrays are alternatives.
+    /// `pp_usage_counts`: the arrays are alternatives. Panics when `usage_counts_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn usage_counts(mut self, value: &'a [MicromapUsageEXT]) -> Self {
@@ -80446,7 +80631,8 @@ impl<'a> AccelerationStructureTrianglesOpacityMicromapEXT<'a> {
     }
 
     /// Sets `pp_usage_counts` and `usage_counts_count` from the slice length, and nulls
-    /// `p_usage_counts`: the arrays are alternatives.
+    /// `p_usage_counts`: the arrays are alternatives. Panics when `usage_counts_count` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn pp_usage_counts(mut self, value: &'a [*const MicromapUsageEXT]) -> Self {
@@ -82903,7 +83089,8 @@ impl<'a> OpticalFlowExecuteInfoNV<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [Rect2D]) -> Self {
@@ -84261,7 +84448,8 @@ impl<'a> DecompressMemoryInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [DecompressMemoryRegionEXT]) -> Self {
@@ -84510,7 +84698,8 @@ impl<'a> FrameBoundaryEXT<'a> {
         self
     }
 
-    /// Sets `p_images` and `image_count` from the slice length.
+    /// Sets `p_images` and `image_count` from the slice length. Panics when `image_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn images(mut self, value: &'a [Image]) -> Self {
@@ -84529,7 +84718,8 @@ impl<'a> FrameBoundaryEXT<'a> {
         self
     }
 
-    /// Sets `p_buffers` and `buffer_count` from the slice length.
+    /// Sets `p_buffers` and `buffer_count` from the slice length. Panics when `buffer_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn buffers(mut self, value: &'a [Buffer]) -> Self {
@@ -85055,7 +85245,8 @@ impl<'a> SurfacePresentModeCompatibilityKHR<'a> {
         self
     }
 
-    /// Sets `p_present_modes` and `present_mode_count` from the slice length.
+    /// Sets `p_present_modes` and `present_mode_count` from the slice length. Panics when
+    /// `present_mode_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn present_modes(mut self, value: &'a mut [PresentModeKHR]) -> Self {
@@ -85204,7 +85395,8 @@ pub struct SwapchainPresentFenceInfoKHR<'a> {
 }
 
 impl<'a> SwapchainPresentFenceInfoKHR<'a> {
-    /// Sets `p_fences` and `swapchain_count` from the slice length.
+    /// Sets `p_fences` and `swapchain_count` from the slice length. Panics when `swapchain_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn fences(mut self, value: &'a [Fence]) -> Self {
@@ -85280,7 +85472,8 @@ pub struct SwapchainPresentModesCreateInfoKHR<'a> {
 }
 
 impl<'a> SwapchainPresentModesCreateInfoKHR<'a> {
-    /// Sets `p_present_modes` and `present_mode_count` from the slice length.
+    /// Sets `p_present_modes` and `present_mode_count` from the slice length. Panics when
+    /// `present_mode_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn present_modes(mut self, value: &'a [PresentModeKHR]) -> Self {
@@ -85360,7 +85553,8 @@ pub struct SwapchainPresentModeInfoKHR<'a> {
 }
 
 impl<'a> SwapchainPresentModeInfoKHR<'a> {
-    /// Sets `p_present_modes` and `swapchain_count` from the slice length.
+    /// Sets `p_present_modes` and `swapchain_count` from the slice length. Panics when
+    /// `swapchain_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn present_modes(mut self, value: &'a [PresentModeKHR]) -> Self {
@@ -85541,7 +85735,8 @@ impl<'a> ReleaseSwapchainImagesInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_image_indices` and `image_index_count` from the slice length.
+    /// Sets `p_image_indices` and `image_index_count` from the slice length. Panics when
+    /// `image_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn image_indices(mut self, value: &'a [u32]) -> Self {
@@ -86210,7 +86405,8 @@ impl<'a> DirectDriverLoadingListLUNARG<'a> {
         self
     }
 
-    /// Sets `p_drivers` and `driver_count` from the slice length.
+    /// Sets `p_drivers` and `driver_count` from the slice length. Panics when `driver_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn drivers(mut self, value: &'a [DirectDriverLoadingInfoLUNARG<'a>]) -> Self {
@@ -86639,6 +86835,7 @@ pub struct MultiviewPerViewRenderAreasRenderPassBeginInfoQCOM<'a> {
 
 impl<'a> MultiviewPerViewRenderAreasRenderPassBeginInfoQCOM<'a> {
     /// Sets `p_per_view_render_areas` and `per_view_render_area_count` from the slice length.
+    /// Panics when `per_view_render_area_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn per_view_render_areas(mut self, value: &'a [Rect2D]) -> Self {
@@ -87165,7 +87362,8 @@ impl<'a> ShaderCreateInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_set_layouts` and `set_layout_count` from the slice length.
+    /// Sets `p_set_layouts` and `set_layout_count` from the slice length. Panics when
+    /// `set_layout_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn set_layouts(mut self, value: &'a [DescriptorSetLayout]) -> Self {
@@ -87184,7 +87382,8 @@ impl<'a> ShaderCreateInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_push_constant_ranges` and `push_constant_range_count` from the slice length.
+    /// Sets `p_push_constant_ranges` and `push_constant_range_count` from the slice length. Panics
+    /// when `push_constant_range_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn push_constant_ranges(mut self, value: &'a [PushConstantRange]) -> Self {
@@ -88555,7 +88754,8 @@ impl<'a> BindDescriptorSetsInfo<'a> {
         self
     }
 
-    /// Sets `p_descriptor_sets` and `descriptor_set_count` from the slice length.
+    /// Sets `p_descriptor_sets` and `descriptor_set_count` from the slice length. Panics when
+    /// `descriptor_set_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn descriptor_sets(mut self, value: &'a [DescriptorSet]) -> Self {
@@ -88574,7 +88774,8 @@ impl<'a> BindDescriptorSetsInfo<'a> {
         self
     }
 
-    /// Sets `p_dynamic_offsets` and `dynamic_offset_count` from the slice length.
+    /// Sets `p_dynamic_offsets` and `dynamic_offset_count` from the slice length. Panics when
+    /// `dynamic_offset_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn dynamic_offsets(mut self, value: &'a [u32]) -> Self {
@@ -88694,7 +88895,8 @@ impl<'a> PushConstantsInfo<'a> {
         self
     }
 
-    /// Sets `p_values` and `size` from the slice length in bytes.
+    /// Sets `p_values` and `size` from the slice length in bytes. Panics when `size` cannot hold
+    /// the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn values<T: crate::Plain>(mut self, value: &'a [T]) -> Self {
@@ -88808,7 +89010,8 @@ impl<'a> PushDescriptorSetInfo<'a> {
         self
     }
 
-    /// Sets `p_descriptor_writes` and `descriptor_write_count` from the slice length.
+    /// Sets `p_descriptor_writes` and `descriptor_write_count` from the slice length. Panics when
+    /// `descriptor_write_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn descriptor_writes(mut self, value: &'a [WriteDescriptorSet<'a>]) -> Self {
@@ -89030,7 +89233,8 @@ impl<'a> SetDescriptorBufferOffsetsInfoEXT<'a> {
         self
     }
 
-    /// Sets `p_buffer_indices`, `p_offsets` and `set_count` from the slice length.
+    /// Sets `p_buffer_indices`, `p_offsets` and `set_count` from the slice length. Panics when the
+    /// slices differ in length, or when `set_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn buffer_indices(mut self, buffer_indices: &'a [u32], offsets: &'a [DeviceSize]) -> Self {
@@ -90389,7 +90593,8 @@ impl<'a> GetLatencyMarkerInfoNV<'a> {
         self
     }
 
-    /// Sets `p_timings` and `timing_count` from the slice length.
+    /// Sets `p_timings` and `timing_count` from the slice length. Panics when `timing_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn timings(mut self, value: &'a mut [LatencyTimingsFrameReportNV<'_>]) -> Self {
@@ -90778,7 +90983,8 @@ impl<'a> LatencySurfaceCapabilitiesNV<'a> {
         self
     }
 
-    /// Sets `p_present_modes` and `present_mode_count` from the slice length.
+    /// Sets `p_present_modes` and `present_mode_count` from the slice length. Panics when
+    /// `present_mode_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn present_modes(mut self, value: &'a mut [PresentModeKHR]) -> Self {
@@ -91465,7 +91671,8 @@ pub struct RenderPassStripeBeginInfoARM<'a> {
 }
 
 impl<'a> RenderPassStripeBeginInfoARM<'a> {
-    /// Sets `p_stripe_infos` and `stripe_info_count` from the slice length.
+    /// Sets `p_stripe_infos` and `stripe_info_count` from the slice length. Panics when
+    /// `stripe_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stripe_infos(mut self, value: &'a [RenderPassStripeInfoARM<'a>]) -> Self {
@@ -91543,6 +91750,7 @@ pub struct RenderPassStripeSubmitInfoARM<'a> {
 
 impl<'a> RenderPassStripeSubmitInfoARM<'a> {
     /// Sets `p_stripe_semaphore_infos` and `stripe_semaphore_info_count` from the slice length.
+    /// Panics when `stripe_semaphore_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn stripe_semaphore_infos(mut self, value: &'a [SemaphoreSubmitInfo<'a>]) -> Self {
@@ -92045,6 +92253,7 @@ pub struct RenderingAttachmentLocationInfo<'a> {
 
 impl<'a> RenderingAttachmentLocationInfo<'a> {
     /// Sets `p_color_attachment_locations` and `color_attachment_count` from the slice length.
+    /// Panics when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_locations(mut self, value: &'a [u32]) -> Self {
@@ -92135,6 +92344,7 @@ impl<'a> RenderingInputAttachmentIndexInfo<'a> {
     }
 
     /// Sets `p_color_attachment_input_indices` and `color_attachment_count` from the slice length.
+    /// Panics when `color_attachment_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn color_attachment_input_indices(mut self, value: &'a [u32]) -> Self {
@@ -95831,7 +96041,9 @@ impl<'a> TensorDescriptionARM<'a> {
         self
     }
 
-    /// Sets `p_dimensions`, `p_strides` and `dimension_count` from the slice length.
+    /// Sets `p_dimensions`, `p_strides` and `dimension_count` from the slice length. Panics when
+    /// the slices differ in length, or when `dimension_count` cannot hold the length (more than
+    /// `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn dimensions(mut self, dimensions: &'a [i64], strides: Option<&'a [i64]>) -> Self {
@@ -95956,7 +96168,8 @@ impl<'a> TensorCreateInfoARM<'a> {
         self
     }
 
-    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length.
+    /// Sets `p_queue_family_indices` and `queue_family_index_count` from the slice length. Panics
+    /// when `queue_family_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn queue_family_indices(mut self, value: &'a [u32]) -> Self {
@@ -96279,7 +96492,8 @@ pub struct WriteDescriptorSetTensorARM<'a> {
 }
 
 impl<'a> WriteDescriptorSetTensorARM<'a> {
-    /// Sets `p_tensor_views` and `tensor_view_count` from the slice length.
+    /// Sets `p_tensor_views` and `tensor_view_count` from the slice length. Panics when
+    /// `tensor_view_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn tensor_views(mut self, value: &'a [TensorViewARM]) -> Self {
@@ -96679,6 +96893,7 @@ pub struct TensorDependencyInfoARM<'a> {
 
 impl<'a> TensorDependencyInfoARM<'a> {
     /// Sets `p_tensor_memory_barriers` and `tensor_memory_barrier_count` from the slice length.
+    /// Panics when `tensor_memory_barrier_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn tensor_memory_barriers(mut self, value: &'a [TensorMemoryBarrierARM<'a>]) -> Self {
@@ -96960,7 +97175,8 @@ impl<'a> CopyTensorInfoARM<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [TensorCopyARM<'a>]) -> Self {
@@ -97052,6 +97268,8 @@ impl<'a> TensorCopyARM<'a> {
 
     /// Sets `p_src_offset`, `p_dst_offset`, `p_extent` (`None` for an array not given) and
     /// `dimension_count` to their common length, 0 when none is given: the arrays are parallel.
+    /// Panics when the slices differ in length, or when `dimension_count` cannot hold the length
+    /// (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn src_offset(
@@ -97567,7 +97785,8 @@ pub struct FrameBoundaryTensorsARM<'a> {
 }
 
 impl<'a> FrameBoundaryTensorsARM<'a> {
-    /// Sets `p_tensors` and `tensor_count` from the slice length.
+    /// Sets `p_tensors` and `tensor_count` from the slice length. Panics when `tensor_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn tensors(mut self, value: &'a [TensorARM]) -> Self {
@@ -98479,7 +98698,8 @@ impl<'a> DataGraphPipelineCreateInfoARM<'a> {
         self
     }
 
-    /// Sets `p_resource_infos` and `resource_info_count` from the slice length.
+    /// Sets `p_resource_infos` and `resource_info_count` from the slice length. Panics when
+    /// `resource_info_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn resource_infos(mut self, value: &'a [DataGraphPipelineResourceInfoARM<'a>]) -> Self {
@@ -98601,7 +98821,8 @@ impl<'a> DataGraphPipelineShaderModuleCreateInfoARM<'a> {
         self
     }
 
-    /// Sets `p_constants` and `constant_count` from the slice length.
+    /// Sets `p_constants` and `constant_count` from the slice length. Panics when `constant_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn constants(mut self, value: &'a [DataGraphPipelineConstantARM<'a>]) -> Self {
@@ -99248,7 +99469,8 @@ pub struct DataGraphPipelineIdentifierCreateInfoARM<'a> {
 }
 
 impl<'a> DataGraphPipelineIdentifierCreateInfoARM<'a> {
-    /// Sets `p_identifier` and `identifier_size` from the slice length.
+    /// Sets `p_identifier` and `identifier_size` from the slice length. Panics when
+    /// `identifier_size` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn identifier(mut self, value: &'a [u8]) -> Self {
@@ -99721,7 +99943,8 @@ pub struct DataGraphProcessingEngineCreateInfoARM<'a> {
 }
 
 impl<'a> DataGraphProcessingEngineCreateInfoARM<'a> {
-    /// Sets `p_processing_engines` and `processing_engine_count` from the slice length.
+    /// Sets `p_processing_engines` and `processing_engine_count` from the slice length. Panics when
+    /// `processing_engine_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn processing_engines(
@@ -100602,7 +100825,8 @@ pub struct RenderPassPerformanceCountersByRegionBeginInfoARM<'a> {
 }
 
 impl<'a> RenderPassPerformanceCountersByRegionBeginInfoARM<'a> {
-    /// Sets `p_counter_addresses` and `counter_address_count` from the slice length.
+    /// Sets `p_counter_addresses` and `counter_address_count` from the slice length. Panics when
+    /// `counter_address_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn counter_addresses(mut self, value: &'a [DeviceAddress]) -> Self {
@@ -100619,7 +100843,8 @@ impl<'a> RenderPassPerformanceCountersByRegionBeginInfoARM<'a> {
         self
     }
 
-    /// Sets `p_counter_indices` and `counter_index_count` from the slice length.
+    /// Sets `p_counter_indices` and `counter_index_count` from the slice length. Panics when
+    /// `counter_index_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn counter_indices(mut self, value: &'a mut [u32]) -> Self {
@@ -102567,7 +102792,8 @@ pub struct ShaderDescriptorSetAndBindingMappingInfoEXT<'a> {
 }
 
 impl<'a> ShaderDescriptorSetAndBindingMappingInfoEXT<'a> {
-    /// Sets `p_mappings` and `mapping_count` from the slice length.
+    /// Sets `p_mappings` and `mapping_count` from the slice length. Panics when `mapping_count`
+    /// cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn mappings(mut self, value: &'a [DescriptorSetAndBindingMappingEXT<'a>]) -> Self {
@@ -103915,7 +104141,8 @@ pub struct CopyDeviceMemoryInfoKHR<'a> {
 }
 
 impl<'a> CopyDeviceMemoryInfoKHR<'a> {
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [DeviceMemoryCopyKHR<'a>]) -> Self {
@@ -104147,7 +104374,8 @@ impl<'a> CopyDeviceMemoryImageInfoKHR<'a> {
         self
     }
 
-    /// Sets `p_regions` and `region_count` from the slice length.
+    /// Sets `p_regions` and `region_count` from the slice length. Panics when `region_count` cannot
+    /// hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn regions(mut self, value: &'a [DeviceMemoryImageCopyKHR<'a>]) -> Self {
@@ -104222,6 +104450,7 @@ pub struct MemoryRangeBarriersInfoKHR<'a> {
 
 impl<'a> MemoryRangeBarriersInfoKHR<'a> {
     /// Sets `p_memory_range_barriers` and `memory_range_barrier_count` from the slice length.
+    /// Panics when `memory_range_barrier_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn memory_range_barriers(mut self, value: &'a [MemoryRangeBarrierKHR<'a>]) -> Self {
@@ -106075,7 +106304,8 @@ impl<'a> DataGraphPipelineSingleNodeCreateInfoARM<'a> {
         self
     }
 
-    /// Sets `p_connections` and `connection_count` from the slice length.
+    /// Sets `p_connections` and `connection_count` from the slice length. Panics when
+    /// `connection_count` cannot hold the length (more than `u32::MAX`).
     #[inline]
     #[track_caller]
     pub fn connections(

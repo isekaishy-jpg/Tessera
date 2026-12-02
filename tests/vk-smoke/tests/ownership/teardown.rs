@@ -5,6 +5,7 @@ use super::mock::{
     MissingCommand, instance, owned_device, owned_device_with, unowned_instance, with_device,
 };
 use super::{EVENTS, Script, TEARDOWN, events, reset, script};
+use tessera_vk::Instance;
 use tessera_vk::vk;
 use tessera_vk_smoke::frame::Frame;
 use tessera_vk_smoke::owned::OwnedInstance;
@@ -152,7 +153,7 @@ fn instance_teardown_requires_dispatch_for_its_owned_handles() {
         if !destroy_messenger {
             table.destroy_debug_utils_messenger_ext = None;
         }
-        let instance = tessera_vk::Instance::from_parts(mock.handle(), table);
+        let instance = Instance::from_parts(mock.handle(), table);
         // SAFETY: this is the sole owner of the mock handles and their static dispatch.
         let mut owner = unsafe { OwnedInstance::new(instance) };
         if messenger {

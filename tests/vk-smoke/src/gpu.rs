@@ -4,7 +4,8 @@
 use crate::failure::{Context, Outcome, fail};
 use crate::owned::{OwnedDevice, OwnedInstance};
 use crate::text;
-use tessera_vk::{ApiVersion, fixed_str, vk};
+use tessera_vk::vk;
+use tessera_vk::{ApiVersion, fixed_str};
 
 /// A physical device of an instance, with what the smoke test needs of it. It is built by
 /// [`pick`], which checks every requirement, or by the vouching [`Gpu::new`].

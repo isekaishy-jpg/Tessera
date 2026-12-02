@@ -1,12 +1,10 @@
 //! Sandboxed Luau modules operating on explicitly selected Tessera entities and columns.
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Duration,
-};
 
-pub use mlua::{Error, Result};
-use mlua::{Function, Lua, LuaOptions, Table, chunk::ChunkMode};
+use mlua::chunk::ChunkMode;
+use mlua::{Function, Lua, LuaOptions, Table};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
 use tessera_ecs::{Entity, World};
 
 mod access;
@@ -14,12 +12,23 @@ mod bulk;
 mod deadline;
 mod environment;
 mod kernel;
-pub use bulk::{Column, Detached, Field, PackedField};
-pub use kernel::Kernel;
 mod records;
 mod scene;
 mod values;
+
+pub use bulk::{Column, Detached, Field, PackedField};
+pub use kernel::Kernel;
+pub use mlua::{Error, Result};
 pub use scene::Scene;
+
+/// Longest module source, in bytes. A smaller heap limit lowers it to the heap limit.
+pub const MAX_SOURCE_BYTES: usize = 1 << 20;
+
+/// Default VM heap limit, in bytes.
+const DEFAULT_MEMORY_BYTES: usize = 64 << 20;
+
+/// Default deadline of a module evaluation or complete host invocation.
+const DEFAULT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Execution strategy for a source module.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
@@ -57,8 +66,8 @@ pub struct ScriptLimits {
 impl Default for ScriptLimits {
     fn default() -> Self {
         Self {
-            memory_bytes: 64 << 20,
-            timeout: Duration::from_millis(250),
+            memory_bytes: DEFAULT_MEMORY_BYTES,
+            timeout: DEFAULT_TIMEOUT,
         }
     }
 }
@@ -82,11 +91,12 @@ pub struct Script {
 }
 
 impl Script {
-    /// Compile up to 1 MiB of text and evaluate a module returning a table of named functions.
+    /// Compile up to [`MAX_SOURCE_BYTES`] of text and evaluate a module returning a table of named
+    /// functions.
     pub fn new(source: &str, execution: Execution, limits: ScriptLimits) -> Result<Self> {
         if limits.timeout.is_zero()
             || limits.memory_bytes == 0
-            || source.len() > limits.memory_bytes.min(1 << 20)
+            || source.len() > limits.memory_bytes.min(MAX_SOURCE_BYTES)
         {
             return Err(Error::runtime("invalid script limits or oversized source"));
         }

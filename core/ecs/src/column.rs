@@ -1,9 +1,9 @@
 //! Type-erased contiguous columns and row mutation tracking.
 
 use crate::Tick;
-use std::any::Any;
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::ops::{Deref, DerefMut};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::NonNull;
 
 /// Erased location of a pinned component allocation, captured before a schedule batch starts.
@@ -69,6 +69,7 @@ impl BufferPtr {
 
 // SAFETY: constructors admit only Send + Sync values. Dereference still requires a pinned grant.
 unsafe impl Send for BufferPtr {}
+
 // SAFETY: sharing a descriptor cannot grant access to the underlying elements.
 unsafe impl Sync for BufferPtr {}
 
@@ -79,38 +80,55 @@ pub(crate) type Owned = Box<dyn Any + Send + Sync>;
 pub(crate) trait Values: Any + Send + Sync {
     /// Capture the current initialized allocation for a structurally pinned read-only batch.
     fn read_buffer(&self) -> BufferPtr;
+
     /// Capture the current allocation before an exclusive batch partition.
     fn write_buffer(&mut self) -> BufferPtr;
+
     /// Whether clearing this column could invoke a user destructor.
     fn needs_drop(&self) -> bool;
+
     /// Drop all rows while retaining the allocation.
     fn clear_rows(&mut self);
+
     /// Construct an empty vector for allocating an independent sparse store.
     fn empty(&self) -> Box<dyn Values>;
+
     /// Clone the complete column, preserving row order.
     fn copy(&self) -> Box<dyn Values>;
+
     /// Clone one value while its source is still intact.
     fn clone_at(&self, row: usize) -> Owned;
+
     /// Append a clone of one row to another vector for this descriptor.
     fn clone_to(&self, row: usize, target: &mut dyn Values);
+
     /// Exchange one row with a row of another vector for this descriptor.
     fn swap_with(&mut self, row: usize, other: &mut dyn Values, other_row: usize);
+
     /// Swap a value with its owned row image without allocating another box.
     fn swap_owned(&mut self, row: usize, value: &mut Owned);
+
     /// Append an owned value originally cloned or taken from this descriptor.
     fn push_owned(&mut self, value: Owned);
+
     /// Move one element directly into another vector for this descriptor.
     fn transfer(&mut self, row: usize, other: &mut dyn Values);
+
     /// Move the complete initialized column, taking its allocation when the target is empty.
     fn append_to(&mut self, target: &mut dyn Values);
+
     /// Detach the complete initialized allocation so its values can be dropped after publication.
     fn detach_all(&mut self) -> Box<dyn Values>;
+
     /// Detach one element without running its destructor.
     fn take(&mut self, row: usize) -> Owned;
+
     /// Swap-remove one element and drop it in place, without boxing it.
     fn discard(&mut self, row: usize);
+
     /// Reserve space for additional rows.
     fn reserve_rows(&mut self, count: usize);
+
     /// Release surplus capacity.
     fn trim(&mut self, spare: usize);
 }
@@ -119,38 +137,48 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
     fn read_buffer(&self) -> BufferPtr {
         BufferPtr::read(self)
     }
+
     fn write_buffer(&mut self) -> BufferPtr {
         BufferPtr::write(self)
     }
+
     fn needs_drop(&self) -> bool {
         std::mem::needs_drop::<T>()
     }
+
     fn clear_rows(&mut self) {
         self.clear();
     }
+
     fn empty(&self) -> Box<dyn Values> {
         Box::new(Vec::<T>::new())
     }
+
     fn copy(&self) -> Box<dyn Values> {
         Box::new(self.clone())
     }
+
     fn clone_at(&self, row: usize) -> Owned {
         Box::new(self[row].clone())
     }
+
     fn clone_to(&self, row: usize, target: &mut dyn Values) {
         let target = (target as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
         target.push(self[row].clone());
     }
+
     fn swap_with(&mut self, row: usize, other: &mut dyn Values, other_row: usize) {
         let other = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
         std::mem::swap(&mut self[row], &mut other[other_row]);
     }
+
     fn swap_owned(&mut self, row: usize, value: &mut Owned) {
         std::mem::swap(
             &mut self[row],
             value.downcast_mut::<T>().expect("matching descriptor"),
         );
     }
+
     fn push_owned(&mut self, value: Owned) {
         self.push(
             *value
@@ -158,16 +186,20 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
                 .expect("matching component descriptor"),
         );
     }
+
     fn transfer(&mut self, row: usize, other: &mut dyn Values) {
         let target = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
         target.push(self.swap_remove(row));
     }
+
     fn take(&mut self, row: usize) -> Owned {
         Box::new(self.swap_remove(row))
     }
+
     fn discard(&mut self, row: usize) {
         self.swap_remove(row);
     }
+
     fn append_to(&mut self, other: &mut dyn Values) {
         let target = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();
         if target.is_empty() {
@@ -176,12 +208,15 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
             target.append(self);
         }
     }
+
     fn detach_all(&mut self) -> Box<dyn Values> {
         Box::new(std::mem::take(self))
     }
+
     fn reserve_rows(&mut self, count: usize) {
         self.reserve(count);
     }
+
     fn trim(&mut self, spare: usize) {
         self.shrink_to(self.len().saturating_add(spare));
     }
@@ -201,6 +236,7 @@ impl Stamps {
     pub(crate) fn uniform(&self) -> Option<Tick> {
         self.rows.is_empty().then_some(self.base)
     }
+
     /// Append one uniform timestamp range without materializing a uniform column.
     fn append(&mut self, len: usize, count: usize, tick: Tick) {
         if len == 0 {
@@ -215,16 +251,19 @@ impl Stamps {
         }
         self.rows.resize(len + count, tick);
     }
+
     /// All live rows were written at the same tick.
     pub(crate) fn fill(&mut self, tick: Tick) {
         self.base = tick;
         self.rows.clear();
     }
+
     /// Materialize writable row stamps before a query splits the column into chunks.
     pub(crate) fn rows_mut(&mut self, len: usize) -> &mut [Tick] {
         self.rows.resize(len, self.base);
         &mut self.rows
     }
+
     /// Visit matching rows of a uniform run or its explicit per-row tick vector.
     #[inline]
     pub(crate) fn each_newer(
@@ -247,6 +286,7 @@ impl Stamps {
             }
         }
     }
+
     /// Look up an existing row.
     #[inline]
     pub(crate) fn at(&self, row: usize) -> Tick {
@@ -324,6 +364,7 @@ impl Changes {
         }
         self.latest = now;
     }
+
     /// Append timestamps when adding or migrating a value.
     #[inline]
     pub(crate) fn push(&mut self, len: usize, written: Tick, added: Tick, now: Tick) {
@@ -403,15 +444,16 @@ enum Tracking<'a> {
 impl<'a, T: ?Sized> Mut<'a, T> {
     /// A checked write advances the tick only if it succeeds or unwinds while changing a value.
     pub(crate) fn try_update(&mut self, update: impl FnOnce(&mut T) -> bool) -> bool {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| update(self.value)));
+        let result = catch_unwind(AssertUnwindSafe(|| update(self.value)));
         match result {
             Ok(false) => false,
             result => {
                 let _ = self.deref_mut();
-                result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                result.unwrap_or_else(|panic| resume_unwind(panic))
             }
         }
     }
+
     /// Attach a tracking guard to one value.
     pub(crate) fn new(
         value: &'a mut T,
@@ -439,6 +481,7 @@ impl<'a, T: ?Sized> Mut<'a, T> {
 
 impl<T: ?Sized> Deref for Mut<'_, T> {
     type Target = T;
+
     fn deref(&self) -> &T {
         self.value
     }

@@ -15,12 +15,16 @@ pub struct RunFlags(u8);
 impl RunFlags {
     /// Simulation is paused.
     pub const PAUSED: Self = Self(1);
+
     /// Editor execution.
     pub const EDITOR: Self = Self(2);
+
     /// Server execution.
     pub const SERVER: Self = Self(4);
+
     /// Client execution.
     pub const CLIENT: Self = Self(8);
+
     /// Execution without a display.
     pub const HEADLESS: Self = Self(16);
 

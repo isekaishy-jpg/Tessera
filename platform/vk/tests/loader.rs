@@ -5,19 +5,24 @@
 
 #![cfg(windows)]
 
-use std::path::{Path, PathBuf};
-use std::process::{self, Command};
-use std::{env, fs};
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 use tessera_vk::{Entry, LoadError, system_library};
 
 /// Set in the child's environment: it runs beside planted libraries.
 const CHILD: &str = "TESSERA_VK_LOADER_CHILD";
+
 /// A library name System32 does not hold.
 const ABSENT: &str = "tessera-absent-1.dll";
+
 /// `ERROR_MOD_NOT_FOUND`.
 const MOD_NOT_FOUND: u32 = 126;
+
 /// `ERROR_BAD_EXE_FORMAT`: what loading a planted garbage file reports.
 const BAD_EXE_FORMAT: u32 = 193;
+
 /// The libraries planted beside the child and in its working directory.
 const PLANTED: [&str; 2] = ["vulkan-1.dll", ABSENT];
 
@@ -41,7 +46,7 @@ fn only_bare_file_names_are_loaded() {
 
 #[test]
 fn a_system_library_loads_and_resolves_symbols() {
-    // SAFETY: kernel32 is loaded in every process already; nothing new initialises.
+    // SAFETY: kernel32 is loaded in every process already; nothing new initializes.
     let kernel32 = unsafe { system_library("kernel32.dll") }.expect("System32 holds kernel32");
     assert!(kernel32.symbol(c"GetProcAddress").is_some());
     assert!(kernel32.symbol(c"TesseraNoSuchExport").is_none());
@@ -75,7 +80,7 @@ fn planted_libraries_are_never_loaded() {
             code: MOD_NOT_FOUND
         })
     );
-    // SAFETY: only the system's Vulkan runtime may initialise, which the test accepts.
+    // SAFETY: only the system's Vulkan runtime may initialize, which the test accepts.
     if let Err(e) = unsafe { Entry::load() } {
         assert_ne!(
             e,
@@ -84,15 +89,6 @@ fn planted_libraries_are_never_loaded() {
             },
             "a planted vulkan-1.dll was selected"
         );
-    }
-}
-
-/// A temporary directory, removed when dropped (also when the test panics).
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -106,9 +102,12 @@ fn plant(dir: &Path) {
 
 #[test]
 fn a_child_beside_planted_libraries_ignores_them() {
-    let root = TempDir(env::temp_dir().join(format!("tessera-vk-loader-{}", process::id())));
-    let bin = root.0.join("bin");
-    let work = root.0.join("work");
+    let root = tempfile::Builder::new()
+        .prefix("tessera-vk-loader-")
+        .tempdir()
+        .expect("the test directory is created");
+    let bin = root.path().join("bin");
+    let work = root.path().join("work");
     plant(&bin);
     plant(&work);
     let child = bin.join("loader-child.exe");

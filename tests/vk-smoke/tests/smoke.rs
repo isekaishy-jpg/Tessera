@@ -7,8 +7,9 @@
 //! settings file or working-directory file from outside the test reaches the layer. What the
 //! test cannot remove (per-user configuration) is caught by the program's probe step.
 
+use std::env;
+use std::fs;
 use std::process::Command;
-use std::{env, fs};
 
 /// The start of each `ok` line, in run order.
 const STEPS: [&str; 12] = [

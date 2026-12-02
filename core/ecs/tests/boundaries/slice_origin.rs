@@ -7,10 +7,12 @@ use crate::{Component, Entity, QueryData, World};
 
 #[derive(Clone)]
 struct Number(u32);
+
 impl Component for Number {}
 
 #[derive(Clone)]
 struct Weight(u32);
+
 impl Component for Weight {}
 
 /// A world whose ten rows share one table, its table index and both descriptor indices.

@@ -1,14 +1,21 @@
 //! Build the guest environment before any module text is compiled.
-use mlua::{Lua, Result, StdLib, Table, Value, chunk::Compiler};
 
 use crate::deadline::Watchdog;
+use mlua::chunk::Compiler;
+use mlua::{Lua, Result, StdLib, Table, Value};
 
 #[cfg(test)]
+#[path = "../tests/boundaries/environment.rs"]
 mod tests;
+
+/// Luau's highest optimization level, which adds optimizations that harm debuggability, such as
+/// inlining, to the default level.
+const OPTIMIZATION_LEVEL: u8 = 2;
 
 /// Base functions and constants available in each module.
 const GLOBALS: &str = "assert error ipairs next pairs pcall rawequal rawlen select tonumber \
          tostring type typeof unpack xpcall _VERSION";
+
 /// Approved members of each shared library in the pinned Luau runtime.
 const LIBRARIES: &[(&str, &str)] = &[
     (
@@ -110,7 +117,7 @@ pub(super) fn configure(lua: &Lua, watchdog: &Watchdog) -> Result<Compiler> {
     lua.sandbox(true)?;
     // Luau can inline a builtin independently of the value in the global table.
     Ok(Compiler::new()
-        .set_optimization_level(2)
+        .set_optimization_level(OPTIMIZATION_LEVEL)
         .set_disabled_builtins(disabled))
 }
 

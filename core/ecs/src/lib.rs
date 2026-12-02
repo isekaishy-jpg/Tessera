@@ -88,15 +88,11 @@ pub use world::relation::{
     CascadeLevel, CascadeLevels, ChildOf, Cleanup, InstanceOf, Related, Relation, Target, Targets,
 };
 pub use world::{
-    Added, Bundle, Changed, CloneError, ComponentKey, Disabled, DynamicBundle, DynamicSpawner,
-    Enabled, Has, History, HistoryError, IncludeDisabled, Inherit, InheritedSlice, LoadOptions,
-    Lookup, Merge, On, Or, Prefab, Query, QueryAccess, QueryData, QueryError, QueryFilter,
-    QueryState, RestoreReport, SliceMut, SliceOrigin, SliceRef, Up, With, Without, World,
-    WorldCounters,
+    Added, Bundle, Changed, CloneError, Commands, ComponentKey, ComponentStats, Disabled,
+    DynamicBundle, DynamicSpawner, Enabled, EventReader, EventWriter, FixedStep, FrameAlloc, Has,
+    History, HistoryError, IncludeDisabled, Inherit, InheritedSlice, IntoSystem, LoadOptions,
+    Local, Lookup, Merge, On, Or, Prefab, Query, QueryAccess, QueryData, QueryError, QueryFilter,
+    QueryState, RemovedComponents, Res, ResMut, RestoreReport, RunFlags, Schedule, ScheduleError,
+    Signals, SliceMut, SliceOrigin, SliceRef, State, StateMachine, StepCount, SystemTiming,
+    TableStats, Up, With, Without, World, WorldCounters, WorldRef, WorldStats, in_state,
 };
-pub use world::{
-    Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,
-    RemovedComponents, Res, ResMut, RunFlags, Schedule, ScheduleError, Signals, State,
-    StateMachine, StepCount, SystemTiming, WorldRef, in_state,
-};
-pub use world::{ComponentStats, TableStats, WorldStats};

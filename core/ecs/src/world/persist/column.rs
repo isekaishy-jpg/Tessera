@@ -1,12 +1,17 @@
 //! Concrete values remain typed from decoding through final-world publication.
-use super::{Codec, Pending};
-use crate::reflect::{Decoder, Encoder, Result, error};
+
+use super::{Codec, DENSE_TAG, Pending, RESOURCE_TAG, ResourceMap, SPARSE_TAG, TOGGLE_TAG};
+use crate::reflect::{Decoder, Encoder, Result, VariantAliases, error};
 use crate::{Component, Entity, Reflect, Schema, Storage, Uid, World};
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 
+/// Most rows reserved before decoding. A larger untrusted count grows as rows decode.
+const MAX_RESERVED_ROWS: usize = 4096;
+
 /// Component values in ascending entity-directory order.
 struct Column<T>(Vec<(usize, T)>);
+
 impl<T: Component> Pending for Column<T> {
     fn shapes(&mut self, world: &mut World, shapes: &mut [u32]) {
         if T::STORAGE != Storage::Dense {
@@ -27,6 +32,7 @@ impl<T: Component> Pending for Column<T> {
             shapes[i] = to;
         }
     }
+
     fn publish(
         self: Box<Self>,
         w: &mut World,
@@ -44,12 +50,12 @@ impl<T: Component> Pending for Column<T> {
 /// Bind the generic functions for one stored type.
 pub(super) fn component<T: Reflect + Component>(
     schema: Arc<Schema>,
-    aliases: crate::reflect::VariantAliases,
+    aliases: VariantAliases,
 ) -> Codec {
     let tag = match T::STORAGE {
-        Storage::Dense => 0,
-        Storage::Sparse => 1,
-        Storage::Toggle => 2,
+        Storage::Dense => DENSE_TAG,
+        Storage::Sparse => SPARSE_TAG,
+        Storage::Toggle => TOGGLE_TAG,
     };
     Codec {
         resource_map: None,
@@ -78,6 +84,7 @@ fn save_column<T: Reflect + Component>(
     }
     Ok(count)
 }
+
 /// Decode each row exactly once; malformed ordinals cannot overwrite a staged value.
 fn stage_column<T: Reflect + Component>(
     n: usize,
@@ -87,7 +94,7 @@ fn stage_column<T: Reflect + Component>(
     if records > n || records > input.bytes.len() / 4 {
         return Err(error("invalid column length"));
     }
-    let mut entries = Vec::with_capacity(records.min(4096));
+    let mut entries = Vec::with_capacity(records.min(MAX_RESERVED_ROWS));
     let mut previous = None;
     for _ in 0..records {
         let i = input.count()?;
@@ -102,6 +109,7 @@ fn stage_column<T: Reflect + Component>(
 
 /// A decoded singleton with a known destination type.
 struct Singleton<T>(T);
+
 impl<T: Reflect> Pending for Singleton<T> {
     fn publish(
         self: Box<Self>,
@@ -112,16 +120,17 @@ impl<T: Reflect> Pending for Singleton<T> {
         w.resources.insert(TypeId::of::<T>(), Box::new(self.0))
     }
 }
+
 /// Bind a singleton using the same logical value schema as a component.
 pub(super) fn resource<T: Reflect>() -> Codec {
     let (schema, refs, aliases) = Schema::planned::<T>();
-    let resource_map = refs.contains::<T>().then(|| -> super::ResourceMap {
+    let resource_map = refs.contains::<T>().then(|| -> ResourceMap {
         Arc::new(move |v, map| v.downcast_mut::<T>().unwrap().remap_with(&refs.bind(map)))
     });
     Codec {
         resource_map,
         ty: TypeId::of::<T>(),
-        tag: 3,
+        tag: RESOURCE_TAG,
         schema: Arc::new(schema),
         aliases,
         save: |w, _, out| match w.resource::<T>() {

@@ -1,10 +1,18 @@
 //! Checked collection projections, schema evolution and deterministic map ordering.
+
 use super::{
-    Decoder, Encoder, EntityMapper, Kind, PathStep, Reflect, Result, SchemaBuilder, error,
+    Decoder, Encoder, EntityMapper, Kind, NativeField, PathStep, Reflect, Result, SchemaBuilder,
+    error,
 };
 use crate::Entity;
+use smallvec::SmallVec;
+use std::collections::btree_map;
+use std::collections::hash_map;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash};
+
+/// Most elements reserved before decoding. A larger untrusted count grows as elements decode.
+const MAX_RESERVED: usize = 1024;
 
 /// Index a sequence without permitting object paths to bypass its actual length.
 macro_rules! sequence_access {
@@ -15,15 +23,18 @@ macro_rules! sequence_access {
             };
             self.get(*i).map(|v| v as &dyn Reflect)
         }
+
         fn child_mut(&mut self, step: &PathStep) -> Option<&mut dyn Reflect> {
             let PathStep::Index(i) = step else {
                 return None;
             };
             self.get_mut(*i).map(|v| v as &mut dyn Reflect)
         }
+
         fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
             EntityMapper::apply(self, map)
         }
+
         fn remap_with(&mut self, mapper: &EntityMapper<'_>) -> Result<()> {
             if mapper.contains::<T>() {
                 for item in self {
@@ -34,10 +45,12 @@ macro_rules! sequence_access {
         }
     };
 }
+
 impl<T: Reflect> Reflect for Vec<T> {
     fn describe(b: &mut SchemaBuilder) -> Kind {
         Kind::List(b.node::<T>())
     }
+
     fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
         out.count(self.len())?;
         for v in self {
@@ -45,21 +58,25 @@ impl<T: Reflect> Reflect for Vec<T> {
         }
         Ok(())
     }
+
     fn decode(input: &mut Decoder<'_, '_>, node: usize) -> Result<Self> {
         let (n, child) = input.sequence(node)?;
-        let mut v = Vec::with_capacity(n.min(1024));
+        let mut v = Vec::with_capacity(n.min(MAX_RESERVED));
         for _ in 0..n {
             v.push(input.element(child)?);
         }
         Ok(v)
     }
+
     fn missing() -> Result<Self> {
         Ok(Vec::new())
     }
+
     sequence_access!();
 }
+
 impl<T: Reflect, const N: usize> Reflect for [T; N] {
-    fn native_field(path: &[PathStep]) -> Option<super::NativeField> {
+    fn native_field(path: &[PathStep]) -> Option<NativeField> {
         let (PathStep::Index(i), tail) = path.split_first()? else {
             return None;
         };
@@ -70,18 +87,21 @@ impl<T: Reflect, const N: usize> Reflect for [T; N] {
         leaf.offset = leaf.offset.checked_add(i.checked_mul(size_of::<T>())?)?;
         Some(leaf)
     }
+
     fn describe(b: &mut SchemaBuilder) -> Kind {
         Kind::Array(b.node::<T>(), N)
     }
+
     fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
         for v in self {
             out.element(v)?;
         }
         Ok(())
     }
+
     fn decode(input: &mut Decoder<'_, '_>, node: usize) -> Result<Self> {
         let (n, child) = input.sequence(node)?;
-        let mut v = smallvec::SmallVec::<[T; N]>::new();
+        let mut v = SmallVec::<[T; N]>::new();
         for i in 0..n {
             let value = input.element::<T>(child)?;
             if i < N {
@@ -93,13 +113,15 @@ impl<T: Reflect, const N: usize> Reflect for [T; N] {
         }
         v.into_inner().map_err(|_| error("invalid array extent"))
     }
+
     fn missing() -> Result<Self> {
-        let mut v = smallvec::SmallVec::<[T; N]>::new();
+        let mut v = SmallVec::<[T; N]>::new();
         for _ in 0..N {
             v.push(T::missing()?);
         }
         v.into_inner().map_err(|_| error("invalid array extent"))
     }
+
     sequence_access!();
 }
 
@@ -111,6 +133,7 @@ macro_rules! map_body {
         fn describe(b: &mut SchemaBuilder) -> Kind {
             Kind::Map(b.node::<K>(), b.node::<V>())
         }
+
         fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
             out.count(self.len())?;
             let mut entries: Vec<_> = self
@@ -127,6 +150,7 @@ macro_rules! map_body {
             }
             Ok(())
         }
+
         fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self> {
             let (n, k, v) = input.map(plan)?;
             let mut entries = Self::default();
@@ -145,9 +169,11 @@ macro_rules! map_body {
             }
             Ok(entries)
         }
+
         fn missing() -> Result<Self> {
             Ok(Self::default())
         }
+
         fn child(&self, step: &PathStep) -> Option<&dyn Reflect> {
             let PathStep::Key(key) = step else {
                 return None;
@@ -159,6 +185,7 @@ macro_rules! map_body {
                 .find(|(k, _)| k.leaf() == Some(key.value()))
                 .map(|(_, v)| v as &dyn Reflect)
         }
+
         fn child_mut(&mut self, step: &PathStep) -> Option<&mut dyn Reflect> {
             let PathStep::Key(key) = step else {
                 return None;
@@ -170,9 +197,11 @@ macro_rules! map_body {
                 .find(|(k, _)| k.leaf() == Some(key.value()))
                 .map(|(_, v)| v as &mut dyn Reflect)
         }
+
         fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
             EntityMapper::apply(self, map)
         }
+
         fn remap_with(&mut self, mapper: &EntityMapper<'_>) -> Result<()> {
             let values = mapper.contains::<V>();
             if mapper.contains::<K>() {
@@ -199,14 +228,16 @@ macro_rules! map_body {
         }
     };
 }
+
 impl<K: Reflect + Eq + Hash, V: Reflect, S: BuildHasher + Default + Send + Sync + 'static> Reflect
     for HashMap<K, V, S>
 {
     map_body!(
         |map: &mut Self| map.drain().collect::<Vec<_>>(),
-        std::collections::hash_map::Entry
+        hash_map::Entry
     );
 }
+
 impl<K: Reflect + Ord, V: Reflect> Reflect for BTreeMap<K, V> {
-    map_body!(std::mem::take, std::collections::btree_map::Entry);
+    map_body!(std::mem::take, btree_map::Entry);
 }

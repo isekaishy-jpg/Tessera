@@ -3,7 +3,12 @@
 use super::World;
 use crate::entity::WorldId;
 use crate::{QueryError, StorageError};
+use graph::Graph;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod commands;
@@ -11,10 +16,10 @@ mod control;
 pub(super) mod events;
 mod graph;
 mod param;
+
 pub use commands::Commands;
 pub use control::{FixedStep, RunFlags, State, StateMachine, StepCount, in_state};
 pub use events::Signals;
-use graph::Graph;
 pub use param::{
     EventReader, EventWriter, FrameAlloc, IntoSystem, Local, RemovedComponents, Res, ResMut,
     WorldRef,
@@ -112,6 +117,7 @@ enum Runner {
     /// Immediate structural access.
     Exclusive(Box<dyn FnMut(&mut World) + Send>),
 }
+
 impl Runner {
     /// Whether these systems require a publication boundary.
     fn conflicts(&self, other: &Self) -> bool {
@@ -144,9 +150,9 @@ pub struct Schedule {
     /// Explicit estimated rows of non-query work.
     work: Vec<usize>,
     /// Worker cap resolved once per schedule.
-    workers: Option<std::num::NonZeroUsize>,
+    workers: Option<NonZeroUsize>,
     /// Explicit memberships used for inherited predicates.
-    parents: std::collections::HashMap<String, Vec<String>>,
+    parents: HashMap<String, Vec<String>>,
     /// System and set predicates in registration order.
     rules: Vec<Rule>,
     /// Compiled publication batches.
@@ -217,7 +223,7 @@ impl Schedule {
 
     /// Set the maximum threads used by a batch, counting the calling thread. The world keeps
     /// threads started under an earlier, higher cap idle.
-    pub fn set_workers(&mut self, limit: std::num::NonZeroUsize) {
+    pub fn set_workers(&mut self, limit: NonZeroUsize) {
         self.workers = Some(limit);
     }
 
@@ -342,7 +348,7 @@ impl Schedule {
             .names
             .iter()
             .map(|name| {
-                let mut visited = std::collections::HashSet::new();
+                let mut visited = HashSet::new();
                 let mut work = vec![name];
                 while let Some(item) = work.pop() {
                     if visited.insert(item)
@@ -400,7 +406,7 @@ impl Schedule {
         let cap = if parallel {
             self.workers
                 .get_or_insert_with(|| {
-                    std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
+                    std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
                 })
                 .get()
         } else {
@@ -408,14 +414,14 @@ impl Schedule {
         };
         // Each batch admits workers from its own selections. The handle outlives a world that an
         // exclusive system replaces, until this frame returns.
-        let pool = std::sync::Arc::clone(&world.workers);
+        let pool = Arc::clone(&world.workers);
         let batches = self.batches.as_ref().unwrap();
         if batches.len() > 1
             && self.rules.is_empty()
             && self
                 .systems
                 .iter()
-                .all(|r| matches!(r,Runner::Function(f) if f.access.stable_selection()))
+                .all(|r| matches!(r, Runner::Function(f) if f.access.stable_selection()))
         {
             return param::run_pinned(
                 &mut self.systems,
@@ -465,7 +471,7 @@ impl Schedule {
                 })
                 .collect();
             let estimates: Vec<_> = active.iter().map(|&i| self.work[i]).collect();
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let result = catch_unwind(AssertUnwindSafe(|| {
                 let times =
                     param::run_batch(&mut systems, world, &pool, cap, &estimates, self.profile)?;
                 // The readers sampled the old tick. Later writes, including this batch's
@@ -499,7 +505,7 @@ impl Schedule {
                     }
                     match other {
                         Ok(err) => return err,
-                        Err(panic) => std::panic::resume_unwind(panic),
+                        Err(panic) => resume_unwind(panic),
                     }
                 }
             }

@@ -1,5 +1,13 @@
 //! Rollback and editor history through the production world API.
-use tessera_ecs::{Component, History, Partition, QueryState, Shared, World};
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
+use tessera_ecs::{
+    ChildOf, Component, DynamicBundle, Entity, EntityRemapper, History, InstanceOf, LoadOptions,
+    On, Partition, Prefab, Query, QueryState, Reflect, Relation, Schedule, Shared, Value, With,
+    World,
+};
 
 #[derive(Clone, Copy, Component, PartialEq, Debug)]
 struct Position(i32);
@@ -9,9 +17,6 @@ struct Speed(i32);
 
 #[test]
 fn undo_hook_interruption_does_not_leak_notices_into_redo() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tessera_ecs::On;
     let mut w = World::new();
     let row = w.spawn((Position(1),)).unwrap();
     w.begin_undo().unwrap();
@@ -104,11 +109,12 @@ fn restore_follows_exact_owners_after_migration_and_never_resurrects_rows_or_cel
     assert_eq!(w.get::<Position>(recycled), Some(&Position(-9)));
 }
 
-#[derive(Clone, Component, tessera_ecs::Reflect)]
+#[derive(Clone, Component, Reflect)]
 #[component(reflect, storage = "sparse")]
 struct Notes {
     label: String,
 }
+
 #[derive(Clone, Component)]
 #[component(storage = "toggle")]
 struct Marked;
@@ -158,7 +164,6 @@ fn structural_history_uses_live_dense_and_sparse_addition_times() {
 
 #[test]
 fn undo_captures_owned_data_and_membership_once_across_normal_edit_paths() {
-    use tessera_ecs::Value;
     let mut w = World::new();
     w.track_added::<Position>().unwrap();
     let e = w
@@ -209,9 +214,10 @@ fn undo_captures_owned_data_and_membership_once_across_normal_edit_paths() {
 
 #[test]
 fn ownership_cascade_restores_exact_handles_and_indices_before_observers_run() {
-    use tessera_ecs::{ChildOf, On, Relation};
     enum Watches {}
+
     impl Relation for Watches {}
+
     let mut w = World::new();
     let parent = w.spawn_empty();
     let kids = w.spawn_batch((0..100).map(|i| (Position(i),))).unwrap();
@@ -260,7 +266,6 @@ fn ownership_cascade_restores_exact_handles_and_indices_before_observers_run() {
 
 #[test]
 fn query_schedule_and_rollback_edits_share_the_same_capture_boundary() {
-    use tessera_ecs::{Query, Schedule, With};
     let mut w = World::new();
     let e = w.spawn((Position(4), Marked)).unwrap();
     let other = w.spawn((Position(3),)).unwrap();
@@ -294,7 +299,6 @@ fn query_schedule_and_rollback_edits_share_the_same_capture_boundary() {
 
 #[test]
 fn undo_rejects_new_dependents_and_name_conflicts_atomically() {
-    use tessera_ecs::ChildOf;
     let mut w = World::new();
     let previous = w.spawn((Position(1),)).unwrap();
     w.set_name(previous, "taken").unwrap();
@@ -320,12 +324,14 @@ fn undo_rejects_new_dependents_and_name_conflicts_atomically() {
 
 #[test]
 fn undo_redo_of_reciprocal_scene_edges_survives_entering_play() {
-    use tessera_ecs::{LoadOptions, Relation};
     enum Partner {}
+
     impl Relation for Partner {
         const EXCLUSIVE: bool = true;
+
         const SYMMETRIC: bool = true;
     }
+
     let mut source = World::new();
     source.persist_relation::<Partner>().unwrap();
     let left = source.spawn_empty();
@@ -362,60 +368,14 @@ fn undo_redo_of_reciprocal_scene_edges_survives_entering_play() {
 }
 
 #[test]
-fn stats_count_live_cells_and_shared_keys_across_physical_tables() {
-    let mut w = World::new();
-    let a = w.spawn((Position(1), Marked)).unwrap();
-    let b = w
-        .spawn((
-            Position(2),
-            Speed(3),
-            Notes {
-                label: "heap".into(),
-            },
-        ))
-        .unwrap();
-    let c = w.spawn((Position(3),)).unwrap();
-    for e in [a, b] {
-        w.set_shared(e, Shared(Partition(7))).unwrap();
-    }
-    w.set_shared(c, Shared(Partition(8))).unwrap();
-    let stats = w.stats();
-    assert_eq!((stats.entities, stats.partitions), (3, 2));
-    assert_eq!(stats.tables.iter().map(|t| t.rows).sum::<usize>(), 3);
-    let component = |id| stats.components.iter().find(|c| c.component == id).unwrap();
-    let pos = component(w.registry().find::<Position>().unwrap());
-    assert_eq!(
-        (pos.rows, pos.tables, pos.bytes),
-        (3, 3, 3 * size_of::<Position>())
-    );
-    let section = component(w.registry().find::<Shared<Partition>>().unwrap());
-    assert_eq!(
-        (section.rows, section.tables, section.bytes),
-        (3, 3, 2 * size_of::<Partition>())
-    );
-    let tag = component(w.registry().find::<Marked>().unwrap());
-    assert_eq!((tag.rows, tag.tables, tag.bytes), (1, 1, 8));
-    let sparse = component(w.registry().find::<Notes>().unwrap());
-    assert_eq!(
-        (sparse.rows, sparse.tables, sparse.bytes),
-        (
-            1,
-            1,
-            // One owner and two reverse-directory slots, each stored as a u32.
-            size_of::<Notes>() + 3 * size_of::<u32>()
-        )
-    );
-    assert_eq!(stats.counters.spawns, 3);
-}
-
-#[test]
 fn revised_inputs_after_rewind_match_independent_integration() {
-    fn advance(w: &mut World, row: tessera_ecs::Entity, acceleration: i32) {
+    fn advance(w: &mut World, row: Entity, acceleration: i32) {
         w.get_mut::<Speed>(row).unwrap().0 += acceleration;
         let speed = w.get::<Speed>(row).unwrap().0;
         w.get_mut::<Position>(row).unwrap().0 += speed;
         w.advance_tick();
     }
+
     let mut w = World::new();
     let e = w.spawn((Position(7), Speed(4))).unwrap();
     let mut fresh = World::new();
@@ -442,7 +402,6 @@ fn revised_inputs_after_rewind_match_independent_integration() {
 
 #[test]
 fn a_later_parent_or_uid_collision_keeps_the_entire_undo_available() {
-    use tessera_ecs::ChildOf;
     let mut w = World::new();
     let parent = w.spawn_empty();
     let child = w.spawn_empty();
@@ -473,9 +432,10 @@ fn a_later_parent_or_uid_collision_keeps_the_entire_undo_available() {
 
 #[test]
 fn transfer_transactions_restore_surviving_and_cascaded_sources() {
-    use tessera_ecs::{ChildOf, Relation};
     enum Tracks {}
+
     impl Relation for Tracks {}
+
     let mut src = World::new();
     let mut dest = World::new();
     let root = src.spawn_empty();
@@ -500,10 +460,6 @@ fn transfer_transactions_restore_surviving_and_cascaded_sources() {
 
 #[test]
 fn runtime_fields_preserve_byte_payloads_and_report_declared_storage() {
-    use tessera_ecs::{
-        DynamicBundle, Value,
-        reflect::{RuntimeField, RuntimeSchema, RuntimeType},
-    };
     let mut w = World::new();
     let id = w
         .reflect_dynamic(
@@ -520,7 +476,7 @@ fn runtime_fields_preserve_byte_payloads_and_report_declared_storage() {
         )
         .unwrap();
     let mut b = DynamicBundle::new(&w);
-    b.push_bytes(&mut w, id, &7u32.to_ne_bytes()).unwrap();
+    b.push_bytes(&mut w, id, &7u32.to_le_bytes()).unwrap();
     let row = w.spawn_dynamic(b).unwrap();
     let hp = w.path_handle(id, "hp").unwrap();
     w.begin_undo().unwrap();
@@ -537,7 +493,6 @@ fn runtime_fields_preserve_byte_payloads_and_report_declared_storage() {
 
 #[test]
 fn rejected_edits_leave_redo_and_prior_touches_intact() {
-    use tessera_ecs::{ChildOf, Value};
     let mut w = World::new();
     let root = w.spawn_empty();
     let unrelated = w.spawn_empty();
@@ -563,7 +518,6 @@ fn rejected_edits_leave_redo_and_prior_touches_intact() {
 
 #[test]
 fn undo_preserves_prefab_requirements_for_instances_outside_the_step() {
-    use tessera_ecs::{InstanceOf, Prefab};
     let mut w = World::new();
     let base = w.spawn_empty();
     w.begin_undo().unwrap();
@@ -593,13 +547,15 @@ fn undo_preserves_prefab_requirements_for_instances_outside_the_step() {
 #[test]
 fn undoing_a_transfer_restores_the_unremapped_source_link() {
     #[derive(Clone)]
-    struct Link(tessera_ecs::Entity);
+    struct Link(Entity);
+
     impl Component for Link {
-        const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|link, map| {
+        const REMAP: Option<EntityRemapper<Self>> = Some(|link, map| {
             link.0 = map(link.0);
             Ok(())
         });
     }
+
     let mut src = World::new();
     let mut dest = World::new();
     let a = src.spawn((Position(1),)).unwrap();

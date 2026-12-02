@@ -1,14 +1,20 @@
 //! Arm Luau's interrupt only when a host invocation reaches its wall-clock deadline.
-use mlua::{Error, Function, Lua, MultiValue, Result, Table, Value, luau::InterruptHandle};
-use std::{
-    sync::{Arc, Condvar, Mutex},
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
-};
+
+use mlua::luau::InterruptHandle;
+use mlua::{Error, Function, Lua, MultiValue, Result, Table, Value};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 #[path = "../tests/boundaries/deadline.rs"]
 mod tests;
+
+/// Error text for a script stopped at its deadline.
+const DEADLINE_EXCEEDED: &str = "script deadline exceeded";
+
+/// How often an expired deadline re-arms the interrupt until the host regains control.
+const REARM_INTERVAL: Duration = Duration::from_millis(1);
 
 /// One sleeping watchdog per VM, shared across module evaluation and all later calls.
 pub(super) struct Watchdog {
@@ -35,9 +41,8 @@ enum State {
 
 impl Watchdog {
     /// Start an idle timer. The normal script path runs without a per-instruction hook.
-    pub fn new(lua: &Lua) -> Result<Self> {
-        let interrupt =
-            lua.set_interrupt_oneshot(|_| Err(Error::runtime("script deadline exceeded")));
+    pub(super) fn new(lua: &Lua) -> Result<Self> {
+        let interrupt = lua.set_interrupt_oneshot(|_| Err(Error::runtime(DEADLINE_EXCEEDED)));
         let state = Arc::new((Mutex::new(State::Idle), Condvar::new()));
         let shared = state.clone();
         let alarm = interrupt.clone();
@@ -60,10 +65,7 @@ impl Watchdog {
                         }
                         State::Expired => {
                             alarm.arm();
-                            guard = wake
-                                .wait_timeout(guard, Duration::from_millis(1))
-                                .unwrap()
-                                .0;
+                            guard = wake.wait_timeout(guard, REARM_INTERVAL).unwrap().0;
                         }
                     }
                 }
@@ -77,12 +79,12 @@ impl Watchdog {
     }
 
     /// Check at host-controlled boundaries, including after synchronous compilation.
-    pub fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         check(*self.state.0.lock().unwrap())
     }
 
     /// Preserve ordinary protected-call results while propagating host cancellation.
-    pub fn install_protection(&self, lua: &Lua, globals: &Table) -> Result<()> {
+    pub(super) fn install_protection(&self, lua: &Lua, globals: &Table) -> Result<()> {
         let guard = |function: Function| {
             let state = self.state.clone();
             lua.create_function(move |_, args: MultiValue| {
@@ -112,7 +114,11 @@ impl Watchdog {
     }
 
     /// Execute under one deadline, also rejecting late results from protected script calls.
-    pub fn run<T>(&self, timeout: Duration, action: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(super) fn run<T>(
+        &self,
+        timeout: Duration,
+        action: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         let end = Instant::now()
             .checked_add(timeout)
             .ok_or_else(|| Error::runtime("invalid timeout"))?;
@@ -141,7 +147,7 @@ impl Watchdog {
 /// Reject elapsed deadlines even if the timer worker has yet to wake.
 fn check(state: State) -> Result<()> {
     if state.expired() {
-        return Err(Error::runtime("script deadline exceeded"));
+        return Err(Error::runtime(DEADLINE_EXCEEDED));
     }
     Ok(())
 }

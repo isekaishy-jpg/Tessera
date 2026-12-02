@@ -1,16 +1,24 @@
 //! Directed graph, hierarchy and prefab release workloads. Each checks an independent result.
-#[path = "common/memory.rs"]
-mod memory;
-#[path = "common/timing.rs"]
-mod timing;
-use std::{hint::black_box, time::Instant};
+
+use std::fmt::Debug;
+use std::hint::black_box;
+use std::process::{Command, ExitCode};
+use std::time::Instant;
 use tessera_ecs::{ChildOf, Component, Entity, Inherit, QueryState, Relation, Targets, World};
 use timing::{ms, report};
 
+#[path = "common/memory.rs"]
+mod memory;
+
+#[path = "common/timing.rs"]
+mod timing;
+
 /// Number of actors, deep hierarchy nodes or prefab instances.
 const N: usize = 100_000;
+
 /// Deterministic independent selections for each scene.
 struct Picks(u64);
+
 impl Picks {
     /// Next bounded index.
     fn index(&mut self, n: usize) -> usize {
@@ -19,33 +27,50 @@ impl Picks {
         self.0 ^= self.0 << 17;
         (self.0 % n as u64) as usize
     }
+
     /// Earlier node with a bias away from a single flat root.
     fn parent(&mut self, child: usize) -> usize {
         child / 8 + self.index(child - child / 8)
     }
 }
+
 /// Locals use the dimensionality of the particular benchmark.
 #[derive(Clone, Copy)]
 struct Local<const D: usize>([f32; D]);
+
 impl<const D: usize> Component for Local<D> {}
+
 /// Output of hierarchy propagation.
 #[derive(Clone, Copy)]
 struct Global<const D: usize>([f32; D]);
+
 impl<const D: usize> Component for Global<D> {}
+
 /// Gameplay payloads on the five-component prefab.
 #[derive(Clone)]
 struct Field<T, const TAG: u8>(T);
+
 impl<T: Clone + Send + Sync + 'static, const TAG: u8> Component for Field<T, TAG> {}
+
+/// Hit points, the payload instances override.
+type Health = Field<f32, 0>;
+
+/// Character level.
+type Level = Field<u32, 1>;
+
+/// Equipped item indices.
+type Loadout = Field<[u32; 2], 2>;
+
+/// Inherited attribute block.
+type Attributes = Field<[f32; 8], 3>;
+
 /// A many-target component.
 enum Likes {}
+
 impl Relation for Likes {}
 
 /// Time repeated operations with a checked observable result.
-fn samples<T: PartialEq + std::fmt::Debug>(
-    n: usize,
-    expected: T,
-    mut run: impl FnMut() -> T,
-) -> Vec<f64> {
+fn samples<T: PartialEq + Debug>(n: usize, expected: T, mut run: impl FnMut() -> T) -> Vec<f64> {
     (0..n)
         .map(|_| {
             let begin = Instant::now();
@@ -164,7 +189,7 @@ fn shallow() -> bool {
         }
     }
     assert_eq!(propagate::<2>(&mut w), 110_000);
-    let times = samples(19, 110000, || propagate::<2>(&mut w));
+    let times = samples(19, 110_000, || propagate::<2>(&mut w));
     for (i, &e) in kids.iter().enumerate() {
         assert_eq!(
             w.get::<Global<2>>(e).unwrap().0,
@@ -240,7 +265,7 @@ fn deep() -> bool {
 }
 
 /// Sum every instance's effective health through the public row-query entry point.
-fn health_sum(w: &mut World, query: &mut QueryState<(Entity, Inherit<Field<f32, 0>>)>) -> f64 {
+fn health_sum(w: &mut World, query: &mut QueryState<(Entity, Inherit<Health>)>) -> f64 {
     let mut sum = 0.;
     query.each(w, |(_, h)| sum += f64::from(h.0)).unwrap();
     sum
@@ -250,16 +275,14 @@ fn health_sum(w: &mut World, query: &mut QueryState<(Entity, Inherit<Field<f32, 
 fn prefab_sample() {
     let before = memory::memory_mib().expect("the working-set benchmark requires Windows");
     let mut w = World::new();
-    type Health = Field<f32, 0>;
-    let p = w
-        .spawn_prefab((
-            Field::<_, 0>(30f32),
-            Field::<_, 1>(2u32),
-            Local([0.; 2]),
-            Field::<_, 2>([1u32, 2]),
-            Field::<_, 3>([1f32; 8]),
-        ))
-        .unwrap();
+    let payload: (Health, Level, Local<2>, Loadout, Attributes) = (
+        Field(30.),
+        Field(2),
+        Local([0.; 2]),
+        Field([1, 2]),
+        Field([1.; 8]),
+    );
+    let p = w.spawn_prefab(payload).unwrap();
     let begin = Instant::now();
     let ids: Vec<_> = (0..N).map(|_| w.instantiate(p).unwrap()).collect();
     let build = ms(begin);
@@ -272,7 +295,7 @@ fn prefab_sample() {
     }
     assert_eq!(health_sum(&mut w, &mut query), 2_710_000.);
     assert_eq!(
-        w.get_inherited::<Field<[f32; 8], 3>>(ids[N - 1]).unwrap().0,
+        w.get_inherited::<Attributes>(ids[N - 1]).unwrap().0,
         [1.; 8]
     );
     println!("{build} {memory} {}", reads[reads.len() / 2]);
@@ -284,7 +307,7 @@ fn prefabs() -> bool {
     let mut memory = Vec::new();
     let mut reads = Vec::new();
     for _ in 0..5 {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = Command::new(std::env::current_exe().unwrap())
             .arg("--prefab-sample")
             .output()
             .unwrap();
@@ -310,11 +333,12 @@ fn prefabs() -> bool {
         & report("inherited_100k", reads, 0.19, "ms")
 }
 
-fn main() {
+/// Run the graph workloads (those named after `--only`, or all), or print one prefab sample.
+fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().collect();
     if args.iter().any(|s| s == "--prefab-sample") {
         prefab_sample();
-        return;
+        return ExitCode::SUCCESS;
     }
     let mut ok = true;
     for (name, work) in [
@@ -327,5 +351,9 @@ fn main() {
             ok &= work();
         }
     }
-    assert!(ok, "relationship workload exceeded a sprint limit");
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

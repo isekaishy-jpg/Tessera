@@ -1,16 +1,24 @@
 //! Public field operations and transactional file compatibility.
-#[path = "boundaries/reflect_contracts.rs"]
-mod contracts;
-#[path = "boundaries/runtime_storage.rs"]
-mod runtime_storage;
+
 use std::collections::{BTreeMap, HashMap};
-use tessera_ecs::{ChildOf, Component, Entity, On, Reflect, Value, World};
+use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
+use tessera_ecs::{
+    ChildOf, Component, Disabled, DynamicBundle, Entity, InstanceOf, On, Prefab, Quat, Reflect,
+    Relation, Value, Vec3, World,
+};
+
+#[path = "reflection/contracts.rs"]
+mod contracts;
+
+#[path = "reflection/runtime_storage.rs"]
+mod runtime_storage;
 
 #[derive(Clone, Reflect, Debug, PartialEq)]
 enum Action<T> {
     Idle,
     Follow { target: Entity, weight: T },
 }
+
 #[derive(Clone, Component, Reflect)]
 #[component(reflect)]
 #[reflect(name = "test.Actor")]
@@ -20,6 +28,7 @@ struct Actor {
     route: Vec<Entity>,
     inventory: HashMap<String, [u32; 2]>,
 }
+
 #[derive(Clone, Component, Reflect)]
 #[component(storage = "sparse", reflect)]
 #[reflect(name = "test.Actor")]
@@ -29,6 +38,7 @@ struct Updated {
     name: String,
     active: bool,
 }
+
 #[derive(Clone, Reflect)]
 enum NewAction {
     Follow {
@@ -38,11 +48,14 @@ enum NewAction {
     },
     Idle,
 }
+
 #[derive(Clone, Reflect)]
 struct Selection(Entity);
+
 #[derive(Clone, Component, Reflect)]
 #[component(storage = "toggle", reflect)]
 struct Selected;
+
 #[test]
 fn checked_paths_and_import_publish_final_handles() {
     let mut source = World::new();
@@ -101,6 +114,7 @@ fn checked_paths_and_import_publish_final_handles() {
     assert_eq!(restored.save().unwrap(), bytes);
     assert!(restored.load(&bytes).is_err());
 }
+
 #[test]
 fn incompatible_storage_rejects_before_publication() {
     let mut source = World::new();
@@ -172,8 +186,6 @@ fn evolved_fields_variants_and_fixed_arrays_use_wire_names() {
 
 #[test]
 fn runtime_schema_is_checked_on_write_move_and_load() {
-    use tessera_ecs::DynamicBundle;
-    use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
     let field = |name: &str, offset, kind| RuntimeField {
         name: name.into(),
         offset,
@@ -230,11 +242,13 @@ fn recursive_containers_and_generic_tuple_structs_have_finite_schemas() {
         label: String,
         branches: Vec<Tree>,
     }
+
     #[derive(Clone, Reflect, Component)]
     #[component(reflect)]
     struct Wrapper<T>(T)
     where
         T: Clone;
+
     let mut w = World::new();
     w.persist::<Wrapper<Tree>>().unwrap();
     let root = w
@@ -264,8 +278,8 @@ struct Settings {
     count: i32,
     serial: u64,
     distance: f64,
-    orientation: tessera_ecs::Quat,
-    position: tessera_ecs::Vec3,
+    orientation: Quat,
+    position: Vec3,
     flags: BTreeMap<u32, bool>,
     mode: Action<u32>,
 }
@@ -279,8 +293,8 @@ fn sparse_fields_follow_rows_and_refuse_invalid_or_stale_writes() {
             count: -2,
             serial: u64::MAX,
             distance: 0.75,
-            orientation: tessera_ecs::Quat::default(),
-            position: tessera_ecs::Vec3([1., 2., 3.]),
+            orientation: Quat::default(),
+            position: Vec3([1., 2., 3.]),
             flags: [(2, true)].into(),
             mode: Action::Idle,
         },))
@@ -312,7 +326,7 @@ fn sparse_fields_follow_rows_and_refuse_invalid_or_stale_writes() {
     let absent = w.path_handle(id, "mode.Follow.target").unwrap();
     assert_eq!(w.read(e, &absent), None);
     let path = w.path_handle(id, "count").unwrap();
-    w.insert(e, tessera_ecs::Disabled).unwrap();
+    w.insert(e, Disabled).unwrap();
     w.trim_tables(0);
     assert_eq!(w.read(e, &path), Some(Value::I32(-2)));
     assert!(w.despawn(e));
@@ -322,13 +336,15 @@ fn sparse_fields_follow_rows_and_refuse_invalid_or_stale_writes() {
 
 #[test]
 fn graph_policies_prefab_inheritance_and_custom_edges_round_trip_after_transfer() {
-    use tessera_ecs::{InstanceOf, Prefab, Relation};
     struct Friends;
+
     impl Relation for Friends {
         const SYMMETRIC: bool = true;
     }
+
     #[derive(Clone, Component, Reflect)]
     struct Armor(u32);
+
     let mut w = World::new();
     w.persist_relation::<Friends>().unwrap();
     w.persist::<Armor>().unwrap();
@@ -355,6 +371,7 @@ fn graph_policies_prefab_inheritance_and_custom_edges_round_trip_after_transfer(
 fn a_destinations_reflection_enrollment_invalidates_cached_moves() {
     #[derive(Clone, Component, Reflect)]
     struct SelfLink(Vec<Entity>);
+
     let mut source = World::new();
     let mut dest = World::new();
     let mut transfer = |dest: &mut World| {
@@ -374,11 +391,13 @@ fn a_destinations_reflection_enrollment_invalidates_cached_moves() {
 fn zero_width_sequence_elements_round_trip_and_invalid_keys_fail_at_binding() {
     #[derive(Clone, Reflect)]
     struct Marker;
+
     #[derive(Clone, Component, Reflect)]
     struct Board {
         tokens: Vec<Marker>,
         names: BTreeMap<i32, String>,
     }
+
     let mut w = World::new();
     w.persist::<Board>().unwrap();
     let n = if cfg!(miri) { 20 } else { 80_000 };
@@ -398,22 +417,4 @@ fn zero_width_sequence_elements_round_trip_and_invalid_keys_fail_at_binding() {
     let board = dest.get::<Board>(row).unwrap();
     assert_eq!(board.tokens.len(), n);
     assert_eq!(board.names[&-1], "after");
-}
-
-#[test]
-#[cfg(not(miri))] // The exact frame boundary is also checked directly under both Miri models.
-fn runtime_schema_headers_use_the_same_limit_on_save_and_load() {
-    use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
-    let mut world = World::new();
-    let schema = RuntimeSchema {
-        size: 1,
-        align: 1,
-        root: RuntimeType::Struct(vec![RuntimeField {
-            name: "x".repeat(1 << 20),
-            offset: 0,
-            kind: RuntimeType::Bool,
-        }]),
-    };
-    world.reflect_dynamic("large", schema).unwrap();
-    assert!(world.save().is_err());
 }

@@ -1,6 +1,7 @@
 //! A device borrows its instance through its `Gpu`: the instance cannot be dropped first.
 
-use tessera_vk::{Instance, InstanceTable, vk};
+use tessera_vk::vk;
+use tessera_vk::{Instance, InstanceTable};
 use tessera_vk_smoke::gpu::{self, Gpu};
 use tessera_vk_smoke::owned::OwnedInstance;
 

@@ -1,4 +1,8 @@
+//! The persisted schema header limit is the same for the frame writer and the cursor reader.
+
 use super::{Cursor, SCHEMA_LIMIT, checked_header};
+use crate::World;
+use crate::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
 
 #[test]
 fn reader_and_writer_share_the_inclusive_schema_limit() {
@@ -10,4 +14,21 @@ fn reader_and_writer_share_the_inclusive_schema_limit() {
         Cursor(&frame).schema::<u32>().unwrap_err().0,
         "schema header too large"
     );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "the exact boundary above covers the limit under Miri")]
+fn a_runtime_schema_over_the_limit_does_not_save() {
+    let mut world = World::new();
+    let schema = RuntimeSchema {
+        size: 1,
+        align: 1,
+        root: RuntimeType::Struct(vec![RuntimeField {
+            name: "x".repeat(SCHEMA_LIMIT),
+            offset: 0,
+            kind: RuntimeType::Bool,
+        }]),
+    };
+    world.reflect_dynamic("large", schema).unwrap();
+    assert!(world.save().is_err());
 }

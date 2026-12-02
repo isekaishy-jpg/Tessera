@@ -757,7 +757,7 @@ impl InstanceTable {
             },
         }
     }
-    /// Load only command spellings available to this dispatch object.
+    /// Loads only the command spellings available to this dispatch object.
     ///
     /// # Safety
     ///
@@ -4680,7 +4680,7 @@ impl DeviceTable {
             },
         }
     }
-    /// Load only command spellings available to this dispatch object.
+    /// Loads only the command spellings available to this dispatch object.
     ///
     /// # Safety
     ///

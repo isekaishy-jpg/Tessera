@@ -1,11 +1,12 @@
 //! Run and verify an authored ECS scene through simulation, editing and persistence.
-#![forbid(unsafe_code)]
-use std::process::ExitCode;
 
+#![forbid(unsafe_code)]
+
+use carrier::{Result, State, check};
+use std::process::ExitCode;
 use tessera_luau::{Execution, Script, ScriptLimits};
 
 mod carrier;
-use carrier::{Result, State, check};
 
 /// Parse the two independently selectable execution modes and run the same scenario.
 fn run() -> Result<()> {
@@ -81,6 +82,7 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// Run the smoke and report its first failure.
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,

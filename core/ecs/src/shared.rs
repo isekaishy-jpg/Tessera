@@ -1,8 +1,11 @@
 //! Shared table keys and table-local aggregates.
 
-use crate::reflect::{Result, error};
+use crate::reflect::{References, Result, error};
+use crate::{Entity, Reflect};
+use rustc_hash::FxHashMap;
 use std::any::Any;
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -32,8 +35,9 @@ impl<T: Clone + Send + Sync + 'static> Data for T {
 
 /// Install a single validated, already-remapped value into a compatible destination pool.
 pub(crate) type PreparedKey = Box<dyn FnOnce(&mut dyn Interned) -> usize>;
+
 /// Unique source (component, key) pairs participating in a transfer.
-pub(crate) type PreparedKeys = rustc_hash::FxHashMap<(usize, usize), PreparedKey>;
+pub(crate) type PreparedKeys = FxHashMap<(usize, usize), PreparedKey>;
 
 /// Operations on a per-type pool of shared values.
 pub(crate) trait Interned: Any + Send + Sync {
@@ -42,19 +46,21 @@ pub(crate) trait Interned: Any + Send + Sync {
         &self,
         key: usize,
         other: Option<&dyn Interned>,
-        map: &dyn Fn(crate::Entity) -> crate::Entity,
+        map: &dyn Fn(Entity) -> Entity,
     ) -> Result<PreparedKey>;
+
     /// Empty interner of the same concrete type.
     fn empty(&self) -> Box<dyn Interned>;
+
     /// Release values absent from every remaining table.
     fn retain_keys(&mut self, live: &HashSet<usize>);
+
     /// Clone this pool while preserving value indices. Remapped values must stay distinct.
-    fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Result<Box<dyn Interned>>;
+    fn duplicate(&self, map: &dyn Fn(Entity) -> Entity) -> Result<Box<dyn Interned>>;
 }
 
 /// Registered reference traversal shared by snapshots and incoming key preparations.
-type KeyMap<T> =
-    Arc<dyn Fn(&mut T, &dyn Fn(crate::Entity) -> crate::Entity) -> Result<()> + Send + Sync>;
+type KeyMap<T> = Arc<dyn Fn(&mut T, &dyn Fn(Entity) -> Entity) -> Result<()> + Send + Sync>;
 
 /// Stable value IDs and a reverse index. IDs can be recycled after all referencing tables retire.
 #[derive(Clone)]
@@ -62,7 +68,7 @@ pub(crate) struct Pool<T> {
     /// Rebind nested entity references for enrolled logical values.
     remap: Option<KeyMap<T>>,
     /// Index by shared value.
-    ids: HashMap<Arc<Shared<T>>, usize>,
+    ids: FxHashMap<Arc<Shared<T>>, usize>,
     /// Stable slots.
     values: Vec<Option<Arc<Shared<T>>>>,
     /// Vacant slots.
@@ -74,15 +80,16 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Pool<T> {
     pub(crate) fn new() -> Self {
         Self {
             remap: None,
-            ids: HashMap::new(),
+            ids: FxHashMap::default(),
             values: Vec::new(),
             free: Vec::new(),
         }
     }
+
     /// Enroll the logical value for cross-world identity translation.
-    pub(crate) fn reflect(&mut self, refs: crate::reflect::References)
+    pub(crate) fn reflect(&mut self, refs: References)
     where
-        T: crate::Reflect,
+        T: Reflect,
     {
         self.remap = refs.contains::<T>().then(|| -> KeyMap<T> {
             Arc::new(move |value, map| value.remap_with(&refs.bind(map)))
@@ -121,7 +128,7 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
         &self,
         key: usize,
         other: Option<&dyn Interned>,
-        map: &dyn Fn(crate::Entity) -> crate::Entity,
+        map: &dyn Fn(Entity) -> Entity,
     ) -> Result<PreparedKey> {
         let other = other.and_then(|v| (v as &dyn Any).downcast_ref::<Self>());
         let remap = self
@@ -142,12 +149,14 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
             dest.intern(value)
         }))
     }
+
     fn empty(&self) -> Box<dyn Interned> {
         Box::new(Self {
             remap: self.remap.clone(),
             ..Self::new()
         })
     }
+
     fn retain_keys(&mut self, live: &HashSet<usize>) {
         self.ids.retain(|_, key| live.contains(key));
         for (key, slot) in self.values.iter_mut().enumerate() {
@@ -158,7 +167,8 @@ impl<T: Hash + Eq + Clone + Send + Sync + 'static> Interned for Pool<T> {
             }
         }
     }
-    fn duplicate(&self, map: &dyn Fn(crate::Entity) -> crate::Entity) -> Result<Box<dyn Interned>> {
+
+    fn duplicate(&self, map: &dyn Fn(Entity) -> Entity) -> Result<Box<dyn Interned>> {
         // Shared values can contain interior mutability. Clone T according to its own semantics.
         let mut copy = Self::new();
         copy.remap.clone_from(&self.remap);

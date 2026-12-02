@@ -1,11 +1,16 @@
 //! Deterministic world files and transactional publication of fully decoded values.
+
 use super::World;
-use crate::reflect::{DecodePlan, Decoder, Encoder, Result, error};
-use crate::{Component, Entity, Reflect, Reservation, Schema, Uid};
+use super::relation::Notices;
+use crate::identity;
+use crate::reflect::{DecodePlan, Decoder, Encoder, Result, VariantAliases, error};
+use crate::{Component, Entity, Reflect, Schema, Uid};
+use frame::{Cursor, blob, count};
+use graph::SceneGraph;
 use std::any::{Any, TypeId};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::{cell::RefCell, collections::BTreeMap};
 
 mod column;
 mod frame;
@@ -13,14 +18,32 @@ pub(super) mod graph;
 mod runtime;
 pub(super) mod scene;
 mod shared;
-use frame::{Cursor, blob, count};
-use graph::SceneGraph;
+
 pub use scene::LoadOptions;
 
 /// File signature includes an incompatible format version.
 const MAGIC: &[u8; 8] = b"TSECS\0\x01\0";
+
 /// Scene files include the external endpoint directory after their local identities.
 const SCENE_MAGIC: &[u8; 8] = b"TSECS\0\x02\0";
+
+/// Section tag of a dense component column.
+const DENSE_TAG: u8 = 0;
+
+/// Section tag of a sparse component column.
+const SPARSE_TAG: u8 = 1;
+
+/// Section tag of a toggle component column.
+const TOGGLE_TAG: u8 = 2;
+
+/// Section tag of a singleton resource.
+const RESOURCE_TAG: u8 = 3;
+
+/// Section tag of a shared value dictionary.
+const SHARED_TAG: u8 = 4;
+
+/// Bytes of a section header: the record count and the payload size, each a `u32`.
+const SECTION_HEADER: usize = 8;
 
 /// Component and resource namespaces are independent.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,6 +60,7 @@ pub(super) enum Role {
 trait Pending {
     /// Prepare final tables and intern shared values before any rows become live.
     fn shapes(&mut self, _: &mut World, _: &mut [u32]) {}
+
     /// Publish values and return any replaced singleton to drop after structural publication.
     fn publish(
         self: Box<Self>,
@@ -48,8 +72,10 @@ trait Pending {
 
 /// Save a component or resource into an already bounded section.
 type Save = fn(&World, &[(Uid, Entity)], &mut Encoder<'_>) -> Result<usize>;
+
 /// Decode a complete component or resource section.
 type Stage = fn(usize, usize, &mut Decoder<'_, '_>) -> Result<Box<dyn Pending>>;
+
 /// Rebind entity fields in a resource after its owner's explicit clone policy runs.
 type ResourceMap = Arc<dyn Fn(&mut dyn Any, &dyn Fn(Entity) -> Entity) -> Result<()> + Send + Sync>;
 
@@ -65,7 +91,7 @@ pub(super) struct Codec {
     /// Logical definition pinned independently of world storage.
     schema: Arc<Schema>,
     /// Local read aliases, mapped by target node.
-    aliases: crate::reflect::VariantAliases,
+    aliases: VariantAliases,
     /// Serialize through shared typed borrows.
     save: Save,
     /// Initialize values into staging.
@@ -84,6 +110,7 @@ impl World {
         }
         Ok(())
     }
+
     /// Persist this component by its reflection name and register field access.
     pub fn persist<T: Reflect + Component>(&mut self) -> Result<()> {
         if self.has_codec::<T>(Role::Component)? {
@@ -104,6 +131,7 @@ impl World {
         self.single_transfer = None;
         Ok(())
     }
+
     /// Persist a singleton by its reflection name. An import replaces the previous value.
     pub fn persist_resource<T: Reflect>(&mut self) -> Result<()> {
         if self.has_codec::<T>(Role::Resource)? {
@@ -116,6 +144,7 @@ impl World {
             .insert((Role::Resource, T::stable_name().into()), codec);
         Ok(())
     }
+
     /// Recognize repeated registrations and reject a competing type before building its schema.
     fn has_codec<T: Reflect>(&self, role: Role) -> Result<bool> {
         let key = (role, T::stable_name().to_owned());
@@ -131,6 +160,7 @@ impl World {
         }
         Ok(false)
     }
+
     /// Encode entities in stable UID order, their registered values and their graph.
     pub fn save(&self) -> Result<Vec<u8>> {
         let mut rows = Vec::with_capacity(self.len());
@@ -142,6 +172,7 @@ impl World {
         rows.sort_unstable_by_key(|row| row.0);
         self.save_rows(&rows, false)
     }
+
     /// Encode either a complete world or a selection with an explicit external directory.
     fn save_rows(&self, rows: &[(Uid, Entity)], selection: bool) -> Result<Vec<u8>> {
         let mut bytes = Vec::with_capacity(rows.len().saturating_mul(32));
@@ -182,7 +213,7 @@ impl World {
             blob(&mut bytes, name.as_bytes())?;
             frame::schema(&mut bytes, &*codec.schema)?;
             let header = bytes.len();
-            bytes.resize(header + 8, 0);
+            bytes.resize(header + SECTION_HEADER, 0);
             let records = (codec.save)(
                 self,
                 rows,
@@ -196,10 +227,10 @@ impl World {
                 bytes.truncate(start);
                 continue;
             }
-            let extent =
-                u32::try_from(bytes.len() - header - 8).map_err(|_| error("section too large"))?;
-            bytes[header..header + 4].copy_from_slice(&(records as u32).to_le_bytes());
-            bytes[header + 4..header + 8].copy_from_slice(&extent.to_le_bytes());
+            let extent = u32::try_from(bytes.len() - header - SECTION_HEADER)
+                .map_err(|_| error("section too large"))?;
+            let fields = [(records as u32).to_le_bytes(), extent.to_le_bytes()];
+            bytes[header..header + SECTION_HEADER].copy_from_slice(fields.as_flattened());
             sections += 1;
         }
         bytes[section_count..section_count + 4].copy_from_slice(&sections.to_le_bytes());
@@ -211,10 +242,12 @@ impl World {
         }
         Ok(bytes)
     }
+
     /// Merge a complete file into this world, returning the new entities in file order.
     pub fn load(&mut self, bytes: &[u8]) -> Result<Vec<Entity>> {
         self.load_with(bytes, LoadOptions::default())
     }
+
     /// Decode a world or scene atomically under the caller's identity and reference policy.
     pub fn load_with(&mut self, bytes: &[u8], options: LoadOptions) -> Result<Vec<Entity>> {
         let mut file = Cursor(bytes);
@@ -238,8 +271,8 @@ impl World {
         }
         let outside =
             scene::Endpoints::read(&mut file, extended, &uids, self, options.keep_external)?;
-        let tickets: Vec<_> = (0..n).map(|_| self.reserve()).collect();
-        let entities: Vec<_> = tickets.iter().map(Reservation::entity).collect();
+        let mut tickets = self.pool.reserve_many(self.id, n);
+        let entities = tickets.entities().to_vec();
         let resolve = |raw| {
             let uid = Uid::from_saved(raw)?;
             if let Ok(i) = uids.binary_search(&uid) {
@@ -257,8 +290,8 @@ impl World {
         for _ in 0..file.count()? {
             let tag = file.take(1)?[0];
             let role = match tag {
-                3 => Role::Resource,
-                4 => Role::Shared,
+                RESOURCE_TAG => Role::Resource,
+                SHARED_TAG => Role::Shared,
                 _ => Role::Component,
             };
             let name = file.text()?;
@@ -286,44 +319,47 @@ impl World {
             return Err(error("trailing world data"));
         }
         graph.capture_residents(self, n, &outside.handles);
+        if !options.fresh_uids {
+            identity::import(&uids);
+        }
+        identity::import(&outside.uids);
+        for (token, uid) in outside.tokens {
+            self.external.bind(token, uid);
+        }
+        let identities = if options.fresh_uids {
+            // Fresh allocation is increasing, as is the validated local directory. Skip an
+            // accidental match with a foreign template without reserving its pages globally.
+            let mut template = uids.iter().copied().peekable();
+            (0..n)
+                .map(|_| {
+                    loop {
+                        let candidate = self.identities.allocate();
+                        while template.next_if(|saved| *saved < candidate).is_some() {}
+                        if template.next_if_eq(&candidate).is_none() {
+                            break candidate;
+                        }
+                    }
+                })
+                .collect()
+        } else {
+            uids
+        };
         let mut shapes = vec![0; n];
         for column in &mut columns {
             column.shapes(self, &mut shapes);
         }
-        if !options.fresh_uids {
-            crate::identity::import(&uids);
-        }
-        crate::identity::import(&outside.uids);
-        for (token, uid) in outside.tokens {
-            self.external.bind(token, uid);
-        }
-        // Fresh allocation is increasing, as is the validated local directory. Skip an
-        // accidental match with a foreign template without reserving its pages globally.
-        let mut template = uids.iter().copied().peekable();
-        for (((ticket, &entity), &uid), &shape) in
-            tickets.into_iter().zip(&entities).zip(&uids).zip(&shapes)
-        {
-            let uid = if options.fresh_uids {
-                loop {
-                    let candidate = self.identities.allocate();
-                    while template.next_if(|saved| *saved < candidate).is_some() {}
-                    if template.next_if_eq(&candidate).is_none() {
-                        break candidate;
-                    }
-                }
-            } else {
-                uid
-            };
+        graph.shapes(self, &mut shapes, &identities, &outside.handles);
+        for ((&entity, &uid), &shape) in entities.iter().zip(&identities).zip(&shapes) {
             self.activate_uid(entity, shape, uid);
-            ticket.commit();
+            tickets.commit();
         }
         self.tables.counters.spawns += n as u64;
         let replaced: Vec<_> = columns
             .into_iter()
             .filter_map(|column| column.publish(self, &entities, &shapes))
             .collect();
-        let mut notices = super::relation::Notices::for_residents(outside.handles.iter().copied());
-        graph.publish(self, &entities, &outside.handles, &mut notices);
+        let mut notices = Notices::for_residents(outside.handles.iter().copied());
+        graph.publish(self, &entities, &shapes, &outside.handles, &mut notices);
         self.publish_import(&entities, notices);
         drop(replaced);
         Ok(entities)

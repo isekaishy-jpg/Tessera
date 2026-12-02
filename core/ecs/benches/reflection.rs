@@ -1,9 +1,13 @@
 //! Field projection and world file workloads on the sprint fixtures.
-mod common;
+
 use common::{CELL, Pose, ms, prototypes, random, report, spawn_cell};
-use std::{hint::black_box, time::Instant};
+use std::hint::black_box;
+use std::process::{Command, ExitCode};
+use std::time::Instant;
 use tessera_ecs::reflect::{Decoder, Encoder, Kind, PathStep, Result, SchemaBuilder};
 use tessera_ecs::{ChildOf, Component, Entity, Reflect, Value, Vec3, World};
+
+mod common;
 
 impl Reflect for Pose {
     fn describe(b: &mut SchemaBuilder) -> Kind {
@@ -13,20 +17,23 @@ impl Reflect for Pose {
                 .into(),
         )
     }
+
     fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
         for v in &self.0 {
             out.item(v)?;
         }
         Ok(())
     }
+
     fn decode(input: &mut Decoder<'_, '_>, node: usize) -> Result<Self> {
         let mut fields = [0.; 8];
         input.fields(node, |input, i, child| {
             fields[i] = input.item(child)?;
             Ok(())
         })?;
-        Ok(common::Field(fields))
+        Ok(Self(fields))
     }
+
     fn child(&self, step: &PathStep) -> Option<&dyn Reflect> {
         let PathStep::Field(i) = step else {
             return None;
@@ -45,7 +52,7 @@ fn handles() -> bool {
     }
     let id = world.reflect::<Pose>().unwrap();
     let handle = world.path_handle(id, "scale").unwrap();
-    let mut seed = 0x358a9fb881;
+    let mut seed = 0x35_8a9f_b881;
     let mut times = Vec::new();
     for _ in 0..15 {
         let indices: Vec<_> = (0..100_000)
@@ -76,6 +83,7 @@ struct Stats {
     /// Maximum hit points.
     max: f32,
 }
+
 /// String-owning persistence fixture.
 #[derive(Clone, Component, Reflect)]
 struct Unit {
@@ -88,9 +96,11 @@ struct Unit {
     /// Live marker.
     alive: bool,
 }
+
 /// Authoring position, present on every editor row.
 #[derive(Clone, Component, Reflect)]
 struct Position(Vec3);
+
 /// Optional editor entity with an indirect relationship to its parent.
 #[derive(Clone, Component, Reflect)]
 struct Npc {
@@ -202,7 +212,7 @@ fn author() -> bool {
 }
 
 /// Keep the large mixed scene outside the persistence workload's allocator lifetime.
-fn main() {
+fn main() -> ExitCode {
     let mode = std::env::args().find(|s| matches!(&**s, "handles" | "units" | "editor"));
     let ok = match mode.as_deref() {
         Some("handles") => handles(),
@@ -211,15 +221,18 @@ fn main() {
         _ => ["handles", "units", "editor"]
             .into_iter()
             .map(|m| {
-                std::process::Command::new(std::env::current_exe().unwrap())
-                    .arg(m)
-                    .status()
-                    .unwrap()
-                    .success()
+                let mut child = Command::new(std::env::current_exe().unwrap());
+                child.arg(m);
+                if std::env::args().any(|arg| arg == "--samples") {
+                    child.arg("--samples");
+                }
+                child.status().unwrap().success()
             })
             .fold(true, |all, passed| all & passed),
     };
-    if !ok {
-        std::process::exit(1);
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

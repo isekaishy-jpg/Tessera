@@ -1,7 +1,8 @@
 //! Writable byte grants participate in normal world tracking and publish after a successful call.
+
 use bytemuck::{Pod, Zeroable};
 use tessera_ecs::{Component, QueryState, Reflect, World};
-use tessera_luau::{Execution, Field, Script, ScriptLimits};
+use tessera_luau::{Error, Execution, Field, Script, ScriptLimits};
 
 #[repr(C)]
 #[derive(Clone, Copy, Component, Reflect, Pod, Zeroable)]
@@ -9,15 +10,18 @@ struct Sample {
     prefix: u32,
     value: u32,
 }
+
 #[repr(transparent)]
 #[derive(Clone, Copy, Component, Reflect, Pod, Zeroable)]
 struct Delta(u32);
+
 #[derive(Clone, Component)]
 struct Group;
 
 #[repr(transparent)]
 #[derive(Clone, Copy, Reflect, Pod, Zeroable)]
 struct Managed(u32);
+
 impl Component for Managed {
     const MANAGED: bool = true;
 }
@@ -63,10 +67,7 @@ fn frame_admission_reclaims_across_kernels_and_preserves_script_owned_buffers() 
     let error = check
         .buffers(&mut [field.detached(slice), field.detached(slice)])
         .unwrap_err();
-    assert!(
-        matches!(error, tessera_luau::Error::MemoryError(_)),
-        "{error}"
-    );
+    assert!(matches!(error, Error::MemoryError(_)), "{error}");
     check.buffers(&mut [field.detached(&rows[..1])]).unwrap();
 }
 

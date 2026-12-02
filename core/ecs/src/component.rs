@@ -1,10 +1,12 @@
 //! Component storage policies and errors from structural changes.
 
-use crate::{ComponentId, Entity, RegistryError, Uid};
+use crate::reflect::{self, RegisterComponent};
+use crate::{ComponentId, Entity, ReflectError, RegistryError, Uid};
+use smallvec::SmallVec;
 use std::fmt;
 
 /// Contiguous per-entity list with inline capacity N and automatic heap spill.
-pub type Buffer<T, const N: usize> = smallvec::SmallVec<[T; N]>;
+pub type Buffer<T, const N: usize> = SmallVec<[T; N]>;
 
 impl<T: Clone + Send + Sync + 'static, const N: usize> Component for Buffer<T, N> {}
 
@@ -24,7 +26,7 @@ pub enum Storage {
 ///
 /// The value is a private copy. An error aborts the clone, move or merge before anything is
 /// published.
-pub type EntityRemapper<T> = fn(&mut T, &dyn Fn(Entity) -> Entity) -> crate::reflect::Result<()>;
+pub type EntityRemapper<T> = fn(&mut T, &dyn Fn(Entity) -> Entity) -> reflect::Result<()>;
 
 /// A Rust value that can be stored, moved and cloned by a world.
 ///
@@ -46,7 +48,7 @@ pub trait Component: Clone + Send + Sync + 'static {
     const REMAP: Option<EntityRemapper<Self>> = None;
 
     /// Optional field-schema installer for reflective Rust components.
-    const REFLECT: Option<crate::reflect::RegisterComponent<Self>> = None;
+    const REFLECT: Option<RegisterComponent<Self>> = None;
 }
 
 /// Errors detected before applying a structural change.
@@ -54,7 +56,7 @@ pub trait Component: Clone + Send + Sync + 'static {
 pub enum StorageError {
     /// A reflection registration conflicts with another stable schema, or a transfer's
     /// entity remap failed.
-    Reflection(crate::ReflectError),
+    Reflection(ReflectError),
     /// A hierarchy or prefab definition would become its own ancestor.
     RelationCycle,
     /// Traversal requires a directed, single-parent relation.
@@ -101,7 +103,7 @@ impl fmt::Display for StorageError {
             Self::RelationCycle => f.write_str("relationship would create an ancestry cycle"),
             Self::ExpectedHierarchy => f.write_str("expected a directed exclusive relationship"),
             Self::AliasedPropagation => f.write_str("propagation input aliases its output"),
-            Self::InvalidName => f.write_str("expected a nonempty name without '/'"),
+            Self::InvalidName => f.write_str("expected a nonempty name without the path separator"),
             Self::DuplicateName(name) => write!(f, "sibling already named {name}"),
             Self::ExpectedPrefab(e) => write!(f, "entity {e:?} is not a prefab"),
             Self::ManagedComponent(name) => write!(f, "{name} is maintained by its world API"),

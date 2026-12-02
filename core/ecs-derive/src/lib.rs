@@ -1,8 +1,10 @@
 //! Derives for Tessera component storage policies and safe field reflection.
+
 use proc_macro::TokenStream;
-use proc_macro2::TokenStream as Tokens;
+use proc_macro_crate::{FoundCrate, crate_name};
+use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote};
-use syn::{DeriveInput, LitStr, parse_macro_input, parse_quote};
+use syn::{Attribute, DeriveInput, Ident, LitStr, parse_macro_input, parse_quote};
 
 mod fields;
 mod generics;
@@ -10,11 +12,11 @@ mod reflection;
 
 /// Resolve the published crate even if a consumer renamed its Cargo dependency.
 fn ecs() -> syn::Result<Tokens> {
-    let found = proc_macro_crate::crate_name("tessera-ecs")
-        .map_err(|e| syn::Error::new(proc_macro2::Span::call_site(), e.to_string()))?;
+    let found =
+        crate_name("tessera-ecs").map_err(|e| syn::Error::new(Span::call_site(), e.to_string()))?;
     let name = match found {
-        proc_macro_crate::FoundCrate::Itself => format_ident!("tessera_ecs"),
-        proc_macro_crate::FoundCrate::Name(name) => format_ident!("{}", name),
+        FoundCrate::Itself => format_ident!("tessera_ecs"),
+        FoundCrate::Name(name) => format_ident!("{}", name),
     };
     Ok(quote!(::#name))
 }
@@ -71,14 +73,14 @@ fn component_impl(mut input: DeriveInput) -> syn::Result<Tokens> {
         bounds.predicates.push(parse_quote!(Self: #root::Reflect));
     }
     let (ig, tg, wc) = input.generics.split_for_impl();
-    let store = storage.map(|s| quote!(const STORAGE:#root::Storage=#root::Storage::#s;));
+    let store = storage.map(|s| quote!(const STORAGE: #root::Storage = #root::Storage::#s;));
     let reflect = reflected.then(|| {
         quote!(
             const REFLECT: ::core::option::Option<#root::reflect::RegisterComponent<Self>> =
                 ::core::option::Option::Some(#root::reflect::RegisterComponent::AUTO);
         )
     });
-    Ok(quote!(impl #ig #root::Component for #name #tg #wc {#store #reflect}))
+    Ok(quote!(impl #ig #root::Component for #name #tg #wc { #store #reflect }))
 }
 
 /// Generate a typed schema, checked field projections and logical wire operations.
@@ -91,18 +93,18 @@ pub fn reflect(tokens: TokenStream) -> TokenStream {
 }
 
 /// Optional stable wire name for a type, member or variant.
-fn wire_name(attrs: &[syn::Attribute]) -> syn::Result<Option<LitStr>> {
+fn wire_name(attrs: &[Attribute]) -> syn::Result<Option<LitStr>> {
     Ok(reflect_options(attrs, false)?.0)
 }
 
 /// Default wire spelling of a named member, independent of Rust keyword escaping.
-fn implicit_name(id: &syn::Ident) -> String {
+fn implicit_name(id: &Ident) -> String {
     id.to_string().trim_start_matches("r#").to_owned()
 }
 
 /// Parse the wire name and, at type scope, an override for inferred where predicates.
 fn reflect_options(
-    attrs: &[syn::Attribute],
+    attrs: &[Attribute],
     type_scope: bool,
 ) -> syn::Result<(Option<LitStr>, Option<LitStr>)> {
     let mut name = None;

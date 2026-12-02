@@ -1,26 +1,44 @@
 //! Live world state and lifecycle operations.
 
+use crate::auxiliary::Auxiliary;
+use crate::column::Owned;
 use crate::entity::{Allocator, Pool, WorldId};
+use crate::identity::Identities;
+use crate::shared::Interned;
+use crate::table::{Location, Tables};
 use crate::{ComponentId, Entity, Registry, RegistryError, Reservation, Tick, Uid};
+use observe::Batch;
+use rustc_hash::FxHashMap;
 use std::alloc::Layout;
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use storage::RemovalHook;
 
 mod bundle;
 mod grouping;
 mod history;
-pub use history::{History, HistoryError, RestoreReport};
 mod lookup;
 mod observe;
 mod persist;
-pub use persist::LoadOptions;
-mod reflection;
-use observe::Batch;
-pub use observe::On;
 mod query;
+mod reflection;
 pub(crate) mod relation;
 mod schedule;
+mod slots;
+mod snapshot;
+mod stats;
+mod storage;
+mod stream;
+mod transfer;
+mod undo;
+mod workers;
+mod writer;
+
+pub use bundle::{Bundle, DynamicBundle};
+pub use history::{History, HistoryError, RestoreReport};
 pub use lookup::Lookup;
+pub use observe::On;
+pub use persist::LoadOptions;
 pub use query::{
     Added, Changed, Disabled, Enabled, Has, IncludeDisabled, Inherit, InheritedSlice, Or, Prefab,
     Query, QueryAccess, QueryData, QueryError, QueryFilter, QueryState, SliceMut, SliceOrigin,
@@ -31,26 +49,13 @@ pub use schedule::{
     RemovedComponents, Res, ResMut, RunFlags, Schedule, ScheduleError, Signals, State,
     StateMachine, StepCount, SystemTiming, WorldRef, in_state,
 };
-mod slots;
-mod snapshot;
 pub use snapshot::CloneError;
-mod stats;
-mod storage;
 pub use stats::{ComponentStats, TableStats, WorldStats};
-mod stream;
 pub use stream::Merge;
-mod writer;
 pub use writer::{ComponentKey, DynamicSpawner};
-mod transfer;
-mod undo;
-mod workers;
-use crate::auxiliary::Auxiliary;
-use crate::table::{Location, Tables};
-pub use bundle::{Bundle, DynamicBundle};
-use storage::RemovalHook;
 
 /// Component descriptors and previous values from one retired row.
-type Detached = Vec<(usize, Option<crate::column::Owned>)>;
+type Detached = Vec<(usize, Option<Owned>)>;
 
 /// The identity currently occupying a slot.
 #[derive(Clone, Copy)]
@@ -87,21 +92,21 @@ pub struct World {
     /// Cold UID data kept outside the hot table/row/generation slot.
     uids: Vec<Option<Uid>>,
     /// Live entity by stable UID.
-    identities: crate::identity::Identities,
+    identities: Identities,
     /// Foreign endpoints retained during private scene loading.
     external: persist::scene::Externals,
-    /// Descriptor catalogue.
+    /// Descriptor catalog.
     registry: Registry,
     /// Logical names and field operations bound to this world's descriptors.
-    reflection: reflection::Catalogue,
+    reflection: reflection::Catalog,
     /// Typed singletons.
-    resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    resources: FxHashMap<TypeId, Box<dyn Any + Send + Sync>>,
     /// Typed event buffers published at schedule frame boundaries.
     events: schedule::events::Events,
     /// Explicit policies for cloning resource values.
-    resource_cloners: HashMap<TypeId, snapshot::ResourceCloner>,
+    resource_cloners: FxHashMap<TypeId, snapshot::ResourceCloner>,
     /// Typed component entity-field remappers keyed by descriptor index.
-    remappers: HashMap<usize, snapshot::Remapper>,
+    remappers: FxHashMap<usize, snapshot::Remapper>,
     /// Current change clock.
     tick: Tick,
     /// Extended tick count distinguishes dormant queries across a complete 32-bit wrap.
@@ -109,19 +114,19 @@ pub struct World {
     /// Archetype rows and dense component values.
     tables: Tables,
     /// Interned shared component values, independent for each type.
-    shared: HashMap<usize, Box<dyn crate::shared::Interned>>,
+    shared: FxHashMap<usize, Box<dyn Interned>>,
     /// Churn-heavy sets and packed tags by descriptor index.
-    auxiliary: rustc_hash::FxHashMap<usize, Auxiliary>,
+    auxiliary: FxHashMap<usize, Auxiliary>,
     /// Value-aware removal callbacks.
-    hooks: HashMap<usize, RemovalHook>,
+    hooks: FxHashMap<usize, RemovalHook>,
     /// Reentrant world observers, with publication deferred across bulk mutations.
     observers: observe::Observers,
     /// Removed entity handles for explicitly observed types.
-    removed: HashMap<usize, Vec<Entity>>,
+    removed: FxHashMap<usize, Vec<Entity>>,
     /// Generation of the public removal observation window.
     removal_epoch: u64,
     /// Validated typed tuple layouts.
-    plans: rustc_hash::FxHashMap<TypeId, bundle::Plan>,
+    plans: FxHashMap<TypeId, bundle::Plan>,
     /// Most recent tuple layout for consecutive scalar spawns of the same type.
     last_plan: Option<(TypeId, bundle::Plan)>,
     /// Most recent single-entity transfer layout.
@@ -136,7 +141,7 @@ pub struct World {
     prefabs: relation::prefab::Prefabs,
     /// Background threads shared by this world's schedules and standalone queries. Callers
     /// clone the handle before borrowing the world, so a running split never borrows it.
-    workers: std::sync::Arc<std::sync::OnceLock<workers::Pool>>,
+    workers: Arc<OnceLock<workers::Pool>>,
 }
 
 impl Default for World {
@@ -159,18 +164,18 @@ impl World {
             external: Default::default(),
             registry: Registry::new(id),
             reflection: Default::default(),
-            resources: HashMap::new(),
+            resources: FxHashMap::default(),
             events: Default::default(),
-            resource_cloners: HashMap::new(),
-            remappers: HashMap::new(),
+            resource_cloners: FxHashMap::default(),
+            remappers: FxHashMap::default(),
             tick: Tick::default(),
             elapsed_ticks: 0,
             tables: Tables::default(),
-            shared: HashMap::new(),
+            shared: FxHashMap::default(),
             auxiliary: Default::default(),
-            hooks: HashMap::new(),
+            hooks: Default::default(),
             observers: Default::default(),
-            removed: HashMap::new(),
+            removed: Default::default(),
             removal_epoch: 0,
             plans: Default::default(),
             last_plan: None,
@@ -184,7 +189,7 @@ impl World {
     }
 
     /// Process-local identity used to bind external services to this world.
-    pub fn id(&self) -> crate::WorldId {
+    pub fn id(&self) -> WorldId {
         self.id
     }
 

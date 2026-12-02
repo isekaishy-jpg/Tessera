@@ -1,13 +1,16 @@
 //! Generic payloads, wire selectors and selective entity traversal.
+
 // Exercise legal generic names that previously captured generated names.
 #![allow(non_upper_case_globals)]
+
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{BuildHasher, DefaultHasher};
-use tessera_ecs::reflect::{Decoder, Encoder, EntityMapper, Kind, SchemaBuilder};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+use tessera_ecs::reflect::{Decoder, Encoder, EntityMapper, Kind, Result, SchemaBuilder};
 use tessera_ecs::{
     Assets, CloneError, Component, Entity, EntityRemapper, Handle, Reflect, ReflectError, Schema,
-    Value, World,
+    Shared, Value, World,
 };
 
 #[derive(Reflect)]
@@ -15,15 +18,18 @@ struct Index<K> {
     selected: K,
     entries: HashMap<K, u32>,
 }
+
 #[derive(Reflect)]
 struct AssetList<A> {
     meshes: Vec<Handle<A>>,
 }
+
 #[derive(Clone, Reflect)]
 struct Branch<T> {
     payload: T,
     children: Vec<Twig<T>>,
 }
+
 #[derive(Clone, Reflect)]
 struct Twig<T> {
     parents: Vec<Branch<T>>,
@@ -31,37 +37,41 @@ struct Twig<T> {
 
 #[test]
 fn nested_maps_and_recursive_keys_supply_independent_bounds() {
-    use std::collections::BTreeMap;
-    use std::hash::BuildHasherDefault;
-
     #[derive(Reflect)]
     struct Nested<K> {
         selected: K,
         entries: Vec<HashMap<K, Vec<u32>>>,
     }
+
     #[derive(Reflect)]
     struct Trie<K> {
         children: BTreeMap<K, Self>,
     }
+
     #[derive(Reflect)]
     struct Hashed<K, S> {
         children: Vec<HashMap<K, Self, S>>,
     }
+
     #[derive(Reflect)]
     struct Tree<T> {
         datum: T,
         links: Vec<BTreeMap<u32, Link<T>>>,
     }
+
     #[derive(Reflect)]
     struct Link<T> {
         parents: Vec<Tree<T>>,
     }
+
     type Edges<K, V> = BTreeMap<K, V>;
+
     #[derive(Reflect)]
     #[reflect(bound = "K: Reflect + Ord")]
     struct Aliased<K> {
         children: Edges<K, Self>,
     }
+
     for schema in [
         Schema::of::<Nested<u32>>(),
         Schema::of::<Trie<String>>(),
@@ -82,6 +92,7 @@ fn raw_variant_names_load_old_scenes_and_preserve_explicit_labels() {
         #[reflect(name = "r#type")]
         Old { r#match: u32 },
     }
+
     #[derive(Clone, Component, Reflect)]
     #[reflect(name = "test.raw")]
     enum Current {
@@ -91,6 +102,7 @@ fn raw_variant_names_load_old_scenes_and_preserve_explicit_labels() {
         #[reflect(name = "r#kept")]
         Kept,
     }
+
     #[derive(Clone, Component, Reflect)]
     #[reflect(name = "test.raw")]
     enum Exact {
@@ -100,6 +112,7 @@ fn raw_variant_names_load_old_scenes_and_preserve_explicit_labels() {
             r#match: u32,
         },
     }
+
     let mut old = World::new();
     old.persist::<Legacy>().unwrap();
     let e = old.spawn((Legacy::Old { r#match: 37 },)).unwrap();
@@ -135,20 +148,27 @@ fn wrapper_fields_and_recursive_generic_payloads_determine_schema_bounds() {
         Second(bool),
         Third(str),
     }
+
     Schema::of::<Names<u32, f32, String>>().validate().unwrap();
+
     trait Data {
         type Item;
     }
+
     impl Data for u32 {
         type Item = String;
     }
+
     #[derive(Reflect)]
     struct Projected<T: Data> {
         owner: T,
         values: Vec<T::Item>,
     }
+
     Schema::of::<Projected<u32>>().validate().unwrap();
+
     struct Mesh;
+
     let meshes = Assets::<Mesh>::default();
     let list = AssetList {
         meshes: vec![meshes.get("hero")],
@@ -168,10 +188,12 @@ struct Config<const rest: usize, const __tessera_field_0: usize> {
     point: Point,
     state: State<__tessera_field_0>,
 }
+
 #[derive(Clone, Reflect)]
 struct Point {
     x: u32,
 }
+
 #[derive(Clone, Reflect)]
 enum State<const path: usize> {
     #[reflect(name = "active.λ")]
@@ -185,6 +207,7 @@ enum State<const path: usize> {
 #[test]
 fn quoted_names_and_const_parameters_survive_access_and_persistence() {
     type Data = Config<2, 1>;
+
     let mut w = World::new();
     w.persist::<Data>().unwrap();
     let id = w.reflected_component("test.quoted.Config").unwrap();
@@ -219,15 +242,19 @@ fn quoted_names_and_const_parameters_survive_access_and_persistence() {
 }
 
 thread_local! { static HASHES: Cell<usize> = const { Cell::new(0) }; }
+
 #[derive(Clone, Default)]
 struct CountHashes;
+
 impl BuildHasher for CountHashes {
     type Hasher = DefaultHasher;
+
     fn build_hasher(&self) -> DefaultHasher {
         HASHES.with(|calls| calls.set(calls.get() + 1));
         DefaultHasher::new()
     }
 }
+
 #[derive(Clone, Component, Reflect)]
 #[component(reflect)]
 struct Maps {
@@ -236,6 +263,7 @@ struct Maps {
     owners: HashMap<Entity, Vec<Entity>>,
     recursive: Branch<Entity>,
 }
+
 #[test]
 fn transfer_skips_scalar_maps_and_updates_values_without_hashing_scalar_keys() {
     let mut src = World::new();
@@ -269,29 +297,34 @@ fn transfer_skips_scalar_maps_and_updates_values_without_hashing_scalar_keys() {
 
 #[test]
 fn shared_keys_reuse_the_registration_plan_in_snapshots_and_transfers() {
-    use tessera_ecs::Shared;
-    use tessera_ecs::reflect::Result;
     thread_local! { static BUILDS: Cell<usize> = const { Cell::new(0) }; }
+
     #[derive(Clone, Hash, PartialEq, Eq)]
     struct Counted(Entity);
+
     impl Reflect for Counted {
         fn describe(_: &mut SchemaBuilder) -> Kind {
             BUILDS.with(|n| n.set(n.get() + 1));
             Kind::Entity
         }
+
         fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
             self.0.encode(out)
         }
+
         fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self> {
             Entity::decode(input, plan).map(Self)
         }
+
         fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
             self.0 = map(self.0);
             Ok(())
         }
     }
+
     #[derive(Clone, Hash, PartialEq, Eq, Reflect)]
     struct Key(Counted);
+
     let mut src = World::new();
     src.persist_shared::<Key>().unwrap();
     let row = src.spawn_empty();
@@ -315,6 +348,7 @@ fn collide() -> ReflectError {
 /// Entity-keyed hash map whose remapper sends every key to the first one.
 #[derive(Clone, Reflect)]
 struct HashKeys(HashMap<Entity, u32>);
+
 impl Component for HashKeys {
     const REMAP: Option<EntityRemapper<Self>> = Some(|keys, map| {
         let anchor = *keys.0.keys().next().unwrap();
@@ -325,27 +359,33 @@ impl Component for HashKeys {
 /// An entity key with a total order, so it can key a `BTreeMap`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Keyed(Entity);
+
 impl Ord for Keyed {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         format!("{:?}", self.0).cmp(&format!("{:?}", other.0))
     }
 }
+
 impl PartialOrd for Keyed {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
+
 impl Reflect for Keyed {
     fn describe(_: &mut SchemaBuilder) -> Kind {
         Kind::Entity
     }
-    fn encode(&self, out: &mut Encoder<'_>) -> tessera_ecs::reflect::Result<()> {
+
+    fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
         self.0.encode(out)
     }
-    fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> tessera_ecs::reflect::Result<Self> {
+
+    fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self> {
         Entity::decode(input, plan).map(Self)
     }
-    fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> tessera_ecs::reflect::Result<()> {
+
+    fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
         self.0 = map(self.0);
         Ok(())
     }
@@ -354,6 +394,7 @@ impl Reflect for Keyed {
 /// Ordered map counterpart of `HashKeys`.
 #[derive(Clone, Reflect)]
 struct TreeKeys(BTreeMap<Keyed, u32>);
+
 impl Component for TreeKeys {
     const REMAP: Option<EntityRemapper<Self>> = Some(|keys, map| {
         let anchor = keys.0.keys().next().unwrap().0;
@@ -393,11 +434,13 @@ fn derived_structs_and_enum_variants_propagate_a_key_collision() {
         label: u32,
         keys: HashMap<Entity, u32>,
     }
+
     #[derive(Reflect)]
     enum Choice {
         Empty,
         Held(HashMap<Entity, u32>),
     }
+
     let mut world = World::new();
     let (a, b) = (world.spawn_empty(), world.spawn_empty());
     let mut holder = Holder {
@@ -420,25 +463,30 @@ fn derived_structs_and_enum_variants_propagate_a_key_collision() {
 
 #[test]
 fn shared_values_that_remap_to_one_value_fail_the_clone() {
-    use tessera_ecs::Shared;
     thread_local! { static ANCHOR: Cell<Option<Entity>> = const { Cell::new(None) }; }
+
     #[derive(Clone, Debug, Hash, PartialEq, Eq)]
     struct Pinned(Entity);
+
     impl Reflect for Pinned {
         fn describe(_: &mut SchemaBuilder) -> Kind {
             Kind::Entity
         }
-        fn encode(&self, out: &mut Encoder<'_>) -> tessera_ecs::reflect::Result<()> {
+
+        fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
             self.0.encode(out)
         }
-        fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> tessera_ecs::reflect::Result<Self> {
+
+        fn decode(input: &mut Decoder<'_, '_>, plan: usize) -> Result<Self> {
             Entity::decode(input, plan).map(Self)
         }
-        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> tessera_ecs::reflect::Result<()> {
+
+        fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
             self.0 = map(ANCHOR.get().unwrap());
             Ok(())
         }
     }
+
     let mut src = World::new();
     src.persist_shared::<Pinned>().unwrap();
     let (a, b) = (src.spawn_empty(), src.spawn_empty());

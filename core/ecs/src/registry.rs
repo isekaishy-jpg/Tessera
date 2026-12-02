@@ -1,12 +1,16 @@
 //! Type and runtime component descriptions for a single world.
 
 use crate::entity::WorldId;
+use rustc_hash::{FxHashMap, FxHasher};
 use std::alloc::Layout;
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasher, BuildHasherDefault};
 use std::sync::Arc;
+
+/// Capacity of the inline descriptor directory. Each lookup probes at most two slots.
+pub(crate) const DIRECT_SLOTS: usize = 32;
 
 /// Compact runtime index qualified by its world of registration.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -65,13 +69,10 @@ impl fmt::Display for RegistryError {
 
 impl std::error::Error for RegistryError {}
 
-/// Capacity of the inline descriptor directory. Each lookup probes at most two slots.
-pub(crate) const DIRECT_SLOTS: usize = 32;
-
 /// First inline directory bucket for a type. Typed lookups fold this hash to a constant.
 #[inline]
 pub(crate) fn type_bucket(ty: TypeId) -> usize {
-    BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(ty) as usize % DIRECT_SLOTS
+    BuildHasherDefault::<FxHasher>::default().hash_one(ty) as usize % DIRECT_SLOTS
 }
 
 /// Maps Rust types and script-defined component names to world-local descriptors.
@@ -81,7 +82,7 @@ pub struct Registry {
     /// Existing component descriptors in registration order.
     entries: Vec<ComponentInfo>,
     /// Lookup of typed components by Rust identity.
-    typed: rustc_hash::FxHashMap<TypeId, ComponentId>,
+    typed: FxHashMap<TypeId, ComponentId>,
     /// A type can occupy its primary slot or the following slot on a collision.
     direct: [Option<(TypeId, ComponentId)>; DIRECT_SLOTS],
     /// Lookup of runtime-defined components by explicit name.
@@ -96,6 +97,7 @@ impl Registry {
             None => self.dynamic.get(&info.name).copied(),
         }
     }
+
     /// Get the source descriptor by an internally validated local index.
     pub(crate) fn entry(&self, index: usize) -> &ComponentInfo {
         &self.entries[index]
@@ -127,6 +129,7 @@ impl Registry {
                 .index as usize
         }
     }
+
     /// Preserve descriptor positions and issue all public IDs in the destination namespace.
     pub(crate) fn snapshot(&self, world: WorldId) -> Self {
         let rekey = |id: &ComponentId| ComponentId {
@@ -147,6 +150,7 @@ impl Registry {
                 .collect(),
         }
     }
+
     /// Create an empty registry bound to one world.
     pub(crate) fn new(world: WorldId) -> Self {
         Self {

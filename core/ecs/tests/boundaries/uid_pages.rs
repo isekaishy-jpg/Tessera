@@ -1,4 +1,5 @@
 //! Representation boundaries for interleaved allocation and sparse imports.
+
 use super::{Identities, SIZE, Uid};
 
 /// A deterministic UID inside a synthetic page.

@@ -1,9 +1,12 @@
 //! Stable identities at the boundary between a saved selection and its destination.
-use super::{Cursor, graph::RelationCodec};
+
+use super::graph::RelationCodec;
+use super::{Cursor, count};
 use crate::entity::WorldId;
 use crate::reflect::{Result, error};
-use crate::{Entity, Uid, World};
+use crate::{Entity, Relation, Uid, World};
 use rustc_hash::FxHashMap;
+use std::any::TypeId;
 use std::collections::BTreeMap;
 
 /// Identity and external-reference policy for a world or selected scene file.
@@ -43,10 +46,12 @@ impl Externals {
         self.uids.insert(token, uid);
         self.tokens.entry(uid).or_insert(token);
     }
+
     /// Translate a token to its canonical equivalent within this registry.
     pub(in crate::world) fn canonical(&self, uid: Uid) -> Option<Entity> {
         self.tokens.get(&uid).copied()
     }
+
     /// Snapshot deferred graph ownership into another namespace.
     pub(in crate::world) fn snapshot(&self, map: &dyn Fn(Entity) -> Entity) -> Self {
         let mut copy = Self {
@@ -64,20 +69,18 @@ impl Externals {
         }
         copy
     }
+
     /// Store an unbound forward edge under its source for subsequent edits and destruction.
     pub(in crate::world) fn defer(&mut self, mut edge: DeferredEdge) {
         edge.target = self.tokens[&self.uids[&edge.target]];
         self.edges.entry(edge.source).or_default().push(edge);
     }
+
     /// Remove matching deferred relationships after a successful structural edit.
-    pub(in crate::world) fn forget<R: crate::Relation>(
-        &mut self,
-        owner: Entity,
-        target: Option<Uid>,
-    ) {
+    pub(in crate::world) fn forget<R: Relation>(&mut self, owner: Entity, target: Option<Uid>) {
         if let Some(edges) = self.edges.get_mut(&owner) {
             edges.retain(|edge| {
-                edge.codec.ty != std::any::TypeId::of::<R>()
+                edge.codec.ty != TypeId::of::<R>()
                     || target.is_some_and(|uid| self.uids[&edge.target] != uid)
             });
             if edges.is_empty() {
@@ -96,6 +99,7 @@ pub(super) struct Endpoints {
     /// Tokens to adopt only after all remaining sections have validated.
     pub(super) tokens: FxHashMap<Entity, Uid>,
 }
+
 impl Endpoints {
     /// Read a bounded ordered list disjoint from the local directory.
     pub(super) fn read(
@@ -163,6 +167,7 @@ impl World {
         }
         self.save_rows(&rows, true)
     }
+
     /// Resolve an actual row or a previously encoded external endpoint.
     pub(in crate::world) fn saved_uid(&self, e: Entity) -> Option<Uid> {
         self.uid(e).or_else(|| self.external.uids.get(&e).copied())
@@ -176,7 +181,7 @@ pub(super) fn insert_directory(
     refs: BTreeMap<Uid, Entity>,
 ) -> Result<()> {
     let mut header = Vec::with_capacity(4 + 8 * refs.len());
-    super::count(&mut header, refs.len())?;
+    count(&mut header, refs.len())?;
     for uid in refs.into_keys() {
         header.extend_from_slice(&uid.get().to_le_bytes());
     }

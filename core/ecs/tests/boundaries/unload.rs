@@ -4,23 +4,31 @@ use crate::{ChildOf, Component, Entity, LoadOptions, On, Shared, Storage, World}
 
 #[derive(Clone)]
 struct Zone;
+
 impl Component for Zone {}
+
 #[derive(Clone)]
 struct Resident;
+
 impl Component for Resident {}
+
 #[derive(Clone)]
 struct Mark;
+
 impl Component for Mark {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 #[derive(Clone)]
 struct Flag;
+
 impl Component for Flag {
     const STORAGE: Storage = Storage::Toggle;
 }
 
 /// Rows keyed by `Shared(1u8)`.
 const ZONE: usize = 4;
+
 /// Rows outside the zone, more than `ZONE` so a feature on all of them outnumbers the zone.
 const RESIDENTS: usize = 12;
 

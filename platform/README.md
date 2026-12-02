@@ -1,6 +1,7 @@
 # platform
 
-FFI and safe single-API wrappers over the OS, the GPU driver and native libraries, one crate per API, such as `vk`, `window`, `input`, `fs`, `audio-device`, `box3d-sys` and `luau-sys`.
+FFI and safe single-API wrappers over the OS, the GPU driver and native libraries, one crate per
+API, such as `vk`, `window`, `input`, `fs`, `audio-device`, `box3d-sys` and `luau-sys`.
 
 - **Depends on:** `core/`.
 - **`unsafe`:** allowed (FFI); every `unsafe` block has a `// SAFETY:` comment.

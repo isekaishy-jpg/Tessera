@@ -1,10 +1,12 @@
-//! Typed, ordered deferred commands with cancellable entity reservations.
+//! Typed, ordered deferred commands with cancelable entity reservations.
 
 use super::{ScheduleError, World};
 use crate::entity::{Allocator, WorldId};
 use crate::{Bundle, Component, Entity, Reservation, StorageError};
+use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;
+use std::marker::PhantomData;
 
 /// One operation whose owned arguments live together in a reusable typed queue.
 trait Operation: Send + 'static {
@@ -16,6 +18,7 @@ trait Operation: Send + 'static {
 trait Queue: Any + Send {
     /// Publish consecutive operations of this type in their original order.
     fn apply_run(&mut self, world: &mut World, count: usize) -> Result<(), ScheduleError>;
+
     /// Release unpublished payloads, including reservations.
     fn discard(&mut self);
 }
@@ -41,7 +44,7 @@ impl<T: Operation> Queue for VecDeque<T> {
 #[derive(Default)]
 pub struct CommandQueue {
     /// Location of the queue for a concrete operation.
-    types: rustc_hash::FxHashMap<TypeId, usize>,
+    types: FxHashMap<TypeId, usize>,
     /// Homogeneous payload storage.
     queues: Vec<Box<dyn Queue>>,
     /// Queue index and length of each consecutive run in call order.
@@ -98,6 +101,7 @@ mod private {
     pub trait Target {
         /// Reserve an entity in the originating world.
         fn reserve(&self) -> Reservation;
+
         /// Enqueue in this system's own stream.
         fn stream(&mut self) -> &mut CommandQueue;
     }
@@ -141,8 +145,7 @@ impl dyn CommandTarget + '_ {
 
     /// Enqueue removal. An absent component is a no-op.
     pub fn remove<T: Component>(&mut self, entity: Entity) {
-        self.stream()
-            .push(Remove::<T>(entity, std::marker::PhantomData));
+        self.stream().push(Remove::<T>(entity, PhantomData));
     }
 
     /// Enqueue destruction. Stale and foreign entity handles have no effect.
@@ -158,6 +161,7 @@ impl dyn CommandTarget + '_ {
 
 /// Reserved initial bundle.
 struct Spawn<B>(Reservation, B);
+
 impl<B: Bundle + Send> Operation for Spawn<B> {
     fn apply(self, world: &mut World) -> Result<(), StorageError> {
         world.spawn_reserved(self.0, self.1)
@@ -166,6 +170,7 @@ impl<B: Bundle + Send> Operation for Spawn<B> {
 
 /// Typed insertion payload.
 struct Insert<T>(Entity, T);
+
 impl<T: Component> Operation for Insert<T> {
     fn apply(self, world: &mut World) -> Result<(), StorageError> {
         world.insert(self.0, self.1).map(drop)
@@ -173,7 +178,8 @@ impl<T: Component> Operation for Insert<T> {
 }
 
 /// Type-directed removal with no payload.
-struct Remove<T>(Entity, std::marker::PhantomData<fn() -> T>);
+struct Remove<T>(Entity, PhantomData<fn() -> T>);
+
 impl<T: Component> Operation for Remove<T> {
     fn apply(self, world: &mut World) -> Result<(), StorageError> {
         world.remove::<T>(self.0);
@@ -183,6 +189,7 @@ impl<T: Component> Operation for Remove<T> {
 
 /// Entity destruction.
 struct Despawn(Entity);
+
 impl Operation for Despawn {
     fn apply(self, world: &mut World) -> Result<(), StorageError> {
         world.despawn(self.0);
@@ -192,6 +199,7 @@ impl Operation for Despawn {
 
 /// User-defined deferred operation.
 struct Custom<F>(F);
+
 impl<F: FnOnce(&mut World) + Send + 'static> Operation for Custom<F> {
     fn apply(self, world: &mut World) -> Result<(), StorageError> {
         (self.0)(world);

@@ -1,7 +1,8 @@
 //! `ApiVersion` admits only Vulkan versions, drops the patch and orders by major then minor;
 //! instance capabilities keep the version they are given.
 
-use tessera_vk::{ApiVersion, CapabilityError, InstanceCapabilities, vk};
+use tessera_vk::vk;
+use tessera_vk::{ApiVersion, CapabilityError, InstanceCapabilities};
 
 #[test]
 fn api_versions_are_vulkan_major_and_minor() {

@@ -1,7 +1,8 @@
 //! Byte storage: [`Plain`], the types whose values may be read from or written as raw bytes, and
 //! [`AlignedBytes`], a byte buffer aligned to 16.
 
-use core::{fmt, slice};
+use core::fmt;
+use core::slice;
 
 /// A type whose values are plain bytes: byte parameters and byte setters take `&[T]` for any
 /// `T: Plain`, and driver output written into such a slice is a valid value.
@@ -14,34 +15,46 @@ use core::{fmt, slice};
 /// # Safety
 ///
 /// Every bit pattern of `size_of::<Self>()` bytes is a valid value of the type, and the type has
-/// no padding bytes (so its bytes are always initialised). `bool`, references, `NonZero*`,
+/// no padding bytes (so its bytes are always initialized). `bool`, references, `NonZero*`,
 /// `char`, enums with invalid discriminants and types with padding do not qualify.
 pub unsafe trait Plain: Copy + 'static {}
 
 // SAFETY: integers and floats accept every bit pattern and have no padding.
 unsafe impl Plain for u8 {}
+
 // SAFETY: as above.
 unsafe impl Plain for u16 {}
+
 // SAFETY: as above.
 unsafe impl Plain for u32 {}
+
 // SAFETY: as above.
 unsafe impl Plain for u64 {}
+
 // SAFETY: as above.
 unsafe impl Plain for usize {}
+
 // SAFETY: as above.
 unsafe impl Plain for i8 {}
+
 // SAFETY: as above.
 unsafe impl Plain for i16 {}
+
 // SAFETY: as above.
 unsafe impl Plain for i32 {}
+
 // SAFETY: as above.
 unsafe impl Plain for i64 {}
+
 // SAFETY: as above.
 unsafe impl Plain for isize {}
+
 // SAFETY: as above.
 unsafe impl Plain for f32 {}
+
 // SAFETY: as above.
 unsafe impl Plain for f64 {}
+
 // SAFETY: an array of `Plain` elements has no padding between elements (its size is `N` times
 // theirs) and accepts every bit pattern its elements accept.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
@@ -97,7 +110,7 @@ impl AlignedBytes {
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         // SAFETY: `Block` is `repr(C)` over `[u8; ALIGN]`, so the blocks are
-        // `len.div_ceil(ALIGN) * ALIGN >= len` initialised, contiguous bytes, borrowed for `self`.
+        // `len.div_ceil(ALIGN) * ALIGN >= len` initialized, contiguous bytes, borrowed for `self`.
         unsafe { slice::from_raw_parts(self.blocks.as_ptr().cast(), self.len) }
     }
 

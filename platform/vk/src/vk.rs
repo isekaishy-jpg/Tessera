@@ -46,11 +46,15 @@ pub const fn api_version_patch(version: u32) -> u32 {
 
 /// `VK_API_VERSION_1_0`.
 pub const API_VERSION_1_0: u32 = make_api_version(0, 1, 0, 0);
+
 /// `VK_API_VERSION_1_1`.
 pub const API_VERSION_1_1: u32 = make_api_version(0, 1, 1, 0);
+
 /// `VK_API_VERSION_1_2`.
 pub const API_VERSION_1_2: u32 = make_api_version(0, 1, 2, 0);
+
 /// `VK_API_VERSION_1_3`.
 pub const API_VERSION_1_3: u32 = make_api_version(0, 1, 3, 0);
+
 /// `VK_API_VERSION_1_4`.
 pub const API_VERSION_1_4: u32 = make_api_version(0, 1, 4, 0);

@@ -2,13 +2,15 @@
 
 use super::binding::Bindings;
 use super::filter::Match;
+use super::system::Selection;
 use super::*;
 use crate::world::workers::Workers;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Smallest table or worker slice worth splitting between two threads.
-const PARALLEL_ROWS: usize = 2048;
+pub(super) const PARALLEL_ROWS: usize = 2048;
 
 /// Selected indices in table order. Dense unfiltered execution avoids allocating an index list.
 pub(super) enum Rows {
@@ -250,7 +252,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let accepts = F::rows(&self.filter, w, i, self.last);
             Rows::Some((0..entities.len()).filter(|&r| accepts(r)).collect())
         };
-        if matches!(&rows,Rows::Some(rows) if rows.is_empty()) {
+        if matches!(&rows, Rows::Some(rows) if rows.is_empty()) {
             return None;
         }
         Some(rows)
@@ -260,8 +262,8 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     pub(in crate::world) fn selection(
         &mut self,
         world: &World,
-        previous: &mut Option<std::sync::Arc<super::system::Selection>>,
-    ) -> Result<std::sync::Arc<super::system::Selection>, QueryError> {
+        previous: &mut Option<Arc<Selection>>,
+    ) -> Result<Arc<Selection>, QueryError> {
         self.refresh(world)?;
         if F::TABLE_ONLY
             && D::SLICES
@@ -271,13 +273,9 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 .iter()
                 .all(|id| !world.auxiliary.contains_key(id))
         {
-            return Ok(super::system::Selection::whole_tables(
-                previous,
-                world,
-                &self.tables,
-            ));
+            return Ok(Selection::whole_tables(previous, world, &self.tables));
         }
-        let mut selected = super::system::Selection::new(self.tables.len());
+        let mut selected = Selection::new(self.tables.len());
         let mut candidates = self.candidates(world);
         let driver = candidates.as_ref().map(|c| c.component);
         let required_aux: Vec<_> = self
@@ -324,7 +322,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             }
             rows.ranges(entities.len(), |range| selected.push(table, range));
         }
-        Ok(std::sync::Arc::new(selected))
+        Ok(Arc::new(selected))
     }
 
     /// Advance a successfully published scheduled invocation's independent cursor.
@@ -392,8 +390,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let view = D::bind(&self.data, &mut bindings);
             visit(view, entities, rows);
         }
-        self.last = w.tick;
-        self.last_elapsed = w.elapsed_ticks;
+        self.observed(w.tick, w.elapsed_ticks);
         Ok(())
     }
 
@@ -432,7 +429,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         workers: usize,
         visit: impl for<'r> Fn(D::Item<'r>) + Sync,
     ) -> Result<(), QueryError> {
-        let pool = std::sync::Arc::clone(&w.workers);
+        let pool = Arc::clone(&w.workers);
         let budget = Workers::all(&pool, workers);
         self.visit_tables::<false>(w, workers, |view, entities, rows| {
             parallel::<D, _>(view, entities, rows, budget, &visit)
@@ -490,8 +487,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 visit(item);
             }
         }
-        self.last = w.tick;
-        self.last_elapsed = w.elapsed_ticks;
+        self.observed(w.tick, w.elapsed_ticks);
         Ok(())
     }
 }

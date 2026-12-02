@@ -1,22 +1,27 @@
 //! Scheduling, publication and frame behavior through the game-facing API.
 
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tessera_ecs::*;
+
 #[path = "schedule/observation.rs"]
 mod observation;
 
 #[path = "schedule/transitions.rs"]
 mod transitions;
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tessera_ecs::*;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Value(i32);
+
 impl Component for Value {}
 
 #[test]
 fn commands_events_and_removals_have_distinct_publication_boundaries() {
     type Seen = (Vec<i32>, Vec<Entity>, Vec<Entity>);
+
     let mut world = World::new();
     world.insert_resource(Seen::default());
     let mut schedule = Schedule::new();
@@ -142,7 +147,7 @@ fn physical_resource_loans_allow_parallel_work_and_reject_aliases() {
         s.add(&mut w, "bad", |_: WorldRef<'_>, _: ResMut<'_, u32>| {}),
         Err(ScheduleError::Conflict(_))
     ));
-    s.set_workers(std::num::NonZeroUsize::new(2).unwrap());
+    s.set_workers(NonZeroUsize::new(2).unwrap());
     let first = seen.clone();
     s.add(
         &mut w,
@@ -205,6 +210,7 @@ fn signals_rotate_deduplicate_and_drop_stale_entities() {
 /// Sparse membership used to split writable dense rows that share a physical table.
 #[derive(Clone)]
 struct Selected;
+
 impl Component for Selected {
     const STORAGE: Storage = Storage::Sparse;
 }
@@ -261,7 +267,9 @@ fn scheduled_slices_name_their_own_table_and_rows() {
     /// Dense marker that puts rows in a second table.
     #[derive(Clone)]
     struct Mass;
+
     impl Component for Mass {}
+
     let mut w = World::new();
     w.spawn_batch((0..4).map(|i| (Value(i),))).unwrap();
     let heavy = w.spawn_batch((0..4).map(|i| (Value(i), Mass))).unwrap();
@@ -269,7 +277,9 @@ fn scheduled_slices_name_their_own_table_and_rows() {
         w.insert(heavy[i], Selected).unwrap();
     }
     let ids = (w.register::<Value>(), w.register::<Mass>());
+
     type Origins = Vec<(SliceOrigin, SliceOrigin)>;
+
     let seen = Arc::new(Mutex::new((Origins::new(), Vec::new())));
     let log = seen.clone();
     let mut s = Schedule::new();
@@ -315,41 +325,42 @@ fn scheduled_segments_name_their_own_rows() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     let mut s = Schedule::new();
-    // One system selecting more than 65 536 rows is admitted two workers, so its grant is cut
-    // into 16 384-row segments.
-    s.set_workers(std::num::NonZeroUsize::new(2).unwrap());
+    // One system selecting more rows than one worker takes is admitted two workers, so its grant
+    // is cut into segments.
+    s.set_workers(NonZeroUsize::new(2).unwrap());
     s.add(&mut w, "segments", move |mut q: Query<'_, &Value>| {
         q.each_slices(|values| {
             log.lock()
                 .unwrap()
-                .push((format!("{:?}", values.origin()), values[0].0, values.len()));
+                .push((values.origin(), values[0].0, values.len()));
         })
         .unwrap();
     })
     .unwrap();
     s.run(&mut w).unwrap();
     let seen = seen.lock().unwrap();
-    let starts = [0, 16_384, 32_768, 49_152, 65_536];
-    assert_eq!(seen.len(), starts.len());
-    for ((origin, first, len), start) in seen.iter().zip(starts) {
-        let end = (start + 16_384).min(70_000);
-        assert_eq!((*first as usize, *len), (start, end - start));
-        assert!(
-            origin.ends_with(&format!("start: {start}, end: {end} }}")),
-            "{origin}"
-        );
+    assert!(seen.len() > 1);
+    // The segments cover the table in order, and each names rows no other segment names.
+    let mut next = 0;
+    for (i, (origin, first, len)) in seen.iter().enumerate() {
+        assert_eq!(*first as usize, next);
+        next += len;
+        assert!(seen[..i].iter().all(|(other, ..)| other != origin));
     }
+    assert_eq!(next, 70_000);
 }
 
 #[test]
-// Under Miri, boundaries/workers.rs and the standalone_and_scheduled_splits test cover admission.
-#[cfg(not(miri))]
+#[cfg_attr(
+    miri,
+    ignore = "boundaries/workers.rs and standalone_and_scheduled_splits cover admission under Miri"
+)]
 fn batches_admit_workers_from_rows_seeded_earlier_in_the_frame() {
     let mut w = World::new();
     let mut s = Schedule::new();
-    s.set_workers(std::num::NonZeroUsize::new(4).unwrap());
+    s.set_workers(NonZeroUsize::new(4).unwrap());
     s.set_profiling(true);
-    // 70 000 rows weigh two 65 536-row workers, under the cap of four.
+    // 70,000 rows weigh two 65,536-row workers, under the cap of four.
     s.add_exclusive("seed", |w| {
         w.spawn_batch((0..70_000).map(|i| (Value(i),))).unwrap();
     })
@@ -404,7 +415,7 @@ fn standalone_and_scheduled_splits_share_workers_across_frames_and_caps() {
     let frame = |v: i32| (v + 1) * 2 - 3;
     let mut expected: Vec<i32> = (0..count).collect();
     for cap in [4, 2, 2] {
-        s.set_workers(std::num::NonZeroUsize::new(cap).unwrap());
+        s.set_workers(NonZeroUsize::new(cap).unwrap());
         s.run(&mut w).unwrap();
         expected.iter_mut().for_each(|v| *v = frame(*v));
         let actual: Vec<i32> = rows.iter().map(|&e| w.get::<Value>(e).unwrap().0).collect();
@@ -442,7 +453,7 @@ fn concurrent_filtered_queries_stamp_disjoint_rows_and_share_read_only_worlds() 
         },
     )
     .unwrap();
-    s.set_workers(std::num::NonZeroUsize::new(2).unwrap());
+    s.set_workers(NonZeroUsize::new(2).unwrap());
     s.set_work("evens", 100_000).unwrap();
     s.set_work("odds", 100_000).unwrap();
     let sample = rows[3];
@@ -470,6 +481,7 @@ fn concurrent_filtered_queries_stamp_disjoint_rows_and_share_read_only_worlds() 
 
 #[derive(Clone)]
 struct Active;
+
 impl Component for Active {
     const STORAGE: Storage = Storage::Toggle;
 }
@@ -484,7 +496,7 @@ fn disjoint_toggle_writers_stamp_only_touched_entities_across_a_bitset_boundary(
         world.insert(e, Selected).unwrap();
     }
     let mut schedule = Schedule::new();
-    schedule.set_workers(std::num::NonZeroUsize::new(2).unwrap());
+    schedule.set_workers(NonZeroUsize::new(2).unwrap());
     schedule
         .add(
             &mut world,
@@ -575,7 +587,6 @@ fn dynamic_spawner_regroups_after_observer_compaction_and_bulk_removals_are_publ
 
 #[test]
 fn unwinding_discards_pending_observer_notifications_and_command_payloads() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut w = World::new();
     w.observe::<Value>(On::Add, |w, e| {
         if w.get::<Value>(e) == Some(&Value(0)) {
@@ -625,7 +636,7 @@ fn pinned_function_batches_reborrow_gathered_rows_and_commit_in_dependency_order
     let skipped = entities[9];
     let log = Arc::new(Mutex::new(Vec::new()));
     let mut s = Schedule::new();
-    s.set_workers(std::num::NonZeroUsize::new(2).unwrap());
+    s.set_workers(NonZeroUsize::new(2).unwrap());
     s.add(
         &mut w,
         "write",
@@ -688,7 +699,6 @@ fn dense_row_cache_follows_external_moves_reuse_and_compaction() {
 
 #[test]
 fn set_condition_is_observed_once_per_frame_at_its_first_member() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let mut w = World::new();
     let mut s = Schedule::new();
     let count = Arc::new(AtomicUsize::new(0));

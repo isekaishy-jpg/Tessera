@@ -1,6 +1,8 @@
 //! Canonical dictionaries for table-shared logical values.
-use super::{Codec, Pending, Role};
+
+use super::{Codec, Pending, Role, SHARED_TAG};
 use crate::reflect::{Decoder, Encoder, Reflect, Result, Schema, error};
+use crate::shared::Pool;
 use crate::{Entity, Shared, Uid, World};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::any::{Any, TypeId};
@@ -20,9 +22,9 @@ impl World {
         let pool = self
             .shared
             .entry(id)
-            .or_insert_with(|| Box::new(crate::shared::Pool::<T>::new()));
+            .or_insert_with(|| Box::new(Pool::<T>::new()));
         (pool.as_mut() as &mut dyn Any)
-            .downcast_mut::<crate::shared::Pool<T>>()
+            .downcast_mut::<Pool<T>>()
             .unwrap()
             .reflect(refs);
         self.reflection.codecs.insert(
@@ -30,7 +32,7 @@ impl World {
             Codec {
                 resource_map: None,
                 ty: TypeId::of::<T>(),
-                tag: 4,
+                tag: SHARED_TAG,
                 schema: Arc::new(schema),
                 aliases,
                 save: save::<T>,
@@ -77,6 +79,7 @@ struct Group<T> {
     /// Entity and dictionary ordinals in ascending entity order.
     owners: Vec<(usize, usize)>,
 }
+
 impl<T: Clone + Eq + Hash + Reflect> Pending for Group<T> {
     fn shapes(&mut self, world: &mut World, shapes: &mut [u32]) {
         let keys: Vec<_> = self
@@ -93,6 +96,7 @@ impl<T: Clone + Eq + Hash + Reflect> Pending for Group<T> {
             });
         }
     }
+
     fn publish(
         self: Box<Self>,
         _: &mut World,

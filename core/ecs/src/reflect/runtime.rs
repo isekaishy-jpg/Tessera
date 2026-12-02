@@ -1,8 +1,17 @@
 //! Portable little-endian byte layouts for runtime-declared components.
-use super::{Field, Kind, PathStep, Result, Schema, Value, error};
+
+use super::{Field, Kind, MAX_SCHEMA_NODES, PathStep, Result, Schema, Value, error};
 use serde::{Deserialize, Serialize};
 use std::alloc::Layout;
 use std::collections::HashSet;
+
+/// Largest runtime record, in bytes.
+const MAX_RUNTIME_SIZE: usize = 1 << 24;
+
+/// Deepest runtime record nesting. Each nested record uses three JSON containers in its
+/// declaration, so complete declarations stay within the header reader's default nesting bound
+/// of 128.
+const MAX_RUNTIME_DEPTH: usize = 40;
 
 /// A field in a runtime record. Offsets are relative to the start of its enclosing record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +68,7 @@ pub(crate) struct ByteField {
     /// Scalar logical type.
     pub(crate) kind: Atom,
 }
+
 /// Fixed-size leaf operations shared by field handles and persistence validation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Atom {
@@ -91,6 +101,7 @@ impl Atom {
             Self::Quat => (16, 4),
         }
     }
+
     /// Decode checked, initialized bytes without depending on host alignment or float layout.
     fn read(self, data: &[u8]) -> Option<Value<'static>> {
         let values = |i: usize| f32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().unwrap());
@@ -110,12 +121,14 @@ impl Atom {
         })
     }
 }
+
 impl ByteField {
     /// Inspect one compiled leaf against the current row length.
     pub(crate) fn read(self, data: &[u8]) -> Option<Value<'static>> {
         self.kind
             .read(data.get(self.offset..self.offset + self.kind.layout().0)?)
     }
+
     /// Update exactly one compatible field.
     pub(crate) fn write(self, data: &mut [u8], value: Value<'_>) -> bool {
         let Some(out) = data.get_mut(self.offset..self.offset + self.kind.layout().0) else {
@@ -135,6 +148,7 @@ impl ByteField {
         true
     }
 }
+
 /// Write an entire float-vector leaf.
 fn write_axes(out: &mut [u8], axes: &[f32]) {
     for (bytes, v) in out.chunks_exact_mut(4).zip(axes) {
@@ -145,7 +159,7 @@ fn write_axes(out: &mut [u8], axes: &[f32]) {
 /// Precomputed description with bounded recursion and member offsets checked once.
 #[derive(Clone, Debug)]
 pub(crate) struct ByteLayout {
-    /// Sparse membership is independent of the owner’s dense table.
+    /// Sparse membership is independent of the owner's dense table.
     pub(crate) sparse: bool,
     /// Input declaration retained for stable files and compatibility checks.
     pub(crate) spec: RuntimeSchema,
@@ -154,6 +168,7 @@ pub(crate) struct ByteLayout {
     /// Offset information keyed by the same node indices as the logical graph.
     nodes: Vec<ByteNode>,
 }
+
 /// A single logical value's in-memory addressing rule.
 #[derive(Clone, Debug)]
 enum ByteNode {
@@ -181,6 +196,7 @@ impl RuntimeType {
         })
     }
 }
+
 impl ByteLayout {
     /// Compile layout and reject overlapping, misaligned or out-of-bounds fields.
     pub(crate) fn new(spec: RuntimeSchema, sparse: bool) -> Result<Self> {
@@ -189,7 +205,10 @@ impl ByteLayout {
         let (_, root) = compile(&spec.root, &mut schema, &mut nodes, 0)?;
         let layout = Layout::from_size_align(spec.size, spec.align)
             .map_err(|_| error("invalid runtime layout"))?;
-        if layout.size() > 1 << 24 || root.size() > layout.size() || root.align() > layout.align() {
+        if layout.size() > MAX_RUNTIME_SIZE
+            || root.size() > layout.size()
+            || root.align() > layout.align()
+        {
             return Err(error("runtime root exceeds its declared layout"));
         }
         schema.validate()?;
@@ -200,6 +219,7 @@ impl ByteLayout {
             nodes,
         })
     }
+
     /// Compile a byte projection without caching a pointer to a movable row.
     pub(crate) fn field(&self, steps: &[PathStep]) -> Option<ByteField> {
         let mut node = 0;
@@ -222,6 +242,7 @@ impl ByteLayout {
         };
         Some(ByteField { offset, kind })
     }
+
     /// Validate each logical leaf and optionally copy it, leaving all padding zero.
     pub(crate) fn visit(&self, data: &[u8], mut out: Option<&mut [u8]>) -> Result<()> {
         if data.len() != self.spec.size {
@@ -229,6 +250,7 @@ impl ByteLayout {
         }
         self.visit_node(0, 0, data, &mut out)
     }
+
     /// Walk prevalidated layouts. Zero-width arrays take no work.
     fn visit_node(
         &self,
@@ -271,9 +293,7 @@ fn compile(
     nodes: &mut Vec<ByteNode>,
     depth: usize,
 ) -> Result<(usize, Layout)> {
-    // Each nested record uses three JSON containers in its declaration. Keep complete
-    // declarations within the header reader's default nesting bound of 128.
-    if depth > 40 || nodes.len() >= 8192 {
+    if depth > MAX_RUNTIME_DEPTH || nodes.len() >= MAX_SCHEMA_NODES {
         return Err(error("runtime layout is too complex"));
     }
     let index = nodes.len();

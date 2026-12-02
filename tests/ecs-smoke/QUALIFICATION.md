@@ -2,8 +2,8 @@
 
 ## Measurement policy
 
-Acceptance runs follow this policy, declared before the run. [qualification.toml](qualification.toml)
-holds its machine-readable part.
+Acceptance runs follow this policy, declared before the run.
+[qualification.toml](qualification.toml) holds its machine-readable part.
 
 - Host: the reference host in "Reproduce the measurements", normal process priority and
   default CPU affinity.
@@ -27,7 +27,34 @@ holds its machine-readable part.
   cannot start is excluded. A target with fewer than five complete processes is incomplete.
 - Retention: every run's output, load samples, exit status and records are kept, with the host,
   compiler, commit and policy, in one file per qualification under
-  `target/qualification/build-<NNNNNN>/`. An internal runner applies this policy.
+  `target/qualification/build-<NNNNNN>/`. The internal runner `tools/qualify` applies this
+  policy.
+
+## Sprint 14
+
+Sprint 14 adds the measurement policy above, its file and the `tools/qualify` runner. It also
+shares one world-owned worker pool across schedules and standalone queries, and extracts typed
+and dropless values without boxing. Zone unloads are proved row by row, and observer lists are
+shared across notices.
+
+The end-of-sprint review fixes were measured against the last item commit (`10b0246`), in
+paired runs of the same workloads, sample counts and limits. Host CPU utilization was about
+8% during these runs. Medians in ms:
+
+| Workload | `10b0246` | Review fixes | Limit |
+| --- | ---: | ---: | ---: |
+| Load 100k units | 29.02 | 24.28 | 40.1 |
+| Load 10k editor entities | 4.26 | 3.06 | 7.0 |
+| Worker load, 50k | 30.90 | 21.98 | 56.0 |
+| Main-thread merge, 50k | 8.16 | 6.62 | 9.2 |
+| Fresh scene instance, 1k | 0.451 | 0.317 | 1.0 |
+| Clone 1M entities (flat) | 42.3 | 33.8 | 75.0 |
+
+Instantiating 100k prefabs first measured 4 to 5% slower than the base in five relation runs.
+After each column family took its own factory and an instantiation prepared its child
+descriptor once, it measured 6.739 ms against a 27 ms limit. In the same loaded runs, the 100k
+random reads exceeded their 3.8 ms limit in both builds. These paired runs are not a
+qualification under the policy.
 
 ## Sprint 13
 
@@ -93,10 +120,10 @@ frame took 37.306 ms and the large game frame took 2.120 ms. The corresponding l
 36.400, 45.600, 35.200 and 2.030 ms.
 
 The closing build, `0.0.14a build 000075`, passed all 60 limits on the final sprint 13
-source. The eight prebuilt release targets ran once
-each in the order below, with normal process priority, default CPU affinity and unchanged
-workloads, sample counts and thresholds. Host CPU utilization in the three two-second
-intervals immediately before launch was 6.54%, 5.60% and 3.89%. All eight exited successfully.
+source. The eight prebuilt release targets ran once each in the order below, with normal
+process priority, default CPU affinity and unchanged workloads, sample counts and thresholds.
+Host CPU utilization in the three two-second intervals immediately before launch was 6.54%,
+5.60% and 3.89%. All eight exited successfully.
 
 | Target | Gates passed | Final medians |
 | --- | ---: | --- |
@@ -329,18 +356,25 @@ and velocity. Timings include Rust dispatch and any required copies and writebac
   for script grants, managed fields, transactional buffer publication, dynamic records,
   memory limits and execution deadlines. Both configurations execute real Luau.
 - Run `cargo test -p tessera-ecs-smoke` for the cross-process scenario and CLI failure path.
-  The two known state checksums and the commands for human playback are in the [smoke guide](README.md).
-- The staged gate runs the ECS library tests and all nine integration targets under both Miri
-  borrow models with strict provenance. Miri 0.1.0 from nightly commit `e7815e522` runs
-  the reduced 16-input corruption corpus plus structural validation tests. Native tests cover
-  the C++ VM and the smoke executable. Reproduce the ECS portion using the commands below.
+  The two known state checksums and the commands for human playback are in the
+  [smoke guide](README.md).
+- The staged gate runs the ECS library tests and ten integration targets under both Miri
+  borrow models with strict provenance. `[package.metadata.miri] skip` in
+  `core/ecs/Cargo.toml` leaves out `compile_fail` and `allocation`, which Miri cannot run.
+  Miri 0.1.0 from nightly commit `e7815e522` runs the reduced 16-input corruption corpus plus
+  structural validation tests. Native tests cover the C++ VM and the smoke executable.
+  Reproduce the ECS portion using the commands below.
 
 ```powershell
 $previousMiriFlags = $env:MIRIFLAGS
+$targets = 'fresh_identity', 'history', 'persistence', 'query', 'reflection', 'relations',
+    'schedule', 'storage', 'streaming', 'world'
+$selection = @('--lib') + ($targets | ForEach-Object { '--test', $_ })
 try {
-    foreach ($modelFlags in '-Zmiri-strict-provenance', '-Zmiri-strict-provenance -Zmiri-tree-borrows') {
+    foreach ($modelFlags in '-Zmiri-strict-provenance',
+        '-Zmiri-strict-provenance -Zmiri-tree-borrows') {
         $env:MIRIFLAGS = $modelFlags
-        cargo +nightly miri test -p tessera-ecs --tests
+        cargo +nightly miri test -p tessera-ecs @selection
         if ($LASTEXITCODE -ne 0) { throw "Miri failed with $modelFlags" }
     }
 } finally {

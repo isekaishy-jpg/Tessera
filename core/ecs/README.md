@@ -160,8 +160,10 @@ Moving a batch between worlds preserves internal edges and applies cleanup to so
 
 `Up<R, T>` reads the nearest ancestor carrying `T` along a directed exclusive relation.
 `cascade_levels::<R>()` borrows parent-first levels in table and row order. Reparenting updates
-the affected subtree. `propagate::<R, Local, Global>` combines an entity's local value with
-its direct parent's global value. It visits rows carrying both types and records each write.
+the affected subtree. An order left unread past one pending edit per placed row is dropped and
+rebuilt in full on the next request. `propagate::<R, Local, Global>` combines an entity's local
+value with its direct parent's global value. It visits rows carrying both types and records each
+write.
 
 `spawn_prefab` creates a disabled definition. `instantiate` creates its instance tree.
 Each effective child, including one inherited from a base, must also be a prefab definition.
@@ -333,7 +335,8 @@ undo in a 10,000-entity editor scene and profiling on 24 systems.
 Run `cargo bench -p tessera-ecs --bench storage` on the reference Windows machine. Append
 `-- --samples` for individual observations or select `-- flat`, `-- partitioned` or
 `-- structural`. Each layout runs in a fresh process. The command checks medians against
-the [published acceptance limits and reference measurements](../../tests/ecs-smoke/QUALIFICATION.md).
+the [published acceptance limits and reference
+measurements](../../tests/ecs-smoke/QUALIFICATION.md).
 
 The fixture creates 100 cells of 10,000 entities with five independently optional components.
 Memory is the process working-set delta after spawn, including returned handles. Random access

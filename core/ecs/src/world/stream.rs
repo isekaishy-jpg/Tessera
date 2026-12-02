@@ -1,8 +1,11 @@
-//! Cancellable preparation and exclusive, whole-column publication of an independently built world.
-use super::{World, snapshot::Remapper};
-use crate::entity::WorldId;
+//! Cancelable preparation and exclusive, whole-column publication of an independently built world.
+
+use super::World;
+use super::snapshot::Remapper;
+use crate::entity::{Reservations, WorldId};
 use crate::reflect::{ReflectError, Result, error};
-use crate::{Entity, Partition, Reservation, Uid};
+use crate::shared::PreparedKeys;
+use crate::{Entity, Partition, Uid};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -22,6 +25,7 @@ struct Translation {
     /// External target identities already used while preparing private data.
     pinned: RefCell<FxHashMap<Entity, (Uid, Entity)>>,
 }
+
 impl Translation {
     /// Resolve a live local row or an external target, recording dependencies for final validation.
     fn resolve(
@@ -52,6 +56,7 @@ impl Translation {
         self.pinned.borrow_mut().insert(e, (uid, target));
         Ok(target)
     }
+
     /// Return the final handle only for the captured incarnation.
     #[inline]
     fn local(&self, e: Entity) -> Option<Entity> {
@@ -62,6 +67,7 @@ impl Translation {
             None => self.outliers.get(&e).copied(),
         }
     }
+
     /// All nonlocal values were pinned during validation.
     fn checked(&self, e: Entity) -> Entity {
         if e.world == self.source {
@@ -101,7 +107,7 @@ pub struct Merge {
     /// Live source handles in source table and row order.
     owners: Vec<Entity>,
     /// Exclusive rights to the final destination slots in the same order.
-    tickets: Vec<Reservation>,
+    tickets: Reservations,
     /// Per-source descriptor, including remappers registered only by the destination.
     remappers: FxHashMap<usize, Remapper>,
     /// Next source table and first unprocessed row.
@@ -148,7 +154,7 @@ impl World {
             revision: self.table_revision,
             partition,
             owners: Vec::with_capacity(n),
-            tickets: Vec::with_capacity(n),
+            tickets: self.pool.reserve_many(self.id, 0),
             remappers,
             table: 0,
             row: 0,
@@ -156,11 +162,13 @@ impl World {
             failed: false,
         }
     }
+
     /// Consume a side world and publish its rows, retaining UIDs and source shared keys.
     /// Returned handles follow the source's table and row order. Resources stay world-local.
     pub fn merge(&mut self, source: World) -> Result<Vec<Entity>> {
         self.prepare_merge(source, None).run(self)
     }
+
     /// Publish a side world under one section key in addition to its other shared values.
     pub fn merge_section(&mut self, source: World, section: Partition) -> Result<Vec<Entity>> {
         self.prepare_merge(source, Some(section)).run(self)
@@ -173,6 +181,7 @@ impl Merge {
         while !self.step(dest, usize::MAX)? {}
         self.finish(dest)
     }
+
     /// Check the operation's origin and registration epoch before acting on destination handles.
     fn check(&self, dest: &World) -> Result<()> {
         if self.failed {
@@ -186,6 +195,7 @@ impl Merge {
         }
         Ok(())
     }
+
     /// Prepare at most `budget` row visits and report whether the operation is ready to publish.
     /// A visit reserves a handle or translates one row's columns. No live row is added.
     pub fn step(&mut self, dest: &World, mut budget: usize) -> Result<bool> {
@@ -215,15 +225,16 @@ impl Merge {
             let count = (table.entities.len() - self.row).min(budget);
             let end = self.row + count;
             if self.phase == Phase::Reserve {
-                for &e in &table.entities[self.row..end] {
-                    let ticket = dest.reserve();
+                let first = self.tickets.entities().len();
+                self.tickets.append(dest.pool.reserve_many(dest.id, count));
+                let issued = &self.tickets.entities()[first..];
+                for (&e, &new) in table.entities[self.row..end].iter().zip(issued) {
                     if let Some(slot) = self.translation.slots.get_mut(e.index as usize) {
-                        *slot = Some((e.generation, ticket.entity()));
+                        *slot = Some((e.generation, new));
                     } else {
-                        self.translation.outliers.insert(e, ticket.entity());
+                        self.translation.outliers.insert(e, new);
                     }
                     self.owners.push(e);
-                    self.tickets.push(ticket);
                 }
             } else {
                 self.failed = true;
@@ -279,11 +290,7 @@ impl Merge {
     }
 
     /// Validate external and shared references, scoped names, UIDs and live destination schemas.
-    fn preflight(
-        &self,
-        dest: &World,
-        tables: &BTreeSet<u32>,
-    ) -> Result<crate::shared::PreparedKeys> {
+    fn preflight(&self, dest: &World, tables: &BTreeSet<u32>) -> Result<PreparedKeys> {
         for &e in &self.owners {
             let uid = self.source.uids[e.index as usize].unwrap();
             if dest.resolve(uid).is_some() {

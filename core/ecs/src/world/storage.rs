@@ -1,10 +1,11 @@
 //! Component operations sharing the world's slot and table lifecycle.
 
-use super::{Live, On, World};
+use super::snapshot::remap;
+use super::{Detached, Live, On, World};
 use crate::auxiliary::Auxiliary;
 use crate::column::{Changes, Mut};
 use crate::table::{Location, factory};
-use crate::{Component, Entity, Storage, StorageError, Tick};
+use crate::{Component, Entity, InstanceOf, Prefab, Storage, StorageError, Tick};
 use std::any::{Any, TypeId, type_name};
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ impl World {
     }
 
     /// Snapshot toggle membership and run user clones before detaching anything.
-    pub(super) fn toggle_removals(&self, entity: Entity) -> super::Detached {
+    pub(super) fn toggle_removals(&self, entity: Entity) -> Detached {
         self.auxiliary
             .iter()
             .filter(|(_, s)| matches!(s, Auxiliary::Toggle(_)) && s.row(entity).is_some())
@@ -60,7 +61,7 @@ impl World {
 
     /// Detach auxiliary values after all potentially panicking toggle clones have finished.
     /// Only a hooked or drop-bearing sparse value is kept.
-    pub(super) fn detach_auxiliary(&mut self, entity: Entity, values: &mut super::Detached) {
+    pub(super) fn detach_auxiliary(&mut self, entity: Entity, values: &mut Detached) {
         let hooks = &self.hooks;
         values.extend(
             self.auxiliary
@@ -76,6 +77,7 @@ impl World {
         }
         Ok(())
     }
+
     /// Set up the stored Rust type in this world.
     pub(super) fn prepare<T: Component>(&mut self) -> Result<usize, StorageError> {
         Self::validate_storage::<T>()?;
@@ -96,7 +98,7 @@ impl World {
         if T::REMAP.is_some() {
             self.remappers
                 .entry(id)
-                .or_insert_with(|| std::sync::Arc::new(super::snapshot::remap::<T>));
+                .or_insert_with(|| Arc::new(remap::<T>));
         }
         Ok(id)
     }
@@ -240,8 +242,8 @@ impl World {
     /// An instance or variant keeps its definition's `Prefab` marker in place.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
         if T::MANAGED
-            || (TypeId::of::<T>() == TypeId::of::<crate::Prefab>()
-                && !self.related_to::<crate::InstanceOf>(entity).is_empty())
+            || (TypeId::of::<T>() == TypeId::of::<Prefab>()
+                && !self.related_to::<InstanceOf>(entity).is_empty())
         {
             return None;
         }
@@ -340,18 +342,27 @@ impl World {
             if !store.changes().latest.is_newer_than(last, self.tick) {
                 return;
             }
-            for table in &self.tables.list {
-                for &e in &table.entities {
-                    if let Some(row) = store.row(e)
-                        && store
-                            .changes()
-                            .written
-                            .at(row)
-                            .is_newer_than(last, self.tick)
-                    {
-                        visit(e, store.get::<T>(e).unwrap());
-                    }
-                }
+            // Drive from the store's members, then restore physical (table, row) order.
+            let mut changed: Vec<_> = store
+                .member_slots()
+                .filter_map(|slot| {
+                    let live = self.slots.get(slot)?;
+                    let e = Entity {
+                        world: self.id,
+                        index: slot,
+                        generation: live.generation,
+                    };
+                    let row = store.row(e)?;
+                    let at = live.location;
+                    let written = store.changes().written.at(row);
+                    written
+                        .is_newer_than(last, self.tick)
+                        .then_some((at.table, at.row, e))
+                })
+                .collect();
+            changed.sort_unstable_by_key(|&(table, row, _)| (table, row));
+            for (_, _, e) in changed {
+                visit(e, store.get::<T>(e).unwrap());
             }
             return;
         }

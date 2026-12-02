@@ -1,6 +1,7 @@
 //! `Gpu::new` vouches for a physical device, so it is called only in `unsafe` code.
 
-use tessera_vk::{Instance, InstanceTable, vk};
+use tessera_vk::vk;
+use tessera_vk::{Instance, InstanceTable};
 use tessera_vk_smoke::gpu::Gpu;
 use tessera_vk_smoke::owned::OwnedInstance;
 

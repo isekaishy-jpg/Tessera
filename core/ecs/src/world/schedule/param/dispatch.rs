@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::world::schedule::{Runner, SystemTiming};
+use crate::world::slots::id_view;
 use crate::world::workers::{Pool, ROWS_PER_WORKER, Workers};
+use std::cmp::Reverse;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A measured system's duration and the threads lent to it, the calling thread included.
 type Measured = Option<(Duration, usize)>;
@@ -26,7 +28,7 @@ struct Services<'w> {
     /// Previous frame's event buffers.
     events: &'w Events,
     /// Removal logs as of the last publication.
-    removed: &'w HashMap<usize, Vec<Entity>>,
+    removed: &'w FxHashMap<usize, Vec<Entity>>,
     /// Log clearing generation.
     removal_epoch: u64,
 }
@@ -134,12 +136,7 @@ pub(in crate::world::schedule) fn run_batch(
             &mut world.tables,
             &mut world.auxiliary,
             &world.shared,
-            crate::world::slots::IdView {
-                slots: &world.slots,
-                id: world.id,
-                identities: &world.identities,
-                uids: &world.uids,
-            },
+            id_view!(world),
             world.tick,
             &demand,
         );
@@ -210,12 +207,7 @@ pub(in crate::world::schedule) fn run_pinned(
         &mut world.tables,
         &mut world.auxiliary,
         &world.shared,
-        crate::world::slots::IdView {
-            slots: &world.slots,
-            id: world.id,
-            identities: &world.identities,
-            uids: &world.uids,
-        },
+        id_view!(world),
         world.tick,
         &demand,
     );
@@ -318,7 +310,7 @@ fn dispatch<'w>(
             });
     let run = |system: &mut Registered, inputs: Inputs<'_>| {
         let lent = inputs.workers.limit;
-        let start = profile.then(std::time::Instant::now);
+        let start = profile.then(Instant::now);
         system.run(inputs)?;
         Ok(start.map(|s| (s.elapsed(), lent)))
     };
@@ -339,7 +331,7 @@ fn dispatch<'w>(
             ranked.push((index, (system, input)));
         }
     }
-    ranked.sort_by_key(|(index, _)| std::cmp::Reverse(weights[*index]));
+    ranked.sort_by_key(|(index, _)| Reverse(weights[*index]));
     for (index, (system, input)) in ranked {
         let group = (0..group_count)
             .min_by_key(|&i| (loads[i], groups[i].len()))

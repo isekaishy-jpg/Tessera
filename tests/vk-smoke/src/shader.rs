@@ -6,10 +6,15 @@
 //! the binaries it captured (`PIPELINE_COMPILE_REQUIRED`).
 
 use crate::failure::{Context, Outcome, fail};
+use std::env;
 use std::env::consts::EXE_SUFFIX;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs};
+
+#[cfg(all(test, not(miri)))]
+#[path = "../tests/native/shader.rs"]
+mod tests;
 
 /// The Slang source: a vertex entry `vertexMain` and a fragment entry `fragmentMain`.
 const SOURCE: &str = include_str!("smoke.slang");
@@ -55,10 +60,6 @@ pub fn compile() -> Outcome<Shaders> {
     compile_in(&slangc()?, &env::temp_dir())
 }
 
-#[cfg(all(test, not(miri)))]
-#[path = "../tests/native/shader.rs"]
-mod tests;
-
 /// `$VULKAN_SDK/Bin/slangc`.
 fn slangc() -> Outcome<PathBuf> {
     let Some(sdk) = env::var_os("VULKAN_SDK").filter(|s| !s.is_empty()) else {
@@ -91,7 +92,7 @@ fn compile_in(slangc: &Path, parent: &Path) -> Outcome<Shaders> {
     }
 }
 
-/// Write the known source and compile its two stages inside the acquired directory.
+/// Writes the known source and compiles its two stages inside the acquired directory.
 fn compile_stages(slangc: &Path, dir: &Path) -> Outcome<Shaders> {
     let source = dir.join("smoke.slang");
     fs::write(&source, SOURCE).ctx(source.display())?;

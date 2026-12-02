@@ -1,4 +1,5 @@
 //! A plain slice cannot be dressed up as query-issued table rows.
+
 use tessera_ecs::SliceRef;
 
 fn main() {

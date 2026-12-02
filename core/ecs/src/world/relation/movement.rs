@@ -1,8 +1,11 @@
 //! Preflight names and cut edges at the boundary of a two-world move.
+
 use super::lifecycle::RetirementPlan;
 use super::{Cleanup, Entity, Notices, StorageError, World};
-use rustc_hash::FxHashSet;
-use std::{collections::HashMap, sync::Arc};
+use crate::reflect::error;
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
+use std::sync::Arc;
 
 /// Directed edge qualified by the source world's relation registration order.
 type Edge = (usize, Entity, Entity);
@@ -40,7 +43,7 @@ impl GraphMove {
             }
         }
         let mut scoped_names = FxHashSet::default();
-        let mut targets = smallvec::SmallVec::new();
+        let mut targets = SmallVec::new();
         for &e in entities {
             if !w.contains(e) {
                 return Err(StorageError::MissingEntity(e));
@@ -56,7 +59,7 @@ impl GraphMove {
                             .get(name)
                             .is_some_and(|codec| codec.ty != edge.codec.ty)
                     {
-                        return Err(StorageError::Reflection(crate::reflect::error(
+                        return Err(StorageError::Reflection(error(
                             "conflicting deferred relation registration",
                         )));
                     }
@@ -113,7 +116,7 @@ impl GraphMove {
                     .get(name)
                     .is_some_and(|d| d.ty != codec.ty)
             {
-                return Err(StorageError::Reflection(crate::reflect::error(
+                return Err(StorageError::Reflection(error(
                     "conflicting relationship registration",
                 )));
             }
@@ -138,7 +141,7 @@ impl GraphMove {
         self,
         w: &mut World,
         dest: &mut World,
-        map: &HashMap<Entity, Entity>,
+        map: &FxHashMap<Entity, Entity>,
     ) {
         if self.outgoing.is_empty()
             && self.incoming.is_empty()
@@ -190,7 +193,7 @@ impl GraphMove {
 }
 
 impl World {
-    /// Copy only authoritative links; the clone builds independent reverse directories.
+    /// Give the clone independent names and reverse directories, rebound to its handles.
     pub(in crate::world) fn copy_graph(&self, copy: &mut Self) {
         let id = copy.id;
         let map = |e: Entity| {
@@ -201,25 +204,10 @@ impl World {
             }
         };
         copy.names = self.names.snapshot(map);
-        let mut targets = smallvec::SmallVec::new();
         for kind in &self.graph.kinds {
-            let ops = kind.ops;
-            let k = (ops.install)(copy);
-            if ops.prefab {
-                continue;
-            }
-            for table in &self.tables.list {
-                for &source in &table.entities {
-                    targets.clear();
-                    (ops.outgoing)(self, source, &mut targets);
-                    for &target in &targets {
-                        copy.graph.kinds[k].incoming.insert(
-                            ops.exclusive,
-                            map(target),
-                            map(source),
-                        );
-                    }
-                }
+            let k = (kind.ops.install)(copy);
+            if !kind.ops.prefab {
+                copy.graph.kinds[k].incoming = kind.incoming.remapped(map);
             }
         }
     }

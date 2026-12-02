@@ -1,3 +1,5 @@
+//! An output array cannot outlive the `pNext` chain one of its elements borrows.
+
 use tessera_vk::vk;
 
 fn main() {

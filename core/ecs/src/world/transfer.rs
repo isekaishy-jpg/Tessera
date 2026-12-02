@@ -1,16 +1,23 @@
 //! Preflight and publication of entity transfers between two live worlds.
 
 use super::World;
+use super::persist::scene::DeferredEdge;
+use super::relation::GraphMove;
 use crate::entity::WorldId;
+use crate::reflect;
+use crate::shared::PreparedKeys;
 use crate::table::{Location, Shape};
-use crate::{Entity, StorageError};
+use crate::{Entity, Partition, Shared, StorageError};
+use rustc_hash::{FxHashMap, FxHashSet};
 use staging::Staged;
-use std::collections::{BTreeSet, HashMap, HashSet, hash_map::Entry};
+use std::collections::BTreeSet;
+use std::collections::hash_map::Entry;
 
-mod staging;
 #[cfg(test)]
 #[path = "../../tests/boundaries/transfer_cache.rs"]
 mod tests;
+
+mod staging;
 
 /// Row layout prepared before either world relinquishes ownership.
 pub(super) struct TransferTable {
@@ -23,7 +30,7 @@ pub(super) struct TransferTable {
 /// Prepared source-to-destination schema for a validated set of entities.
 pub(super) struct TransferPlan {
     /// Dense layouts indexed by source table ID.
-    pub(super) tables: HashMap<u32, TransferTable>,
+    pub(super) tables: FxHashMap<u32, TransferTable>,
     /// Source and destination registry indices for participating auxiliary stores.
     pub(super) auxiliary: Vec<(usize, usize)>,
 }
@@ -88,12 +95,12 @@ impl World {
                 return Ok(vec![new]);
             }
         }
-        let graph_move = super::relation::GraphMove::prepare(self, dest, entities)?;
-        let tickets: Vec<_> = entities.iter().map(|_| dest.reserve()).collect();
-        let handles: HashMap<_, _> = entities
+        let graph_move = GraphMove::prepare(self, dest, entities)?;
+        let mut tickets = dest.pool.reserve_many(dest.id, entities.len());
+        let handles: FxHashMap<_, _> = entities
             .iter()
             .copied()
-            .zip(tickets.iter().map(|t| t.entity()))
+            .zip(tickets.entities().iter().copied())
             .collect();
         let map = |e| handles.get(&e).copied().unwrap_or(e);
         let (
@@ -110,7 +117,7 @@ impl World {
             for &e in entities {
                 if let Some(edges) = self.external.edges.remove(&e) {
                     for edge in edges {
-                        dest.external.defer(super::persist::scene::DeferredEdge {
+                        dest.external.defer(DeferredEdge {
                             source: handles[&e],
                             ..edge
                         });
@@ -119,11 +126,11 @@ impl World {
             }
         }
         let mut moved = Vec::with_capacity(entities.len());
-        for (input, (&entity, ticket)) in entities.iter().zip(tickets).enumerate() {
+        for (input, &entity) in entities.iter().enumerate() {
             let live = self.live(entity).unwrap();
             let at = live.location;
             let plan = &tables[&at.table];
-            let new = ticket.entity();
+            let new = tickets.entities()[input];
             staged.swap_in(self, input, entity, at);
             self.move_dense_row(dest, at, plan);
             for &(id, key) in &auxiliary {
@@ -136,7 +143,7 @@ impl World {
             let uid = self.retire(entity);
             self.release_entity(entity);
             dest.activate_uid(new, plan.table, uid);
-            ticket.commit();
+            tickets.commit();
             moved.push(new);
         }
         if entities.len() == 1 && auxiliary.is_empty() {
@@ -175,9 +182,9 @@ impl World {
         dest: &mut Self,
         entities: &[Entity],
         map: &dyn Fn(Entity) -> Entity,
-        graph: &super::relation::GraphMove,
+        graph: &GraphMove,
     ) -> Result<(TransferPlan, Staged), StorageError> {
-        let mut seen = HashSet::with_capacity(entities.len());
+        let mut seen = FxHashSet::with_capacity_and_hasher(entities.len(), Default::default());
         let mut tables = BTreeSet::new();
         for &entity in entities {
             let live = self
@@ -216,8 +223,8 @@ impl World {
         dest: &Self,
         tables: &BTreeSet<u32>,
         map: &dyn Fn(Entity) -> Entity,
-    ) -> crate::reflect::Result<crate::shared::PreparedKeys> {
-        let mut values = crate::shared::PreparedKeys::default();
+    ) -> reflect::Result<PreparedKeys> {
+        let mut values = PreparedKeys::default();
         for &table in tables {
             for &(id, key) in &self.tables.list[table as usize].shape.shared {
                 if let Entry::Vacant(slot) = values.entry((id, key)) {
@@ -239,8 +246,8 @@ impl World {
         tables: BTreeSet<u32>,
         aux: Vec<usize>,
         entities: &[Entity],
-        partition: Option<crate::Partition>,
-        mut prepared: crate::shared::PreparedKeys,
+        partition: Option<Partition>,
+        mut prepared: PreparedKeys,
     ) -> Result<TransferPlan, StorageError> {
         let mut needed = BTreeSet::new();
         for &table in &tables {
@@ -256,7 +263,7 @@ impl World {
             self.check_transfer_schema(dest, id, entities)
                 .map_err(StorageError::Reflection)?;
         }
-        let mut mapping = HashMap::new();
+        let mut mapping = FxHashMap::default();
         for id in needed {
             let key = dest.registry.import(self.registry.entry(id));
             self.copy_transfer_schema(dest, id, key);
@@ -276,9 +283,9 @@ impl World {
                 .or_insert_with(|| src.empty());
             src.prepare_transfer(dst);
         }
-        let section = partition.map(|p| dest.intern_shared(crate::Shared(p)));
-        let mut keys = HashMap::new();
-        let tables: HashMap<_, _> = tables
+        let section = partition.map(|p| dest.intern_shared(Shared(p)));
+        let mut keys = FxHashMap::default();
+        let tables: FxHashMap<_, _> = tables
             .into_iter()
             .map(|table| {
                 let src = &self.tables.list[table as usize].shape;

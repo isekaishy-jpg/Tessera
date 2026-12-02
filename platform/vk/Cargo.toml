@@ -6,16 +6,17 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[lib]
-name = "tessera_vk"
-
-[dev-dependencies]
-trybuild = "1"
-
 # wg's full gate runs every other test target under Miri; these spawn processes (and `loader`
 # calls the OS loader), which Miri cannot run.
 [package.metadata.miri]
 skip = ["compile_fail", "layout", "loader"]
+
+[lib]
+name = "tessera_vk"
+
+[dev-dependencies]
+tempfile = "3"
+trybuild = "1"
 
 [lints]
 workspace = true

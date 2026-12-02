@@ -1,23 +1,37 @@
 //! Incremental ancestry levels in stable (table, row) order.
+
 use super::{ChildOf, Entity, InstanceOf, Relation, StorageError, World};
 use crate::table::{Location, Tables};
-use std::{any::TypeId, collections::BTreeMap};
+use rustc_hash::FxHashSet;
+use std::any::TypeId;
+use std::collections::BTreeMap;
+
+#[cfg(test)]
+#[path = "../../../tests/boundaries/cascade.rs"]
+mod tests;
+
+/// Rows one page covers.
+const PAGE_ROWS: u32 = 256;
+
+/// Bit words in one page.
+const PAGE_WORDS: usize = (PAGE_ROWS / u64::BITS) as usize;
 
 /// Sparse row pages for one depth, in physical order across archetypes.
 #[derive(Default)]
 pub(super) struct Level {
-    /// Keys contain the table and page; each page covers 256 rows.
-    pages: BTreeMap<(u32, u32), [u64; 4]>,
+    /// Keys contain the table and page; each page covers [`PAGE_ROWS`] rows.
+    pages: BTreeMap<(u32, u32), [u64; PAGE_WORDS]>,
     /// Population without walking pages.
     len: usize,
 }
+
 impl Level {
     /// Toggle one previously absent or present physical row.
     fn mark(&mut self, loc: Location, add: bool) {
-        let key = (loc.table, loc.row / 256);
+        let key = (loc.table, loc.row / PAGE_ROWS);
         let words = self.pages.entry(key).or_default();
-        let word = &mut words[(loc.row % 256 / 64) as usize];
-        let bit = 1u64 << (loc.row % 64);
+        let word = &mut words[(loc.row % PAGE_ROWS / u64::BITS) as usize];
+        let bit = 1u64 << (loc.row % u64::BITS);
         debug_assert_eq!(*word & bit == 0, add);
         if add {
             *word |= bit;
@@ -25,11 +39,12 @@ impl Level {
         } else {
             *word &= !bit;
             self.len -= 1;
-            if words == &[0; 4] {
+            if words == &[0; PAGE_WORDS] {
                 self.pages.remove(&key);
             }
         }
     }
+
     /// Yield set bits from low to high; no dense result vector is rebuilt on edits.
     pub(super) fn rows(&self) -> impl Iterator<Item = Location> + '_ {
         self.pages.iter().flat_map(|(&(table, page), words)| {
@@ -43,7 +58,7 @@ impl Level {
                     pending &= pending - 1;
                     Some(Location {
                         table,
-                        row: page * 256 + word as u32 * 64 + bit,
+                        row: page * PAGE_ROWS + word as u32 * u64::BITS + bit,
                     })
                 })
             })
@@ -51,7 +66,7 @@ impl Level {
     }
 }
 
-/// A row's last published level, location and direct parent.
+/// A row's last published level and physical location.
 #[derive(Clone, Copy)]
 pub(super) struct Placement {
     /// Parent-first depth.
@@ -67,15 +82,18 @@ pub struct CascadeLevel<'w> {
     /// Pinned physical row owners.
     tables: &'w Tables,
 }
+
 impl CascadeLevel<'_> {
     /// Number of entities at this depth in constant time.
     pub fn len(&self) -> usize {
         self.level.len
     }
+
     /// Whether the level contains no live entities.
     pub fn is_empty(&self) -> bool {
         self.level.len == 0
     }
+
     /// Entities in archetype/row order.
     pub fn iter(&self) -> impl Iterator<Item = Entity> + '_ {
         self.level
@@ -91,6 +109,7 @@ pub struct CascadeLevels<'w> {
     /// Pinned physical rows.
     tables: &'w Tables,
 }
+
 impl CascadeLevels<'_> {
     /// Iterate levels from roots to deepest descendants.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = CascadeLevel<'_>> {
@@ -176,7 +195,7 @@ impl Cascade {
         }
         let mut pending: Vec<_> = self.dirty.drain(..).map(|slot| (slot, None)).collect();
         let mut updates = Vec::with_capacity(pending.len());
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = FxHashSet::default();
         while let Some((slot, known)) = pending.pop() {
             if !seen.insert(slot) {
                 continue;
@@ -252,6 +271,7 @@ impl World {
         self.graph.tracks_orders = true;
         Ok(k)
     }
+
     /// Iterate every live entity once, in parent-first levels and physical order within a level.
     pub fn cascade_levels<R: Relation>(&mut self) -> Result<CascadeLevels<'_>, StorageError> {
         let k = self.refresh_order::<R>()?;

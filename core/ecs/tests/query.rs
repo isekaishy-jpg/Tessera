@@ -1,21 +1,32 @@
 //! Query behavior through the public API, including tracked parallel rows.
 
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tessera_ecs::*;
 
 #[derive(Clone, Debug)]
 struct Position(i32);
+
 impl Component for Position {}
+
 #[derive(Clone)]
 struct Speed(i32);
+
 impl Component for Speed {}
+
 #[derive(Clone)]
 struct Effect(i32);
+
 impl Component for Effect {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 #[derive(Clone)]
 struct Glow;
+
 impl Component for Glow {
     const STORAGE: Storage = Storage::Toggle;
 }
@@ -309,9 +320,11 @@ fn sparse_parallel_writes_follow_slots_across_archetypes_and_worker_splits() {
 
     #[derive(Clone)]
     struct Weight(i32);
+
     impl Component for Weight {
         const STORAGE: Storage = Storage::Sparse;
     }
+
     for &i in &[1901, 72, 22] {
         w.insert(rows[i], Weight(0)).unwrap();
     }
@@ -373,7 +386,7 @@ fn unwinding_query_preserves_partial_writes_and_its_previous_observation_window(
     q.each(&mut w, |_| {}).unwrap();
     w.advance_tick();
     w.get_mut::<Position>(rows[1]).unwrap().0 = 9;
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
         q.each(&mut w, |mut p| {
             p.0 += 1;
             panic!("callback");
@@ -394,8 +407,10 @@ fn repeated_standalone_par_each_reuses_the_world_workers() {
     w.spawn_batch((0..count).map(|i| (Position(i), Speed(1))))
         .unwrap();
     let mut q = QueryState::<(&mut Position, &Speed)>::new(&mut w).unwrap();
-    let threads = std::sync::Mutex::new(std::collections::HashSet::new());
-    thread_local!(static SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    let threads = Mutex::new(HashSet::new());
+
+    thread_local! { static SEEN: Cell<bool> = const { Cell::new(false) }; }
+
     for _ in 0..calls {
         q.par_each(&mut w, |(mut p, s)| {
             p.0 += s.0;
@@ -416,6 +431,7 @@ fn repeated_standalone_par_each_reuses_the_world_workers() {
 
 #[derive(Clone)]
 struct Mass(i32);
+
 impl Component for Mass {}
 
 /// Rows per table: enough for a standalone split outside Miri.

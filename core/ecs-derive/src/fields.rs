@@ -1,5 +1,7 @@
 //! Generated expressions shared by struct fields and variant payloads.
+
 use super::generics::Locals;
+use super::{implicit_name, wire_name};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Fields, Ident, Member, Type};
@@ -15,18 +17,17 @@ pub(super) struct Members {
     /// Names used in schema matching.
     names: Vec<String>,
 }
+
 impl Members {
     /// Parse stable names and reject a collision at its declaration.
     pub(super) fn new(fields: &Fields, locals: &Locals) -> syn::Result<Self> {
         let mut names = Vec::new();
         for (i, f) in fields.iter().enumerate() {
-            let name = super::wire_name(&f.attrs)?
-                .map(|n| n.value())
-                .unwrap_or_else(|| {
-                    f.ident
-                        .as_ref()
-                        .map_or_else(|| i.to_string(), super::implicit_name)
-                });
+            let name = wire_name(&f.attrs)?.map(|n| n.value()).unwrap_or_else(|| {
+                f.ident
+                    .as_ref()
+                    .map_or_else(|| i.to_string(), implicit_name)
+            });
             if names.contains(&name) {
                 return Err(syn::Error::new_spanned(f, "duplicate field name"));
             }
@@ -41,17 +42,20 @@ impl Members {
             names,
         })
     }
+
     /// Field metadata built once during type registration.
     pub(super) fn schema(&self, locals: &Locals) -> TokenStream {
         let builder = locals.ident("builder");
         let (t, n) = (&self.types, &self.names);
         quote!(::std::vec![#(#builder.field::<#t>(#n)),*])
     }
+
     /// Match every field by reference under Rust's ordinary match ergonomics.
     pub(super) fn pattern(&self, ty: &TokenStream) -> TokenStream {
         let (m, v) = (&self.members, &self.vars);
-        quote!(#ty {#(#m:#v),*})
+        quote!(#ty { #(#m: #v),* })
     }
+
     /// Reconstruct a value after all matching source fields have been read.
     pub(super) fn decode(
         &self,
@@ -64,7 +68,7 @@ impl Members {
             locals.names(["input", "member", "child", "node", "ordinal", "value"]);
         let (m, v, t) = (&self.members, &self.vars, &self.types);
         let idx = 0..v.len();
-        let callback = quote!(|#input,#member,#child| {
+        let callback = quote!(|#input, #member, #child| {
             match #member {
                 #(#idx => {
                     #v = ::core::option::Option::Some(#input.item::<#t>(#child)?);
@@ -76,9 +80,9 @@ impl Members {
             }
         });
         let visit = if variant {
-            quote!(#input.variant_fields(#node,#ordinal,#callback))
+            quote!(#input.variant_fields(#node, #ordinal, #callback))
         } else {
-            quote!(#input.fields(#node,#callback))
+            quote!(#input.fields(#node, #callback))
         };
         quote!({
             #(let mut #v: ::core::option::Option<#t> = ::core::option::Option::None;)*
@@ -91,9 +95,10 @@ impl Members {
             })
         })
     }
+
     /// Construct defaults for an added compound field.
     pub(super) fn default_value(&self, ty: &TokenStream, root: &TokenStream) -> TokenStream {
         let (m, t) = (&self.members, &self.types);
-        quote!(::core::result::Result::Ok(#ty {#(#m:<#t as #root::Reflect>::missing()?),*}))
+        quote!(::core::result::Result::Ok(#ty { #(#m: <#t as #root::Reflect>::missing()?),* }))
     }
 }

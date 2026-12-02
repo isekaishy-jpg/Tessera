@@ -1,28 +1,33 @@
 //! Release regression matrix for ECS storage. Run cargo bench -p tessera-ecs --bench storage.
 
+use common::*;
+use memory::memory_mib;
+use std::collections::HashSet;
 use std::hint::black_box;
+use std::process::{Command, ExitCode};
 use std::time::Instant;
 use tessera_ecs::{Component, Partition, Shared, Storage, World};
 
 mod common;
-use common::*;
+
+#[path = "common/memory.rs"]
+mod memory;
 
 /// Measured churn component.
 #[derive(Clone)]
 struct Effect([u32; 2]);
+
 impl Component for Effect {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 /// Bit-backed visibility tag.
 #[derive(Clone)]
 struct Tagged;
+
 impl Component for Tagged {
     const STORAGE: Storage = Storage::Toggle;
 }
-
-#[path = "common/memory.rs"]
-mod memory;
-use memory::memory_mib;
 
 /// Run mixed million-row storage workloads on a freshly constructed world.
 fn mixed(specs: &[Spec], partitioned: bool) -> bool {
@@ -66,7 +71,7 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
         assert_eq!(copy.len(), ids.len());
     }
     passed &= report(&format!("{mode}.clone_1m"), cloned, 75.0, "ms");
-    let mut seed = 41567;
+    let mut seed = 41_567;
     let mut timings: [Vec<f64>; 6] = Default::default();
     let mut pick = |count: usize| {
         (0..count)
@@ -87,10 +92,7 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
         timings[1].push(ms(start));
         assert_eq!(
             changed.len(),
-            picks[..CELL]
-                .iter()
-                .collect::<std::collections::HashSet<_>>()
-                .len()
+            picks[..CELL].iter().collect::<HashSet<_>>().len()
         );
     }
     for _ in 0..20 {
@@ -176,6 +178,7 @@ struct Unit {
     /// Live unit flag.
     alive: bool,
 }
+
 impl Component for Unit {}
 
 /// Single-shape operations on fresh worlds.
@@ -186,8 +189,8 @@ fn structural(specs: &[Spec]) -> bool {
         let start = Instant::now();
         for s in &specs[..CELL] {
             let (m, b) = geometry(s.pose);
-            w.spawn((s.pose, m, b, Field::<_, 4>(0u32), s.mesh))
-                .unwrap();
+            let cell: Cell = Field(0);
+            w.spawn((s.pose, m, b, cell, s.mesh)).unwrap();
         }
         timing[0].push(ms(start));
         assert_eq!(w.len(), CELL);
@@ -197,11 +200,11 @@ fn structural(specs: &[Spec]) -> bool {
         let start = Instant::now();
         let batch = w
             .spawn_batch(
-                (0..100_000u32).map(|i| (Field::<_, 4>(i), Field::<_, 7>(i), Field::<_, 8>(i))),
+                (0..100_000u32).map(|i| -> (Cell, Body, Script) { (Field(i), Field(i), Field(i)) }),
             )
             .unwrap();
         timing[1].push(ms(start));
-        assert_eq!(w.get::<Field<u32, 7>>(batch[99999]).unwrap().0, 99999);
+        assert_eq!(w.get::<Body>(batch[99_999]).unwrap().0, 99_999);
     }
     for _ in 0..7 {
         let mut source = World::new();
@@ -255,32 +258,32 @@ fn structural(specs: &[Spec]) -> bool {
 }
 
 /// Run in separate processes per layout so a previous allocator high-water mark cannot hide memory.
-fn main() {
+fn main() -> ExitCode {
     let mode =
         std::env::args().find(|s| ["flat", "partitioned", "structural"].contains(&s.as_str()));
-    if let Some(mode) = mode {
+    let passed = if let Some(mode) = mode {
         let specs = prototypes();
-        let passed = match mode.as_str() {
+        match mode.as_str() {
             "flat" => mixed(&specs, false),
             "partitioned" => mixed(&specs, true),
             _ => structural(&specs),
-        };
-        if !passed {
-            std::process::exit(1);
         }
     } else {
         let exe = std::env::current_exe().unwrap();
         let mut passed = true;
         for mode in ["flat", "partitioned", "structural"] {
-            let mut child = std::process::Command::new(&exe);
+            let mut child = Command::new(&exe);
             child.arg(mode);
             if std::env::args().any(|arg| arg == "--samples") {
                 child.arg("--samples");
             }
             passed &= child.status().unwrap().success();
         }
-        if !passed {
-            std::process::exit(1);
-        }
+        passed
+    };
+    if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

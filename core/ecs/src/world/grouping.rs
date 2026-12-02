@@ -2,6 +2,7 @@
 
 use super::{On, World};
 use crate::shared::Pool;
+use crate::table::Location;
 use crate::{Entity, Shared, StorageError, TableData};
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
@@ -162,33 +163,35 @@ impl World {
                 return None;
             }
         }
-        let names = self.names.owners().map(|e| e.index);
-        let external = self.external.edges.keys().map(|e| e.index);
-        if self.reaches(&selected, rows, &tables, names, |e| self.name(e).is_some())
-            || self.reaches(&selected, rows, &tables, external, |e| {
-                self.external.edges.contains_key(&e)
+        let names = self.names.owners();
+        let external = self.external.edges.keys();
+        if self.reaches(
+            &selected,
+            rows,
+            &tables,
+            names.len(),
+            names.map(|e| e.index),
+            |e| self.name(e).is_some(),
+        ) || self.reaches(
+            &selected,
+            rows,
+            &tables,
+            external.len(),
+            external.map(|e| e.index),
+            |e| self.external.edges.contains_key(&e),
+        ) || self.pins().is_some_and(|pins| {
+            let owners = pins.keys().map(|e| e.index);
+            self.reaches(&selected, rows, &tables, pins.len(), owners, |e| {
+                pins.contains_key(&e)
             })
-            || self.pins().is_some_and(|pins| {
-                let owners = pins.keys().map(|e| e.index);
-                self.reaches(&selected, rows, &tables, owners, |e| pins.contains_key(&e))
-            })
-        {
+        }) {
             return None;
         }
         for store in self.auxiliary.values().filter(|s| s.occupied()) {
-            let reached = match store.sparse_slots() {
-                Some(slots) => self.reaches(&selected, rows, &tables, slots.iter().copied(), |e| {
-                    store.row(e).is_some()
-                }),
-                // A toggle store has no member list; its bit vector spans every slot.
-                None => tables.iter().any(|&index| {
-                    self.tables.list[index as usize]
-                        .entities
-                        .iter()
-                        .any(|&e| store.row(e).is_some())
-                }),
-            };
-            if reached {
+            let members = store.member_slots();
+            if self.reaches(&selected, rows, &tables, store.population(), members, |e| {
+                store.row(e).is_some()
+            }) {
                 return None;
             }
         }
@@ -196,16 +199,17 @@ impl World {
     }
 
     /// Whether any owner of a per-row feature is a selected row. Walks whichever is shorter:
-    /// the owners by slot, or the selected rows testing `holds`.
+    /// the `count` owners by slot, or the selected rows testing `holds`.
     fn reaches(
         &self,
         selected: &[bool],
         rows: usize,
         tables: &[u32],
-        mut owners: impl ExactSizeIterator<Item = u32>,
+        count: usize,
+        mut owners: impl Iterator<Item = u32>,
         holds: impl Fn(Entity) -> bool,
     ) -> bool {
-        if owners.len() <= rows {
+        if count <= rows {
             return owners.any(|slot| {
                 self.slots
                     .get(slot)
@@ -302,7 +306,7 @@ impl World {
             for (row, &e) in t.entities.iter().enumerate() {
                 self.slots.set(
                     e,
-                    crate::table::Location {
+                    Location {
                         table: table as u32,
                         row: row as u32,
                     },

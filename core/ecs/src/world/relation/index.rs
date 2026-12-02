@@ -1,7 +1,13 @@
 //! Reverse adjacency in registration order. Large target lists maintain source positions.
-use super::{Entity, Relation, World};
+
+use super::cascade::Cascade;
+use super::{Entity, Ops, Relation, Target, Targets, World};
 use rustc_hash::FxHashMap;
 use std::any::TypeId;
+
+/// A reverse list this long keeps a source position index, and a dense one this large releases
+/// its allocation when it empties.
+const LARGE_LIST: usize = 256;
 
 /// Compact vectors for enumeration and an optional position index for high fan-in.
 #[derive(Clone, Default)]
@@ -28,9 +34,30 @@ impl Incoming {
         }
     }
 
+    /// The same lists, in the same order, with every endpoint passed through `map`.
+    pub(super) fn remapped(&self, map: impl Fn(Entity) -> Entity) -> Self {
+        let list = |sources: &Vec<Entity>| sources.iter().map(|&e| map(e)).collect();
+        Self {
+            dense: self.dense.iter().map(list).collect(),
+            sparse: self
+                .sparse
+                .iter()
+                .map(|(&target, sources)| (map(target), list(sources)))
+                .collect(),
+            positions: self
+                .positions
+                .iter()
+                .map(|(&target, index)| {
+                    let index = index.iter().map(|(&e, &at)| (map(e), at)).collect();
+                    (map(target), index)
+                })
+                .collect(),
+        }
+    }
+
     /// Install an independently owned reverse list for a newly activated target.
     pub(super) fn adopt(&mut self, dense: bool, target: Entity, sources: Vec<Entity>) {
-        if sources.len() >= 256 {
+        if sources.len() >= LARGE_LIST {
             self.positions.insert(
                 target,
                 sources.iter().enumerate().map(|(i, &e)| (e, i)).collect(),
@@ -47,6 +74,7 @@ impl Incoming {
             self.sparse.insert(target, sources);
         }
     }
+
     /// Borrow sources for an already validated live target.
     pub(super) fn get(&self, dense: bool, target: Entity) -> &[Entity] {
         if dense {
@@ -72,7 +100,7 @@ impl Incoming {
         sources.push(source);
         if let Some(index) = self.positions.get_mut(&target) {
             index.insert(source, pos);
-        } else if sources.len() == 256 {
+        } else if sources.len() == LARGE_LIST {
             self.positions.insert(
                 target,
                 sources.iter().enumerate().map(|(i, &e)| (e, i)).collect(),
@@ -106,7 +134,7 @@ impl Incoming {
             self.positions.remove(&target);
             if !dense {
                 self.sparse.remove(&target);
-            } else if sources.capacity() >= 256 {
+            } else if sources.capacity() >= LARGE_LIST {
                 *sources = Vec::new();
             }
         }
@@ -118,11 +146,11 @@ pub(super) struct Kind {
     /// Descriptor for the authoritative dense target or sparse target list.
     pub(super) forward: usize,
     /// Type-erased operations used by lifecycle paths.
-    pub(super) ops: super::Ops,
+    pub(super) ops: Ops,
     /// The reverse directory for this relation.
     pub(super) incoming: Incoming,
     /// Lazily constructed order for a directed exclusive kind.
-    pub(super) order: Option<super::cascade::Cascade>,
+    pub(super) order: Option<Cascade>,
 }
 
 /// Operation table and indices for installed relationship policies.
@@ -141,13 +169,23 @@ impl Graph {
     #[inline]
     pub(in crate::world) fn moved(&mut self, slot: u32) {
         if self.tracks_orders {
+            let mut tracking = false;
             for kind in &mut self.kinds {
                 if let Some(order) = &mut kind.order {
                     order.dirty.push(slot);
+                    // Past one pending edit per placed slot, rebuilding on the next request costs
+                    // no more than replaying them, so an order nobody reads stops growing here.
+                    if order.dirty.len() > order.slots.len() {
+                        kind.order = None;
+                    } else {
+                        tracking = true;
+                    }
                 }
             }
+            self.tracks_orders = tracking;
         }
     }
+
     /// Table IDs have been renumbered. Drop borrowed-coordinate caches.
     pub(in crate::world) fn compact(&mut self) {
         if self.tracks_orders {
@@ -157,10 +195,12 @@ impl Graph {
             self.tracks_orders = false;
         }
     }
+
     /// Return the installed index without registering on read.
     pub(super) fn find<R: Relation>(&self) -> Option<usize> {
         self.by_type.get(&TypeId::of::<R>()).copied()
     }
+
     /// Whether lifecycle paths can skip relationship maintenance.
     pub(in crate::world) fn is_empty(&self) -> bool {
         self.kinds.is_empty()
@@ -175,14 +215,14 @@ impl World {
         }
         let id = self.graph.kinds.len();
         let forward = if R::EXCLUSIVE {
-            self.register::<super::Target<R>>()
+            self.register::<Target<R>>()
         } else {
-            self.register::<super::Targets<R>>()
+            self.register::<Targets<R>>()
         }
         .index as usize;
         self.graph.kinds.push(Kind {
             forward,
-            ops: super::Ops::of::<R>(),
+            ops: Ops::of::<R>(),
             incoming: Incoming::default(),
             order: None,
         });

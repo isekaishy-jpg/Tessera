@@ -1,12 +1,16 @@
 //! Distance-tier cadence on shared table slices with independent scalar replay.
+
 use super::timing::{ms, report};
 use std::time::Instant;
 use tessera_ecs::{Component, LodPolicy, QueryState, Shared, World};
+
 /// Three-axis position or velocity column.
 #[derive(Clone, Component)]
 struct Vector<const ID: usize>([f32; 3]);
+
 /// State for reproducible tier churn.
 struct Generator(u64);
+
 impl Generator {
     /// Choose one index using the workload's fixed seed and distribution.
     fn index(&mut self, n: usize) -> usize {
@@ -16,10 +20,12 @@ impl Generator {
         (self.0 % n as u64) as usize
     }
 }
+
 /// Measure shared table updates and 1% churn separately and check all final positions.
 pub(super) fn measure() -> bool {
     const N: usize = 300_000;
     const FRAMES: usize = 64;
+
     let initial: Vec<usize> = (0..N)
         .map(|i| match i % 10 {
             0 => 0,

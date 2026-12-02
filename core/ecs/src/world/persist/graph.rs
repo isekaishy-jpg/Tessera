@@ -1,18 +1,58 @@
 //! Stage authoritative edges and names, then rebuild the world's derived indices.
+
 use super::frame::{Cursor, blob, count};
+use super::scene::DeferredEdge;
 use crate::reflect::{Result, error};
-use crate::world::relation::Notices;
+use crate::world::relation::{NAME_SEPARATOR, Notices};
 use crate::{ChildOf, Cleanup, Disabled, Entity, InstanceOf, Prefab, Relation, Uid, World};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::any::TypeId;
 use std::collections::BTreeMap;
 
+/// Relation flag: a source has at most one target.
+const EXCLUSIVE_FLAG: u8 = 1;
+
+/// Relation flag: every edge has a matching reverse edge.
+const SYMMETRIC_FLAG: u8 = 2;
+
+/// Relation flag: a source despawns when its target retires.
+const CASCADE_FLAG: u8 = 4;
+
+/// Entity metadata flag: the row carries `Disabled`.
+const DISABLED_FLAG: u8 = 1;
+
+/// Entity metadata flag: the row carries `Prefab`.
+const PREFAB_FLAG: u8 = 2;
+
+/// The flag bit when `set`, else no bits.
+fn flag(set: bool, bit: u8) -> u8 {
+    if set { bit } else { 0 }
+}
+
 /// Source and target ordinals in the saved entity directory.
 type Edges = Vec<(u32, u32)>;
+
 /// Enumerate only the marker's live edges in stable directory order.
 type Gather = fn(&World, &[(Uid, Entity)]) -> Vec<(u32, Entity)>;
+
 /// Install a set of already validated edges on newly created rows.
 type Publish = fn(&mut World, &[Entity], &[(u32, u32)], &mut Notices);
+
+/// Add the forward component of new exclusive sources to their prospective tables. The closure
+/// gives a target ordinal's final UID, or `None` for an edge that stays deferred.
+type Fold = fn(&mut World, &mut [u32], &[(u32, u32)], &dyn Fn(&World, u32) -> Option<Uid>);
+
+/// Write folded edges in place on new rows, in the tables [`Fold`] prepared.
+type Import = fn(&mut World, &[Entity], &[u32], &[(u32, u32)], &mut Notices);
+
+/// The built-in hierarchies write their edges into new rows without migrating them.
+#[derive(Clone, Copy)]
+struct InPlace {
+    /// Table preparation before any row is spawned.
+    fold: Fold,
+    /// Edge publication on the spawned rows.
+    import: Import,
+}
 
 /// Local typed operations and the policies affecting wire compatibility.
 #[derive(Clone, Copy)]
@@ -27,20 +67,30 @@ pub(in crate::world) struct RelationCodec {
     gather: Gather,
     /// Typed forward and reverse construction.
     publish: Publish,
+    /// In-place construction for the built-in hierarchies; `None` publishes through `publish`.
+    in_place: Option<InPlace>,
     /// Reject an external endpoint that the relation cannot accept in a live world.
     validate_target: fn(&World, Entity, Option<Entity>) -> Result<()>,
     /// Publish one deferred edge unless another selection has supplied the same edge.
     pub(in crate::world) publish_external: fn(&mut World, Entity, Entity, &mut Notices),
 }
+
 impl RelationCodec {
     /// Both endpoints own a forward component for a symmetric relation.
     pub(in crate::world) fn symmetric(self) -> bool {
-        self.flags & 2 != 0
+        self.flags & SYMMETRIC_FLAG != 0
     }
+
+    /// A source has at most one target.
+    fn exclusive(self) -> bool {
+        self.flags & EXCLUSIVE_FLAG != 0
+    }
+
     /// A symmetric exclusive edge reserves both of its endpoints.
     pub(in crate::world) fn exclusive_pair(self) -> bool {
-        self.flags & 3 == 3
+        self.exclusive() && self.symmetric()
     }
+
     /// Validate a previously deferred endpoint in its final world.
     pub(in crate::world) fn check_external(
         &self,
@@ -50,16 +100,18 @@ impl RelationCodec {
     ) -> Result<()> {
         (self.validate_target)(world, target, partner)
     }
+
     /// Erase a concrete marker after recording its persistence policy.
     fn of<R: Relation>() -> Self {
-        let flags = R::EXCLUSIVE as u8
-            | ((R::SYMMETRIC as u8) << 1)
-            | (u8::from(R::CLEANUP == Cleanup::DespawnSource) << 2);
+        let flags = flag(R::EXCLUSIVE, EXCLUSIVE_FLAG)
+            | flag(R::SYMMETRIC, SYMMETRIC_FLAG)
+            | flag(R::CLEANUP == Cleanup::DespawnSource, CASCADE_FLAG);
         Self {
             name: R::stable_name(),
             ty: TypeId::of::<R>(),
             flags,
             publish: World::import_edges::<R>,
+            in_place: None,
             publish_external: |w, source, target, notices| {
                 if !w.targets::<R>(source).any(|e| e == target) {
                     w.import_edges::<R>(&[source, target], &[(0, 1)], notices);
@@ -90,12 +142,27 @@ impl RelationCodec {
             },
         }
     }
+
+    /// A built-in exclusive hierarchy, published in place on new rows.
+    fn built_in<R: Relation>() -> Self {
+        Self {
+            in_place: Some(InPlace {
+                fold: World::fold_spawned::<R>,
+                import: World::import_spawned::<R>,
+            }),
+            ..Self::of::<R>()
+        }
+    }
 }
+
 /// Built-in hierarchies are always part of a world file.
 fn builtins() -> [(&'static str, RelationCodec); 2] {
     [
-        (ChildOf::stable_name(), RelationCodec::of::<ChildOf>()),
-        (InstanceOf::stable_name(), RelationCodec::of::<InstanceOf>()),
+        (ChildOf::stable_name(), RelationCodec::built_in::<ChildOf>()),
+        (
+            InstanceOf::stable_name(),
+            RelationCodec::built_in::<InstanceOf>(),
+        ),
     ]
 }
 
@@ -110,6 +177,7 @@ struct Meta<'a> {
     /// Parent ordinal, including an external parent held privately by a worker.
     scope: Option<u32>,
 }
+
 /// All graph state fully checked before any live rows change.
 pub(super) struct SceneGraph<'a> {
     /// Entity marker and name declarations.
@@ -143,6 +211,7 @@ impl World {
         }
         Ok(())
     }
+
     /// Save names and marker bits separately from derived graph columns.
     pub(super) fn save_graph(
         &self,
@@ -160,8 +229,8 @@ impl World {
             || self.registry.find::<Disabled>().is_some()
         {
             for (i, &(_, e)) in rows.iter().enumerate() {
-                let flags = u8::from(self.get::<Disabled>(e).is_some())
-                    | (u8::from(self.get::<Prefab>(e).is_some()) << 1);
+                let flags = flag(self.get::<Disabled>(e).is_some(), DISABLED_FLAG)
+                    | flag(self.get::<Prefab>(e).is_some(), PREFAB_FLAG);
                 let name = self.name(e).unwrap_or("");
                 if flags != 0 || !name.is_empty() {
                     graph.meta.push(Meta {
@@ -271,6 +340,7 @@ impl<'a> SceneGraph<'a> {
         }
         Ok(())
     }
+
     /// A live endpoint outside this file can acquire a reciprocal component during import.
     pub(super) fn capture_residents(&self, world: &mut World, n: usize, external: &[Entity]) {
         let targets = self
@@ -282,6 +352,7 @@ impl<'a> SceneGraph<'a> {
             .map(|index| external[index]);
         world.touch_many(targets);
     }
+
     /// Validate the full metadata and graph against the destination before mutation.
     pub(super) fn read(
         world: &World,
@@ -300,8 +371,8 @@ impl<'a> SceneGraph<'a> {
             let name = file.text()?;
             if row >= n
                 || meta.last().is_some_and(|m: &Meta<'_>| m.row >= row)
-                || flags > 3
-                || name.contains('/')
+                || flags & !(DISABLED_FLAG | PREFAB_FLAG) != 0
+                || name.contains(NAME_SEPARATOR)
                 || (name.is_empty() && flags == 0)
             {
                 return Err(error("invalid entity metadata"));
@@ -367,7 +438,7 @@ impl<'a> SceneGraph<'a> {
             let prefabs = (codec.ty == TypeId::of::<InstanceOf>()).then(|| {
                 self.meta
                     .iter()
-                    .filter(|m| m.flags & 2 != 0)
+                    .filter(|m| m.flags & PREFAB_FLAG != 0)
                     .map(|m| m.row as u32)
                     .collect::<FxHashSet<_>>()
             });
@@ -382,7 +453,7 @@ impl<'a> SceneGraph<'a> {
                     return Err(error("invalid relation endpoints"));
                 }
                 previous = Some((source, target));
-                if codec.flags & 1 != 0
+                if codec.exclusive()
                     && (!occupied.insert(source)
                         || (codec.symmetric() && source != target && !occupied.insert(target)))
                 {
@@ -411,11 +482,51 @@ impl<'a> SceneGraph<'a> {
         }
         Ok(())
     }
-    /// Publish on new rows after component columns are complete. Names follow the final hierarchy.
+
+    /// Fold the dense markers and the built-in hierarchy edges into the new rows' tables, so
+    /// [`SceneGraph::publish`] writes them in place instead of migrating each row again. `uids`
+    /// are the rows' final identities.
+    pub(super) fn shapes(
+        &self,
+        w: &mut World,
+        tables: &mut [u32],
+        uids: &[Uid],
+        external: &[Entity],
+    ) {
+        // Each marker is prepared once, and only when some row carries it.
+        let mut disabled = None;
+        let mut prefab = None;
+        for m in &self.meta {
+            if m.flags & DISABLED_FLAG != 0 {
+                let id = *disabled
+                    .get_or_insert_with(|| w.prepare::<Disabled>().expect("built-in marker"));
+                tables[m.row] = w.tables.edge(tables[m.row], id, w.tick);
+            }
+            if m.flags & PREFAB_FLAG != 0 {
+                let id =
+                    *prefab.get_or_insert_with(|| w.prepare::<Prefab>().expect("built-in marker"));
+                tables[m.row] = w.tables.edge(tables[m.row], id, w.tick);
+            }
+        }
+        let n = tables.len();
+        let target = |w: &World, t: u32| match (t as usize).checked_sub(n) {
+            None => Some(uids[t as usize]),
+            Some(i) => w.uid(external[i]),
+        };
+        for (codec, pairs) in &self.edges {
+            if let Some(in_place) = codec.in_place {
+                (in_place.fold)(w, tables, pairs, &target);
+            }
+        }
+    }
+
+    /// Publish on new rows after component columns are complete, into the tables
+    /// [`SceneGraph::shapes`] prepared. Names follow the final hierarchy.
     pub(super) fn publish(
         self,
         w: &mut World,
         entities: &[Entity],
+        tables: &[u32],
         external: &[Entity],
         notices: &mut Notices,
     ) {
@@ -427,12 +538,14 @@ impl<'a> SceneGraph<'a> {
             &endpoints[..]
         };
         for m in &self.meta {
-            let e = entities[m.row];
-            if m.flags & 1 != 0 {
-                w.insert_value(e, Disabled).unwrap();
+            let (e, table) = (entities[m.row], tables[m.row]);
+            if m.flags & DISABLED_FLAG != 0 {
+                let id = w.registry.find::<Disabled>().unwrap().index as usize;
+                w.push_value(e, table, id, Disabled);
             }
-            if m.flags & 2 != 0 {
-                w.insert_value(e, Prefab).unwrap();
+            if m.flags & PREFAB_FLAG != 0 {
+                let id = w.registry.find::<Prefab>().unwrap().index as usize;
+                w.push_value(e, table, id, Prefab);
             }
         }
         for (codec, mut edges) in self.edges {
@@ -442,7 +555,7 @@ impl<'a> SceneGraph<'a> {
                     if (t as usize) < entities.len() || w.contains(target) {
                         return true;
                     }
-                    w.external.defer(super::scene::DeferredEdge {
+                    w.external.defer(DeferredEdge {
                         codec,
                         source: entities[s as usize],
                         target,
@@ -450,7 +563,10 @@ impl<'a> SceneGraph<'a> {
                     false
                 });
             }
-            (codec.publish)(w, endpoints, &edges, notices);
+            match codec.in_place {
+                Some(in_place) => (in_place.import)(w, endpoints, tables, &edges, notices),
+                None => (codec.publish)(w, endpoints, &edges, notices),
+            }
         }
         for m in self.meta {
             if !m.name.is_empty() {
@@ -480,6 +596,7 @@ fn read_edges(file: &mut Cursor<'_>) -> Result<Edges> {
     }
     Ok(edges)
 }
+
 /// Linear-time color walk over the sparse parent directory, independent of hierarchy depth.
 fn check_tree(edges: &[(u32, u32)]) -> Result<FxHashMap<u32, u32>> {
     let parents: FxHashMap<_, _> = edges.iter().copied().collect();

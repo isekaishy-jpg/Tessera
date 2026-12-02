@@ -1,13 +1,11 @@
 //! Generate typed logical projections and compiler-checked offsets for fixed record leaves.
-use super::{
-    ecs,
-    fields::Members,
-    generics::{self, Locals},
-    wire_name,
-};
+
+use super::fields::Members;
+use super::generics::{self, Locals};
+use super::{ecs, implicit_name, reflect_options, wire_name};
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput};
+use syn::{Data, DataEnum, DeriveInput};
 
 /// Expressions inserted in the Reflect implementation.
 struct Methods {
@@ -30,14 +28,15 @@ struct Methods {
     /// Variant-name access when reflecting an enum.
     leaf: TokenStream,
 }
+
 /// Expand a struct or enum while preserving its generic constraints.
 pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let root = ecs()?;
     let locals = Locals::new(&input.generics);
-    let (wire, bounds) = super::reflect_options(&input.attrs, true)?;
+    let (wire, bounds) = reflect_options(&input.attrs, true)?;
     generics::add_bounds(&mut input, &root, bounds.as_ref())?;
     let name = &input.ident;
-    let stable = wire.map(|s| quote!(fn stable_name()->&'static ::core::primitive::str {#s}));
+    let stable = wire.map(|s| quote!(fn stable_name() -> &'static ::core::primitive::str { #s }));
     let [builder, out, source, node, step, map] =
         locals.names(["builder", "out", "input", "node", "step", "map"]);
     let (ig, tg, wc) = input.generics.split_for_impl();
@@ -69,24 +68,50 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             fn describe(#builder: &mut #root::reflect::SchemaBuilder) -> #root::reflect::Kind {
                 #schema
             }
-            fn encode(&self, #out: &mut #root::reflect::Encoder<'_>)
-                -> #root::reflect::Result<()> {
+
+            fn encode(
+                &self,
+                #out: &mut #root::reflect::Encoder<'_>,
+            ) -> #root::reflect::Result<()> {
                 #encode
             }
-            fn decode(#source: &mut #root::reflect::Decoder<'_, '_>,
-                      #node: ::core::primitive::usize)
-                -> #root::reflect::Result<Self> { #decode }
-            fn missing()->#root::reflect::Result<Self>{#missing}
-            fn child(&self,#step:&#root::reflect::PathStep)
-                -> ::core::option::Option<&dyn #root::Reflect>{#read}
-            fn child_mut(&mut self, #step: &#root::reflect::PathStep)
-                -> ::core::option::Option<&mut dyn #root::Reflect> { #write }
-            fn remap(&mut self,#map:&dyn ::core::ops::Fn(#root::Entity)->#root::Entity)
-                -> #root::reflect::Result<()> {
+
+            fn decode(
+                #source: &mut #root::reflect::Decoder<'_, '_>,
+                #node: ::core::primitive::usize,
+            ) -> #root::reflect::Result<Self> {
+                #decode
+            }
+
+            fn missing() -> #root::reflect::Result<Self> {
+                #missing
+            }
+
+            fn child(
+                &self,
+                #step: &#root::reflect::PathStep,
+            ) -> ::core::option::Option<&dyn #root::Reflect> {
+                #read
+            }
+
+            fn child_mut(
+                &mut self,
+                #step: &#root::reflect::PathStep,
+            ) -> ::core::option::Option<&mut dyn #root::Reflect> {
+                #write
+            }
+
+            fn remap(
+                &mut self,
+                #map: &dyn ::core::ops::Fn(#root::Entity) -> #root::Entity,
+            ) -> #root::reflect::Result<()> {
                 #root::reflect::EntityMapper::apply(self, #map)
             }
-            fn remap_with(&mut self,#map: &#root::reflect::EntityMapper<'_>)
-                -> #root::reflect::Result<()> {
+
+            fn remap_with(
+                &mut self,
+                #map: &#root::reflect::EntityMapper<'_>,
+            ) -> #root::reflect::Result<()> {
                 #remap
                 ::core::result::Result::Ok(())
             }
@@ -94,6 +119,7 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         }
     ))
 }
+
 /// Struct fields can be projected directly without binding unrelated members.
 fn structure(root: &TokenStream, fields: &Members, locals: &Locals) -> Methods {
     let [step, out, map, path, head, rest, field, base] = locals.names([
@@ -105,10 +131,10 @@ fn structure(root: &TokenStream, fields: &Members, locals: &Locals) -> Methods {
     let access = |mutable: bool| {
         let indices = 0..members.len();
         let borrow = if mutable { quote!(&mut) } else { quote!(&) };
-        quote!(match #step{
-            #(#root::reflect::PathStep::Field(#indices)=>
+        quote!(match #step {
+            #(#root::reflect::PathStep::Field(#indices) =>
                 ::core::option::Option::Some(#borrow self.#members),)*
-            _=>::core::option::Option::None,
+            _ => ::core::option::Option::None,
         })
     };
     let indices = 0..members.len();
@@ -140,8 +166,9 @@ fn structure(root: &TokenStream, fields: &Members, locals: &Locals) -> Methods {
         leaf: quote!(),
     }
 }
+
 /// Variant payloads share field generation with structs.
-fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn::Result<Methods> {
+fn enumeration(root: &TokenStream, data: &DataEnum, locals: &Locals) -> syn::Result<Methods> {
     let [
         step,
         out,
@@ -174,7 +201,7 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         let name = if let Some(explicit) = wire_name(&v.attrs)? {
             explicit.value()
         } else {
-            let wire = super::implicit_name(ident);
+            let wire = implicit_name(ident);
             let previous = ident.to_string();
             if wire != previous {
                 legacy.push(quote!((#previous, #i)));
@@ -190,30 +217,39 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         let pattern = members.pattern(&ty);
         let fields = members.schema(locals);
         let vars = &members.vars;
-        schemas.push(quote!(#root::reflect::Variant{name:#name.to_owned(),fields:#fields}));
-        enc.push(quote!(#pattern=>{
-            #out.count(#i)?;#(#out.item(#vars)?;)* ::core::result::Result::Ok(())
+        schemas.push(quote!(#root::reflect::Variant { name: #name.to_owned(), fields: #fields }));
+        enc.push(quote!(#pattern => {
+            #out.count(#i)?;
+            #(#out.item(#vars)?;)*
+            ::core::result::Result::Ok(())
         }));
         let construct = members.decode(&ty, root, true, locals);
-        dec.push(quote!(#i=>#construct));
+        dec.push(quote!(#i => #construct));
         let indices = 0..vars.len();
         access.push(
-            quote!((#pattern,#root::reflect::PathStep::Variant(#i,#index))=>match #index{
-                #(#indices=>::core::option::Option::Some(#vars),)* _=>::core::option::Option::None,
+            quote!((#pattern, #root::reflect::PathStep::Variant(#i, #index)) => match #index {
+                #(#indices => ::core::option::Option::Some(#vars),)*
+                _ => ::core::option::Option::None,
             }),
         );
-        moving.push(quote!(#pattern=>{#(#map.visit(#vars)?;)*}));
+        moving.push(quote!(#pattern => { #(#map.visit(#vars)?;)* }));
         leaves.push(quote!(
-            Self::#ident{..} => ::core::option::Option::Some(#root::Value::Enum(#name))
+            Self::#ident { .. } => ::core::option::Option::Some(#root::Value::Enum(#name))
         ));
         if vars.is_empty() {
-            assign.push(quote!(#name=>{*self=Self::#ident{};true}));
+            assign.push(quote!(#name => {
+                *self = Self::#ident {};
+                true
+            }));
         }
         if i == 0 {
             defaults = Some(members.default_value(&ty, root));
         }
     }
-    let access = quote!(match(self,#step){#(#access,)* _=>::core::option::Option::None});
+    let access = quote!(match (self, #step) {
+        #(#access,)*
+        _ => ::core::option::Option::None,
+    });
     let aliases = (!legacy.is_empty()).then(|| {
         quote!(
             fn legacy_variant_names() -> &'static [
@@ -226,8 +262,9 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
     Ok(Methods {
         native: quote!(),
         schema: quote!(#root::reflect::Kind::Enum(::std::vec![#(#schemas),*])),
-        encode: quote!(match self{#(#enc),*}),
-        decode: quote!({let (#variant,#ordinal)=#source.variant(#node)?;
+        encode: quote!(match self { #(#enc),* }),
+        decode: quote!({
+            let (#variant, #ordinal) = #source.variant(#node)?;
             match #variant {
                 #(#dec,)*
                 _ => ::core::result::Result::Err(#root::ReflectError("invalid enum index".into())),
@@ -236,13 +273,21 @@ fn enumeration(root: &TokenStream, data: &syn::DataEnum, locals: &Locals) -> syn
         missing: defaults.unwrap(),
         read: access.clone(),
         write: access,
-        remap: quote!(match self{#(#moving),*};),
+        remap: quote!(match self { #(#moving),* };),
         leaf: quote!(
             #aliases
-            fn leaf(&self)->::core::option::Option<#root::Value<'_>>{match self{#(#leaves),*}}
-            fn assign(&mut self,#value:#root::Value<'_>)->::core::primitive::bool{
-                let #root::Value::Enum(#key)=#value else{return false};
-                match #key{#(#assign,)* _=>false}
+            fn leaf(&self) -> ::core::option::Option<#root::Value<'_>> {
+                match self { #(#leaves),* }
+            }
+
+            fn assign(&mut self, #value: #root::Value<'_>) -> ::core::primitive::bool {
+                let #root::Value::Enum(#key) = #value else {
+                    return false;
+                };
+                match #key {
+                    #(#assign,)*
+                    _ => false,
+                }
             }
         ),
     })

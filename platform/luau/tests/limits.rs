@@ -1,13 +1,11 @@
 //! Bound the test process independently of the VM's cooperative deadline.
-use std::{
-    process::Command,
-    thread,
-    time::{Duration, Instant},
-};
 
 use bytemuck::{Pod, Zeroable};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 use tessera_ecs::{Component, QueryState, Reflect, World};
-use tessera_luau::{Execution, Field, Script, ScriptLimits};
+use tessera_luau::{Execution, Field, MAX_SOURCE_BYTES, Script, ScriptLimits};
 
 /// A writable kernel grant with an observable publication tick.
 #[repr(transparent)]
@@ -47,6 +45,7 @@ return {
 #[test]
 fn protected_deadlines_return_control_and_allow_vm_reuse() {
     const CHILD: &str = "TESSERA_LUAU_DEADLINE_CHILD";
+
     if std::env::var_os(CHILD).is_none() {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -120,7 +119,7 @@ fn source_admission_checks_both_text_limits_before_compilation() {
             memory_bytes,
             ..Default::default()
         };
-        let size = memory_bytes.min(1 << 20);
+        let size = memory_bytes.min(MAX_SOURCE_BYTES);
         let source = format!("return {{}}{}", " ".repeat(size - 9));
         assert!(Script::new(&source, Execution::Interpreter, limits).is_ok());
         let error = Script::new(&(source + " "), Execution::Interpreter, limits)

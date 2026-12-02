@@ -2,10 +2,10 @@
 //! vkgen generates (`generated/defaults.rs`, one per embedded field) and two cases written out,
 //! one in an untagged parent and one in a tagged parent.
 
+use tessera_vk::vk::{self, TaggedStructure};
+
 #[path = "generated/defaults.rs"]
 mod defaults;
-
-use tessera_vk::vk::{self, TaggedStructure};
 
 #[test]
 fn every_embedded_tagged_struct_gets_its_structure_type() {

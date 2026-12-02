@@ -1,40 +1,47 @@
 //! Public-path storage invariants under structural changes, cloning and regrouping.
 
 use std::alloc::Layout;
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tessera_ecs::reflect::RegisterComponent;
 use tessera_ecs::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Position(i32);
+
 impl Component for Position {}
+
 #[derive(Clone)]
 struct Label(String);
+
 impl Component for Label {}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Effect(i32);
+
 impl Component for Effect {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 #[derive(Clone)]
 struct Hidden;
+
 impl Component for Hidden {
     const STORAGE: Storage = Storage::Toggle;
 }
 
 #[test]
 fn reflection_registration_is_tied_to_the_stored_component() {
-    use tessera_ecs::reflect::RegisterComponent;
-
     #[derive(Clone, Reflect)]
     struct Weight(u32);
+
     impl Component for Weight {
         const REFLECT: Option<RegisterComponent<Self>> = Some(RegisterComponent::AUTO);
     }
+
     #[derive(Clone, Component, Reflect)]
     #[component(reflect)]
     struct Speed(u32);
@@ -296,8 +303,9 @@ fn runtime_bundles_validate_before_spawning() {
 
 #[derive(Clone)]
 struct Link(Entity);
+
 impl Component for Link {
-    const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|link, map| {
+    const REMAP: Option<EntityRemapper<Self>> = Some(|link, map| {
         link.0 = map(link.0);
         Ok(())
     });
@@ -313,7 +321,7 @@ fn snapshot_isolates_rows_and_remaps_live_component_links() {
     w.insert_resource(17u32);
     assert_eq!(
         w.clone_world().err(),
-        Some(CloneError::Unclonable(std::any::TypeId::of::<u32>()))
+        Some(CloneError::Unclonable(TypeId::of::<u32>()))
     );
     w.insert_clone_resource(17u32);
     let mut play = w.clone_world().unwrap();
@@ -359,7 +367,7 @@ fn mixed_edits_agree_with_a_per_entity_reference_map() {
     let mut slots: Vec<_> = (0..37).map(|_| w.spawn_empty()).collect();
     let mut rng = 19u32;
     for i in 0..600 {
-        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let pos = (rng >> 8) as usize % slots.len();
         let e = slots[pos];
         match rng % 6 {
@@ -410,7 +418,7 @@ fn reusable_writer_validates_wide_runtime_shapes_and_keeps_keys_after_trim() {
     let mut w = World::new();
     let mut other = World::new();
     let foreign = other.dynamic_spawner().key::<Position>().unwrap();
-    let layout = std::alloc::Layout::new::<u8>();
+    let layout = Layout::new::<u8>();
     let ids: Vec<_> = (0..70)
         .map(|i| w.register_dynamic(&format!("opaque{i}"), layout).unwrap())
         .collect();
@@ -444,14 +452,17 @@ fn reusable_writer_validates_wide_runtime_shapes_and_keeps_keys_after_trim() {
 #[test]
 fn panicking_toggle_clone_preserves_all_membership_during_despawn() {
     struct Fragile;
+
     impl Clone for Fragile {
         fn clone(&self) -> Self {
             panic!("intentional clone failure")
         }
     }
+
     impl Component for Fragile {
         const STORAGE: Storage = Storage::Toggle;
     }
+
     let mut w = World::new();
     w.track_removed::<Fragile>();
     let unobserved = w.spawn((Effect(3), Fragile)).unwrap();
@@ -501,14 +512,18 @@ fn moves_remap_internal_links_and_preserve_identity_without_removal() {
 /// Dense handle whose remapper always refuses.
 #[derive(Clone, Debug, PartialEq)]
 struct Refused(Entity);
+
 impl Component for Refused {
     const REMAP: Option<EntityRemapper<Self>> = Some(|_, _| Err(ReflectError("refused".into())));
 }
+
 /// Sparse handle whose remapper always refuses.
 #[derive(Clone, Debug, PartialEq)]
 struct RefusedSparse(Entity);
+
 impl Component for RefusedSparse {
     const STORAGE: Storage = Storage::Sparse;
+
     const REMAP: Option<EntityRemapper<Self>> = Some(|_, _| Err(ReflectError("refused".into())));
 }
 
@@ -580,8 +595,10 @@ struct Faulty {
     fail_at: Option<i32>,
     fail_on_drop: bool,
 }
+
 impl Iterator for Faulty {
     type Item = (Position,);
+
     fn next(&mut self) -> Option<Self::Item> {
         if self.next == 4 {
             return None;
@@ -593,6 +610,7 @@ impl Iterator for Faulty {
         Some((Position(self.next - 1),))
     }
 }
+
 impl Drop for Faulty {
     fn drop(&mut self) {
         if self.fail_on_drop && !std::thread::panicking() {
@@ -646,19 +664,24 @@ fn a_batch_input_panicking_on_drop_publishes_nothing() {
 #[repr(align(128))]
 #[derive(Clone)]
 struct Aligned([u8; 128]);
+
 impl Component for Aligned {}
 
 #[test]
 fn aligned_values_and_zst_destructors_survive_growth_and_trim() {
     static DROPS: AtomicUsize = AtomicUsize::new(0);
+
     #[derive(Clone)]
     struct DropTag;
+
     impl Drop for DropTag {
         fn drop(&mut self) {
             DROPS.fetch_add(1, Ordering::Relaxed);
         }
     }
+
     impl Component for DropTag {}
+
     let mut w = World::new();
     let rows = w
         .spawn_batch((0..48).map(|i| (DropTag, Aligned([i; 128]))))
@@ -677,19 +700,24 @@ fn aligned_values_and_zst_destructors_survive_growth_and_trim() {
 
 #[test]
 fn despawn_hooks_see_dropless_values_and_run_before_destructors() {
-    type Log = Arc<std::sync::Mutex<Vec<String>>>;
+    type Log = Arc<Mutex<Vec<String>>>;
+
     struct Noisy(Log);
+
     impl Clone for Noisy {
         fn clone(&self) -> Self {
             Self(self.0.clone())
         }
     }
+
     impl Drop for Noisy {
         fn drop(&mut self) {
             self.0.lock().unwrap().push("noisy dropped".into());
         }
     }
+
     impl Component for Noisy {}
+
     let log = Log::default();
     let mut w = World::new();
     let sink = log.clone();
@@ -711,6 +739,72 @@ fn despawn_hooks_see_dropless_values_and_run_before_destructors() {
         "{log:?}"
     );
     assert_eq!(log.len(), 4, "{log:?}");
+}
+
+#[test]
+fn changed_rows_are_visited_once_in_physical_order_for_dense_sparse_and_toggle_values() {
+    let mut w = World::new();
+    let plain = w.spawn_batch((0..40).map(|i| (Position(i),))).unwrap();
+    let tagged = w
+        .spawn_batch((40..80).map(|i| (Position(i), Label(i.to_string()))))
+        .unwrap();
+    let rows: Vec<Entity> = plain.iter().chain(&tagged).copied().collect();
+    // Members join in reverse, so the store's slot order differs from physical order.
+    let members: Vec<_> = rows.iter().step_by(3).copied().collect();
+    for &e in members.iter().rev() {
+        w.insert(e, Effect(0)).unwrap();
+    }
+    for &e in rows.iter().step_by(2).rev() {
+        w.insert(e, Hidden).unwrap();
+    }
+    let last = w.tick();
+    w.advance_tick();
+    // Edits also land in reverse, so an order that followed writes would differ too.
+    for (i, &e) in rows.iter().enumerate().rev() {
+        if i % 5 == 0 {
+            w.get_mut::<Position>(e).unwrap().0 += 1;
+        }
+        if i % 3 == 0 && i % 2 == 0 {
+            w.get_mut::<Effect>(e).unwrap().0 = i as i32;
+        }
+        if i % 4 == 0 {
+            assert!(w.insert(e, Hidden).unwrap().is_some());
+        }
+    }
+    let mut physical = Vec::new();
+    QueryState::<Entity, IncludeDisabled>::new(&mut w)
+        .unwrap()
+        .each(&mut w, |e| physical.push(e))
+        .unwrap();
+    let index = |e: &Entity| rows.iter().position(|r| r == e).unwrap();
+    let mut dense = Vec::new();
+    w.each_changed::<Position>(last, |e, _| dense.push(e));
+    let expected: Vec<_> = physical
+        .iter()
+        .copied()
+        .filter(|e| index(e) % 5 == 0)
+        .collect();
+    assert_eq!(dense, expected);
+    let mut sparse = Vec::new();
+    w.each_changed::<Effect>(last, |e, value| sparse.push((e, value.0)));
+    let expected: Vec<_> = physical
+        .iter()
+        .copied()
+        .filter(|e| index(e) % 6 == 0)
+        .map(|e| (e, index(&e) as i32))
+        .collect();
+    assert_eq!(sparse, expected);
+    let mut toggled = Vec::new();
+    w.each_changed::<Hidden>(last, |e, _| toggled.push(e));
+    let expected: Vec<_> = physical
+        .iter()
+        .copied()
+        .filter(|e| index(e) % 4 == 0)
+        .collect();
+    assert_eq!(toggled, expected);
+    let mut none = 0;
+    w.each_changed::<Effect>(w.tick(), |_, _| none += 1);
+    assert_eq!(none, 0);
 }
 
 #[test]

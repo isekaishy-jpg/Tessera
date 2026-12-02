@@ -1,9 +1,15 @@
 //! Query clocks at wrap boundaries and after a complete unattended wrap.
 
+use super::execution::PARALLEL_ROWS;
 use super::*;
+use crate::{Commands, Query, Schedule, Storage};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 #[derive(Clone)]
 struct Number(u32);
+
 impl Component for Number {}
 
 #[test]
@@ -31,8 +37,6 @@ fn dormant_and_recent_queries_span_tick_wrap() {
 
 #[test]
 fn scheduled_observation_advances_across_wrap_before_command_publication() {
-    use crate::{Commands, Query, Schedule};
-
     let mut world = World::new();
     world.tick = Tick::from_raw(u32::MAX - 1);
     let entity = world.spawn((Number(1),)).unwrap();
@@ -63,17 +67,17 @@ fn scheduled_observation_advances_across_wrap_before_command_publication() {
 
 #[test]
 fn two_workers_mutate_and_stamp_disjoint_table_halves() {
-    use std::sync::Mutex;
-    use std::thread;
-
+    let half = PARALLEL_ROWS / 2;
     let mut world = World::new();
-    let entities = world.spawn_batch((0..2048).map(|i| (Number(i),))).unwrap();
+    let entities = world
+        .spawn_batch((0..PARALLEL_ROWS as u32).map(|i| (Number(i),)))
+        .unwrap();
     let now = world.advance_tick();
     let workers = Mutex::new(Vec::new());
     QueryState::<&mut Number>::new(&mut world)
         .unwrap()
         .par_each_with_workers(&mut world, 2, |mut n| {
-            if n.0 % 1024 == 0 {
+            if (n.0 as usize).is_multiple_of(half) {
                 workers.lock().unwrap().push(thread::current().id());
                 n.0 += 1;
             }
@@ -83,7 +87,7 @@ fn two_workers_mutate_and_stamp_disjoint_table_halves() {
     assert_eq!(workers.len(), 2);
     assert_ne!(workers[0], workers[1]);
     for (i, &entity) in entities.iter().enumerate() {
-        let written = i % 1024 == 0;
+        let written = i.is_multiple_of(half);
         assert_eq!(
             world.get::<Number>(entity).unwrap().0,
             i as u32 + u32::from(written)
@@ -94,19 +98,21 @@ fn two_workers_mutate_and_stamp_disjoint_table_halves() {
 
 #[test]
 fn sparse_worker_leases_survive_the_table_scan_cutoff() {
-    use crate::Storage;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::thread;
-
     #[derive(Clone)]
     struct Score(u32);
+
     impl Component for Score {
         const STORAGE: Storage = Storage::Sparse;
     }
 
+    let half = PARALLEL_ROWS / 2;
+    // Row of fill slot 32, a member of every fill below, in the second worker's half.
+    let second = 32 * 37 % PARALLEL_ROWS;
+    assert!(second >= half);
     let mut world = World::new();
-    let entities = world.spawn_batch((0..2048).map(|i| (Number(i),))).unwrap();
+    let entities = world
+        .spawn_batch((0..PARALLEL_ROWS as u32).map(|i| (Number(i),)))
+        .unwrap();
     // Two rows in another table preserve the half-world cutoff while one owns a sparse value.
     let outside = world.spawn((Score(u32::MAX),)).unwrap();
     world.spawn_empty();
@@ -114,7 +120,7 @@ fn sparse_worker_leases_survive_the_table_scan_cutoff() {
     let mut query = QueryState::<(&Number, &mut Score)>::new(&mut world).unwrap();
     let mut oracle = vec![None; entities.len()];
     let mut filled = 0;
-    for members in [1023, 1024, 1025, 2048] {
+    for members in [half - 1, half, half + 1, PARALLEL_ROWS] {
         for slot in filled..members {
             let row = slot * 37 % entities.len();
             world.insert(entities[row], Score(row as u32)).unwrap();
@@ -128,7 +134,7 @@ fn sparse_worker_leases_survive_the_table_scan_cutoff() {
             .par_each_with_workers(&mut world, 2, |(number, mut value)| {
                 visited.fetch_add(1, Ordering::Relaxed);
                 // A known member in each worker half, independent of callback order.
-                if number.0 == 0 || number.0 == 32 * 37 {
+                if number.0 == 0 || number.0 as usize == second {
                     workers.lock().unwrap().push(thread::current().id());
                 }
                 if number.0 % 5 != 0 {

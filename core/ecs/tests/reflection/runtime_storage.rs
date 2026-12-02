@@ -1,8 +1,10 @@
 //! Script-declared storage must use the same world, file and editor lifecycle as native values.
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
 use tessera_ecs::{Component, DynamicBundle, Reflect, Storage, Value, World};
 
+/// A script-declared `Health` record holding one `u32` field named `hp`.
 fn health() -> RuntimeSchema {
     RuntimeSchema {
         size: 4,
@@ -81,6 +83,7 @@ static CLONES: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Component)]
 struct Cloned;
+
 impl Clone for Cloned {
     fn clone(&self) -> Self {
         CLONES.fetch_add(1, Ordering::Relaxed);
@@ -130,6 +133,7 @@ struct Native {
     values: [[f32; 2]; 3],
     label: String,
 }
+
 #[test]
 fn native_offset_uses_the_compiler_layout_and_rejects_heap_and_foreign_paths() {
     let mut w = World::new();

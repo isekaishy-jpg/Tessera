@@ -1,4 +1,5 @@
 //! Deadline ownership on finite host calls, without scheduling or interrupt timing assumptions.
+
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

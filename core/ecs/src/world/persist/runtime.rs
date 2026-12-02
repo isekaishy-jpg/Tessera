@@ -1,14 +1,16 @@
 //! Portable byte-backed declarations can be installed from a fully validated file.
+
 use super::Pending;
-use super::frame::{Cursor, blob, count};
-use crate::reflect::{ByteLayout, Result, error};
+use super::frame::{Cursor, blob, count, schema};
+use crate::reflect::{ByteLayout, Result, RuntimeSchema, error};
 use crate::{ComponentId, Entity, Uid, World};
 use rustc_hash::FxHashSet;
+use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::sync::Arc;
 
 /// Existing dense files omit the optional policy flag.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct RecordSpec<S> {
     /// Portable declared layout.
     #[serde(flatten)]
@@ -27,6 +29,7 @@ struct RuntimeColumn {
     /// Sorted directory ordinals and owned byte records.
     rows: Vec<(usize, Box<[u8]>)>,
 }
+
 impl Pending for RuntimeColumn {
     fn shapes(&mut self, w: &mut World, shapes: &mut [u32]) {
         let id = w.install_dynamic(&self.name, self.layout.clone()).index as usize;
@@ -36,6 +39,7 @@ impl Pending for RuntimeColumn {
             }
         }
     }
+
     fn publish(
         self: Box<Self>,
         w: &mut World,
@@ -49,6 +53,7 @@ impl Pending for RuntimeColumn {
         None
     }
 }
+
 impl World {
     /// Emit runtime declarations in stable-name order, including registered empty columns.
     pub(super) fn save_runtime(&self, rows: &[(Uid, Entity)], out: &mut Vec<u8>) -> Result<()> {
@@ -68,7 +73,7 @@ impl World {
         count(out, layouts.len())?;
         for (name, id, layout) in layouts {
             blob(out, name.as_bytes())?;
-            super::frame::schema(
+            schema(
                 out,
                 &RecordSpec {
                     spec: &layout.spec,
@@ -91,6 +96,7 @@ impl World {
         }
         Ok(())
     }
+
     /// Check name/layout compatibility and byte values without mutating any live descriptor.
     pub(super) fn stage_runtime(
         &self,
@@ -104,7 +110,7 @@ impl World {
             if !names.insert(name) {
                 return Err(error("duplicate runtime declaration"));
             }
-            let record: RecordSpec<crate::reflect::RuntimeSchema> = file.schema()?;
+            let record: RecordSpec<RuntimeSchema> = file.schema()?;
             let layout = Arc::new(ByteLayout::new(record.spec, record.sparse)?);
             self.check_dynamic(name, &layout)?;
             let mut rows = Vec::new();

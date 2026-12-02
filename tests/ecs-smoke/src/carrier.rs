@@ -1,11 +1,20 @@
 //! The carrier's two-part prefab and the checks performed at each simulation boundary.
+
+use std::error::Error;
+use std::thread;
 use tessera_ecs::{
     ChildOf, Component, Entity, InstanceOf, Partition, Query, Reflect, ResMut, Schedule, Value,
     World,
 };
 
 /// Error type shared by the smoke executable's driver and phase checks.
-pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(super) type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+/// FNV-1a 64-bit offset basis.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// FNV-1a 64-bit prime.
+const FNV_PRIME: u64 = 0x100_0000_01b3;
 
 /// Report a failed public contract with its stage or owner.
 pub(super) fn check(ok: bool, requirement: &str) -> Result<()> {
@@ -63,7 +72,7 @@ fn author() -> Result<Vec<u8>> {
 /// Load on a worker, publish the section, then materialize overrides on a runtime instance.
 pub(super) fn load_instance() -> Result<(World, [Entity; 2])> {
     let bytes = author()?;
-    let worker = std::thread::Builder::new()
+    let worker = thread::Builder::new()
         .name("carrier-loader".into())
         .spawn(move || {
             let mut side = empty().map_err(|e| e.to_string())?;
@@ -183,7 +192,7 @@ pub(super) struct State {
 
 impl State {
     /// Read the typed and dynamic components independently from the engine.
-    pub fn inspect(world: &World, owners: [Entity; 2]) -> Result<Self> {
+    pub(super) fn inspect(world: &World, owners: [Entity; 2]) -> Result<Self> {
         let distance = |e| {
             world
                 .get::<Motion>(e)
@@ -207,8 +216,9 @@ impl State {
             offsets,
         })
     }
+
     /// Compare every value to the known outcome, then print the observed state.
-    pub fn verify(
+    pub(super) fn verify(
         world: &World,
         owners: [Entity; 2],
         phase: &str,
@@ -225,9 +235,10 @@ impl State {
         actual.print(phase);
         Ok(actual)
     }
+
     /// FNV-1a over little-endian distances and explicitly tagged calibration fields.
-    pub fn print(&self, phase: &str) {
-        let mut hash = 0xcbf29ce484222325u64;
+    pub(super) fn print(&self, phase: &str) {
+        let mut hash = FNV_OFFSET;
         for (&d, &offset) in self.distances.iter().zip(&self.offsets) {
             for byte in d
                 .to_le_bytes()
@@ -235,7 +246,7 @@ impl State {
                 .chain([u8::from(offset.is_some())])
                 .chain(offset.unwrap_or_default().to_le_bytes())
             {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+                hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
             }
         }
         println!(

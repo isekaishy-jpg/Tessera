@@ -1,6 +1,7 @@
 //! The submission and teardown guard needs no driver or pending GPU command to test.
+
 use super::Unsettled;
-use std::cell::Cell;
+use core::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
@@ -11,7 +12,7 @@ fn only_confirmed_completion_releases_the_guard() {
     let sibling = Unsettled(Some(&parent));
     let interrupted = catch_unwind(AssertUnwindSafe(|| {
         let _pending = Unsettled(Some(&parent));
-        panic!("cancelled host operation");
+        panic!("canceled host operation");
     }));
     assert!(interrupted.is_err());
     assert!(parent.get());

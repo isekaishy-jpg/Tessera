@@ -1,16 +1,24 @@
 //! World-owned undo steps retain exact incarnations until the last referencing step is forgotten.
+
 use super::{HistoryError, World};
-use crate::{Entity, entity::Pool};
+use crate::Entity;
+use crate::entity::Pool;
+use image::Row;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet, VecDeque};
+
 #[cfg(test)]
 #[path = "../../tests/boundaries/undo_capture.rs"]
 mod capture_tests;
-mod image;
+
 #[cfg(test)]
 #[path = "../../tests/boundaries/undo_retirement.rs"]
 mod retirement_tests;
-use image::Row;
+
+mod image;
+
+/// Committed edits kept across undo and redo until [`World::set_undo_capacity`] changes it.
+const DEFAULT_CAPACITY: usize = 64;
 
 /// A deterministic first-touch sequence with one earlier state for each owner.
 #[derive(Default)]
@@ -20,6 +28,7 @@ pub(super) struct Step {
     /// None denotes the state before creation of this incarnation.
     rows: Vec<(Entity, Option<Row>)>,
 }
+
 impl Step {
     /// Add an entity not previously captured in this edit.
     fn insert(&mut self, e: Entity, row: Option<Row>) {
@@ -43,6 +52,7 @@ pub(super) struct Journal {
     /// Number of committed edits kept across undo and redo.
     limit: usize,
 }
+
 impl Default for Journal {
     fn default() -> Self {
         Self {
@@ -51,16 +61,18 @@ impl Default for Journal {
             redo: Vec::new(),
             pins: FxHashMap::default(),
             dead: FxHashSet::default(),
-            limit: 64,
+            limit: DEFAULT_CAPACITY,
         }
     }
 }
+
 impl Journal {
     /// Pin an incarnation and retain its pre-edit image.
     fn remember(&mut self, owner: Entity, before: Option<Row>) {
         *self.pins.entry(owner).or_default() += 1;
         self.active.as_mut().unwrap().insert(owner, before);
     }
+
     /// Reconcile all removed steps while their potentially panicking payloads are still held.
     fn unpin_steps<'a>(&mut self, steps: impl IntoIterator<Item = &'a Step>, pool: &mut Pool) {
         for step in steps {
@@ -69,6 +81,7 @@ impl Journal {
             }
         }
     }
+
     /// Recycle a retired slot when no surviving step references its generation.
     fn unpin(&mut self, e: Entity, pool: &mut Pool) {
         let n = self.pins.get_mut(&e).expect("pinned edit row");
@@ -80,6 +93,7 @@ impl Journal {
             }
         }
     }
+
     /// Keep retired shared value IDs available to every retained image during compaction.
     pub(super) fn keep_keys(&self, live: &mut HashMap<usize, HashSet<usize>>) {
         for step in self.active.iter().chain(&self.undo).chain(&self.redo) {
@@ -113,6 +127,7 @@ impl World {
         journal.active = Some(Step::default());
         Ok(())
     }
+
     /// Commit an edit and return the number of touched entities. Empty edits preserve redo.
     pub fn end_undo(&mut self) -> Result<usize, HistoryError> {
         let journal = self
@@ -133,6 +148,7 @@ impl World {
         }
         Ok(n)
     }
+
     /// Set the maximum number of committed edits. The default is 64.
     pub fn set_undo_capacity(&mut self, limit: usize) -> Result<(), HistoryError> {
         if limit == 0 {
@@ -147,6 +163,7 @@ impl World {
         j.unpin_steps(&retired, self.pool.exclusive());
         Ok(())
     }
+
     /// Discard committed undo and redo steps. An open edit must be ended or canceled first.
     pub fn clear_undo(&mut self) -> Result<(), HistoryError> {
         if self.editing() {
@@ -156,33 +173,39 @@ impl World {
             let undo = std::mem::take(&mut j.undo);
             let redo = std::mem::take(&mut j.redo);
             j.unpin_steps(undo.iter().chain(&redo), self.pool.exclusive());
-            if j.limit != 64 {
+            if j.limit != DEFAULT_CAPACITY {
                 self.journal = Some(j);
             }
         }
         Ok(())
     }
+
     /// Apply the last committed inverse and retain its redo step. Returns false at the boundary.
     pub fn undo(&mut self) -> Result<bool, HistoryError> {
         self.apply_history(Action::Undo)
     }
+
     /// Reapply the next undone edit and retain its inverse.
     pub fn redo(&mut self) -> Result<bool, HistoryError> {
         self.apply_history(Action::Redo)
     }
+
     /// Restore and discard the current open edit without disturbing earlier redo.
     pub fn cancel_undo(&mut self) -> Result<bool, HistoryError> {
         self.apply_history(Action::Cancel)
     }
+
     /// A fast guard on mutation paths which perform additional work only during an edit.
     #[inline]
     pub(super) fn editing(&self) -> bool {
         self.journal.as_ref().is_some_and(|j| j.active.is_some())
     }
+
     /// Incarnations retained by undo steps, or `None` without a journal.
     pub(super) fn pins(&self) -> Option<&FxHashMap<Entity, usize>> {
         Some(&self.journal.as_ref()?.pins)
     }
+
     /// Save the transaction length before a fallible, single-row reflection grant.
     pub(super) fn edit_checkpoint(&self) -> Option<usize> {
         Some(self.journal.as_ref()?.active.as_ref()?.rows.len())
@@ -209,6 +232,7 @@ impl World {
             self.capture_edit(e);
         }
     }
+
     /// Slow path shared by scalar and batch mutation.
     #[cold]
     fn capture_edit(&mut self, e: Entity) {
@@ -261,6 +285,7 @@ impl World {
             journal.remember(owner, before);
         }
     }
+
     /// Release a normally retired entity, or keep it in the graveyard for exact revival.
     #[inline]
     pub(super) fn release_entity(&mut self, e: Entity) {
@@ -272,6 +297,7 @@ impl World {
             self.pool.exclusive().recycle(e);
         }
     }
+
     /// Reject conflicts and capture the complete inverse before changing any row.
     fn apply_history(&mut self, action: Action) -> Result<bool, HistoryError> {
         if !matches!(action, Action::Cancel) && self.editing() {

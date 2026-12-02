@@ -10,5 +10,8 @@ publish.workspace = true
 tessera-ecs.workspace = true
 tessera-luau.workspace = true
 
+[dev-dependencies]
+tempfile = "3"
+
 [lints]
 workspace = true

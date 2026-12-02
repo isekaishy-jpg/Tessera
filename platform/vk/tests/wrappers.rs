@@ -7,9 +7,11 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_char, c_void};
+use core::mem;
 use core::ptr;
 use std::panic::{self, AssertUnwindSafe};
-use tessera_vk::{Device, DeviceTable, Entry, EntryTable, Instance, InstanceTable, vk};
+use tessera_vk::vk;
+use tessera_vk::{Device, DeviceTable, Entry, EntryTable, Instance, InstanceTable};
 
 #[path = "wrappers/dispatch.rs"]
 mod dispatch;
@@ -17,10 +19,13 @@ mod dispatch;
 thread_local! {
     /// Calls the current mock received.
     static CALLS: Cell<u32> = const { Cell::new(0) };
+
     /// Values the current mock recorded.
     static SEEN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+
     /// Records a consuming mock still holds, oldest first.
     static RECORDS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+
     /// The `apiVersion` the physical-device properties mock reports.
     static DEVICE_VERSION: Cell<u32> = const { Cell::new(vk::API_VERSION_1_4) };
 }
@@ -510,7 +515,7 @@ unsafe extern "system" fn device_proc_addr(
     let name = unsafe { CStr::from_ptr(name) };
     // SAFETY: the table restores the exact draw command signature before use.
     (name == c"vkCmdDrawIndirectCountKHR").then(|| unsafe {
-        core::mem::transmute::<vk::PfnCmdDrawIndirectCountKHR, vk::PfnVoidFunction>(draw_count)
+        mem::transmute::<vk::PfnCmdDrawIndirectCountKHR, vk::PfnVoidFunction>(draw_count)
     })
 }
 

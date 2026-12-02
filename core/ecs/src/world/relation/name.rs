@@ -1,7 +1,12 @@
 //! Names are unique among siblings and follow the one ChildOf hierarchy.
-use super::{ChildOf, Entity, StorageError, World};
+
+use super::{ChildOf, Entity, Relation, StorageError, World};
 use rustc_hash::FxHashMap;
+use std::any::TypeId;
 use std::sync::Arc;
+
+/// Separates the segments of a name path. No segment contains it.
+pub(in crate::world) const NAME_SEPARATOR: &str = "/";
 
 /// Segment index grouped by parent, with a reverse directory for moves and removal.
 #[derive(Default)]
@@ -17,10 +22,12 @@ impl Names {
     pub(in crate::world) fn capture(&self, e: Entity) -> Option<(Option<Entity>, Arc<str>)> {
         self.by_entity.get(&e).cloned()
     }
+
     /// Current indexed parent, including a worker's unresolved external scope.
     pub(super) fn scope(&self, e: Entity) -> Option<Entity> {
         self.by_entity.get(&e)?.0
     }
+
     /// Named source rows and their qualified scopes for checked bulk publication.
     pub(in crate::world) fn entries(
         &self,
@@ -29,10 +36,12 @@ impl Names {
             .iter()
             .map(|(&e, (parent, name))| (e, *parent, name))
     }
+
     /// The named entities.
     pub(in crate::world) fn owners(&self) -> impl ExactSizeIterator<Item = Entity> {
         self.by_entity.keys().copied()
     }
+
     /// Rebuild independent indices in a world with remapped handles.
     pub(super) fn snapshot(&self, map: impl Fn(Entity) -> Entity) -> Self {
         let mut out = Self::default();
@@ -41,10 +50,12 @@ impl Names {
         }
         out
     }
+
     /// Whether row-wide clearing can omit name maintenance.
     pub(in crate::world) fn is_empty(&self) -> bool {
         self.by_entity.is_empty()
     }
+
     /// Resolve a segment in its immediate scope.
     pub(in crate::world) fn in_scope(
         &self,
@@ -53,6 +64,7 @@ impl Names {
     ) -> Option<Entity> {
         self.scopes.get(&parent)?.get(segment).copied()
     }
+
     /// Reject a sibling collision before unlinking anything.
     pub(super) fn check(
         &self,
@@ -68,6 +80,7 @@ impl Names {
         }
         Ok(())
     }
+
     /// Remove both directions and drop an empty scope.
     pub(in crate::world) fn remove(&mut self, e: Entity) -> Option<Arc<str>> {
         let (scope, name) = self.by_entity.remove(&e)?;
@@ -78,6 +91,7 @@ impl Names {
         }
         Some(name)
     }
+
     /// Publish an already validated name into a single parent scope.
     pub(in crate::world) fn assign(&mut self, e: Entity, scope: Option<Entity>, name: Arc<str>) {
         self.remove(e);
@@ -91,14 +105,14 @@ impl Names {
 
 impl World {
     /// Preserve the old name scope in the journal after checking the prospective scope.
-    pub(super) fn touch_relation<R: super::Relation>(
+    pub(super) fn touch_relation<R: Relation>(
         &mut self,
         e: Entity,
         target: Option<Entity>,
         link: bool,
     ) -> Result<(), StorageError> {
         let parent = target.filter(|_| link);
-        if std::any::TypeId::of::<R>() == std::any::TypeId::of::<ChildOf>()
+        if TypeId::of::<R>() == TypeId::of::<ChildOf>()
             && let Some((old, name)) = self.names.capture(e)
             && old != parent
         {
@@ -110,24 +124,27 @@ impl World {
         }
         Ok(())
     }
+
     /// Name a live entity in its parent's scope. Slashes and empty segments are rejected.
     pub fn set_name(&mut self, e: Entity, name: &str) -> Result<(), StorageError> {
         if !self.contains(e) {
             return Err(StorageError::MissingEntity(e));
         }
-        if name.is_empty() || name.contains('/') {
+        if name.is_empty() || name.contains(NAME_SEPARATOR) {
             return Err(StorageError::InvalidName);
         }
-        let parent = self.target::<ChildOf>(e).or_else(|| {
-            self.external.edges.get(&e)?.iter().find_map(|edge| {
-                (edge.codec.ty == std::any::TypeId::of::<ChildOf>()).then_some(edge.target)
-            })
-        });
+        let parent =
+            self.target::<ChildOf>(e).or_else(|| {
+                self.external.edges.get(&e)?.iter().find_map(|edge| {
+                    (edge.codec.ty == TypeId::of::<ChildOf>()).then_some(edge.target)
+                })
+            });
         self.names.check(e, parent, name)?;
         self.touch(e);
         self.names.assign(e, parent, Arc::from(name));
         Ok(())
     }
+
     /// Remove the name while preserving the entity and its descendants.
     pub fn clear_name(&mut self, e: Entity) -> bool {
         if self.name(e).is_none() {
@@ -136,18 +153,21 @@ impl World {
         self.touch(e);
         self.names.remove(e).is_some()
     }
+
     /// A live entity's own segment.
     pub fn name(&self, e: Entity) -> Option<&str> {
         Some(&self.names.by_entity.get(&e)?.1)
     }
+
     /// Resolve an absolute sequence of named segments, for example `level/room/door`.
     pub fn lookup_path(&self, path: &str) -> Option<Entity> {
         let mut parent = None;
-        for name in path.split('/') {
+        for name in path.split(NAME_SEPARATOR) {
             parent = Some(self.names.in_scope(parent, name)?);
         }
         parent
     }
+
     /// Return the absolute named path, or None if the entity or an ancestor is unnamed.
     pub fn path(&self, e: Entity) -> Option<String> {
         let mut names = Vec::new();
@@ -158,6 +178,6 @@ impl World {
             next = *parent;
         }
         names.reverse();
-        Some(names.join("/"))
+        Some(names.join(NAME_SEPARATOR))
     }
 }

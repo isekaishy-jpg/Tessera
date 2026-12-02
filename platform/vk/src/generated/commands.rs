@@ -1699,7 +1699,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_queue_family_properties2_into(
@@ -1869,7 +1871,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_sparse_image_format_properties2_into(
@@ -2254,7 +2258,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn enumerate_physical_device_groups_into(
@@ -2543,7 +2549,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_surface_formats2_khr_into(
@@ -2688,7 +2696,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_display_properties2_khr_into(
@@ -2831,7 +2841,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_display_plane_properties2_khr_into(
@@ -2990,7 +3002,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_display_mode_properties2_khr_into(
@@ -3344,7 +3358,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_cooperative_matrix_properties_nv_into(
@@ -3587,7 +3603,9 @@ impl crate::Instance {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match, or when an output slice is empty.
+    /// lengths they must match, or when an output slice is empty, or when a slice's length (in
+    /// bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn enumerate_physical_device_queue_family_performance_query_counters_khr_into(
@@ -3840,7 +3858,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_supported_framebuffer_mixed_samples_combinations_nv_into(
@@ -3983,7 +4003,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_tool_properties_into(
@@ -4137,7 +4159,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_fragment_shading_rates_khr_into(
@@ -4367,7 +4391,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_optical_flow_image_formats_nv_into(
@@ -4518,7 +4544,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_cooperative_matrix_properties_khr_into(
@@ -4683,7 +4711,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_cooperative_matrix_properties2_ext_into(
@@ -4835,7 +4865,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_cooperative_matrix_flexible_dimensions_properties_nv_into(
@@ -4983,7 +5015,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_cooperative_vector_properties_nv_into(
@@ -5147,7 +5181,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn enumerate_physical_device_shader_instrumentation_metrics_arm_into(
@@ -5354,7 +5390,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_queue_family_data_graph_properties_arm_into(
@@ -5573,7 +5611,9 @@ impl crate::Instance {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match, or when an output slice is empty.
+    /// lengths they must match, or when an output slice is empty, or when a slice's length (in
+    /// bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn enumerate_physical_device_queue_family_performance_counters_by_region_arm_into(
@@ -5838,7 +5878,9 @@ impl crate::Instance {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_physical_device_queue_family_data_graph_optical_flow_image_formats_arm_into(
@@ -5921,7 +5963,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn queue_submit(
@@ -6134,7 +6177,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn flush_mapped_memory_ranges(
@@ -6167,7 +6211,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn invalidate_mapped_memory_ranges(
@@ -6393,7 +6438,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn queue_bind_sparse(
@@ -6492,7 +6538,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn reset_fences(&self, fences: &[Fence]) -> crate::Result<()> {
@@ -6546,7 +6593,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn wait_for_fences(
@@ -7475,7 +7523,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn merge_pipeline_caches(
@@ -7727,7 +7776,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_graphics_pipelines(
@@ -7780,7 +7830,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_compute_pipelines(
@@ -8273,7 +8324,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn free_descriptor_sets(
@@ -8311,7 +8363,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn update_descriptor_sets(
@@ -8701,7 +8754,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn free_command_buffers(
@@ -8916,7 +8970,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_viewport(
@@ -8954,7 +9009,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_scissor(
@@ -9210,7 +9266,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_descriptor_sets(
@@ -9293,7 +9350,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_vertex_buffers(
@@ -9421,7 +9479,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_draw_multi_ext(
@@ -9463,7 +9522,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_draw_multi_indexed_ext(
@@ -9760,7 +9820,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_copy_buffer(
@@ -9801,7 +9862,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_copy_image(
@@ -9845,7 +9907,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_blit_image(
@@ -9892,7 +9955,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_copy_buffer_to_image(
@@ -9938,7 +10002,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_copy_image_to_buffer(
@@ -10050,7 +10115,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_copy_memory_to_image_indirect_nv(
@@ -10130,7 +10196,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_update_buffer<T: crate::Plain>(
@@ -10202,7 +10269,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_clear_color_image(
@@ -10244,7 +10312,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_clear_depth_stencil_image(
@@ -10289,7 +10358,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_clear_attachments(
@@ -10330,7 +10400,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_resolve_image(
@@ -10441,7 +10512,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_wait_events(
@@ -10503,7 +10575,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_pipeline_barrier(
@@ -10827,7 +10900,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_push_constants<T: crate::Plain>(
@@ -10957,7 +11031,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_execute_commands(
@@ -10996,7 +11071,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_shared_swapchains_khr(
@@ -11909,7 +11985,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn update_indirect_execution_set_pipeline_ext(
@@ -11949,7 +12026,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn update_indirect_execution_set_shader_ext(
@@ -11990,7 +12068,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_push_descriptor_set(
@@ -12665,7 +12744,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn bind_buffer_memory2(
@@ -12695,7 +12775,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn bind_image_memory2(
@@ -13050,7 +13131,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn set_hdr_metadata_ext(
@@ -13165,7 +13247,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_past_presentation_timing_google_into(
@@ -13214,7 +13298,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_viewport_w_scaling_nv(
@@ -13255,7 +13340,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_discard_rectangle_ext(
@@ -13537,7 +13623,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_image_sparse_memory_requirements2_into(
@@ -13731,7 +13819,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_device_image_sparse_memory_requirements_into(
@@ -14014,7 +14104,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn merge_validation_caches_ext(
@@ -14170,7 +14261,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_calibrated_timestamps_khr(
@@ -14961,7 +15053,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_queue_checkpoint_data_nv_into(
@@ -15006,7 +15100,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_transform_feedback_buffers_ext(
@@ -15064,7 +15159,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_begin_transform_feedback_ext(
@@ -15116,7 +15212,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_end_transform_feedback_ext(
@@ -15282,7 +15379,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_exclusive_scissor_nv(
@@ -15324,7 +15422,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_exclusive_scissor_enable_nv(
@@ -15398,7 +15497,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_viewport_shading_rate_palette_nv(
@@ -15439,7 +15539,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_coarse_sample_order_nv(
@@ -15903,7 +16004,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn bind_acceleration_structure_memory_nv(
@@ -16161,7 +16263,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_write_acceleration_structures_properties_khr(
@@ -16210,7 +16313,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_write_acceleration_structures_properties_nv(
@@ -16309,7 +16413,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when a byte slice's address is not aligned as the command
-    /// requires.
+    /// requires, or when a slice's length (in bytes for a byte slice) passes the largest value of
+    /// its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn write_acceleration_structures_properties_khr<T: crate::Plain>(
@@ -16605,7 +16710,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_ray_tracing_pipelines_nv(
@@ -16658,7 +16764,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_ray_tracing_pipelines_khr(
@@ -17708,7 +17815,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_pipeline_executable_properties_khr_into(
@@ -17865,7 +17974,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_pipeline_executable_statistics_khr_into(
@@ -18030,7 +18141,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_pipeline_executable_internal_representations_khr_into(
@@ -18153,7 +18266,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_build_acceleration_structures_khr(
@@ -18200,7 +18314,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_build_acceleration_structures_indirect_khr(
@@ -18262,7 +18377,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn build_acceleration_structures_khr(
@@ -18661,7 +18777,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_viewport_with_count(
@@ -18694,7 +18811,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_scissor_with_count(
@@ -18759,7 +18877,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_vertex_buffers2(
@@ -19432,7 +19551,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_color_blend_enable_ext(
@@ -19473,7 +19593,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_color_blend_equation_ext(
@@ -19514,7 +19635,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_color_write_mask_ext(
@@ -19710,7 +19832,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_color_blend_advanced_ext(
@@ -19906,7 +20029,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_viewport_swizzle_nv(
@@ -20071,7 +20195,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_coverage_modulation_table_nv(
@@ -20651,7 +20776,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_vertex_input_ext(
@@ -20701,7 +20827,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_color_write_enable_ext(
@@ -20802,7 +20929,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_wait_events2(
@@ -20876,7 +21004,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn queue_submit2(
@@ -21048,7 +21177,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_queue_checkpoint_data2_nv_into(
@@ -21180,7 +21311,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn transition_image_layout(
@@ -21213,7 +21345,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_decompress_memory_nv(
@@ -21696,7 +21829,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_descriptor_buffers_ext(
@@ -21731,7 +21865,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_set_descriptor_buffer_offsets_ext(
@@ -22250,7 +22385,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_build_micromaps_ext(
@@ -22284,7 +22420,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn build_micromaps_ext(
@@ -22541,7 +22678,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_write_micromaps_properties_ext(
@@ -22587,7 +22725,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when a byte slice's address is not aligned as the command
-    /// requires.
+    /// requires, or when a slice's length (in bytes for a byte slice) passes the largest value of
+    /// its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn write_micromaps_properties_ext<T: crate::Plain>(
@@ -22958,7 +23097,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_framebuffer_tile_properties_qcom_into(
@@ -23221,7 +23362,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_device_fault_reports_khr_into(
@@ -23451,7 +23594,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_shaders_ext(
@@ -23581,7 +23725,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_shaders_ext(
@@ -24843,7 +24988,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_convert_cooperative_vector_matrix_nv(
@@ -25449,7 +25595,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn bind_tensor_memory_arm(
@@ -25603,7 +25750,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn create_data_graph_pipelines_arm(
@@ -25814,7 +25962,9 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded, or when an output slice is empty.
+    /// When the command is not loaded, or when an output slice is empty, or when a slice's length
+    /// (in bytes for a byte slice) passes the largest value of its C count (`u32::MAX` for a
+    /// `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_data_graph_pipeline_session_bind_point_requirements_arm_into(
@@ -25894,7 +26044,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn bind_data_graph_pipeline_session_memory_arm(
@@ -26063,7 +26214,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_data_graph_pipeline_properties_arm(
@@ -26167,7 +26319,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn write_sampler_descriptors_ext(
@@ -26214,7 +26367,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn write_resource_descriptors_ext(
@@ -26417,7 +26571,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_image_opaque_capture_data_ext(
@@ -26464,7 +26619,8 @@ impl crate::Device {
     /// # Panics
     ///
     /// When the command is not loaded, or when slice lengths disagree with each other or with the
-    /// lengths they must match.
+    /// lengths they must match, or when a slice's length (in bytes for a byte slice) passes the
+    /// largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn get_tensor_opaque_capture_data_arm(
@@ -26615,7 +26771,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_update_memory_khr<T: crate::Plain>(
@@ -26762,7 +26919,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_transform_feedback_buffers2_ext(
@@ -26814,7 +26972,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_begin_transform_feedback2_ext(
@@ -26867,7 +27026,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_end_transform_feedback2_ext(
@@ -27027,7 +27187,8 @@ impl crate::Device {
     ///
     /// # Panics
     ///
-    /// When the command is not loaded.
+    /// When the command is not loaded, or when a slice's length (in bytes for a byte slice) passes
+    /// the largest value of its C count (`u32::MAX` for a `uint32_t`).
     #[inline]
     #[track_caller]
     pub unsafe fn cmd_bind_vertex_buffers3_khr(

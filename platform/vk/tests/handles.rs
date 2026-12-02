@@ -8,8 +8,10 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_char, c_void};
-use core::{mem, ptr};
-use tessera_vk::{ApiVersion, Instance, InstanceCapabilities, InstanceTable, vk};
+use core::mem;
+use core::ptr;
+use tessera_vk::vk;
+use tessera_vk::{ApiVersion, Instance, InstanceCapabilities, InstanceTable};
 
 /// What every mock dispatchable object starts with: a tag the mocks read back.
 #[repr(C)]
@@ -32,14 +34,17 @@ struct MockDevice {
 
 /// The device's tag.
 const DEVICE: u64 = 0xD0;
+
 /// The queue's tag.
 const QUEUE: u64 = 0x51;
+
 /// The command buffers' tags.
 const COMMAND_BUFFERS: [u64; 2] = [0xC0, 0xC1];
 
 thread_local! {
     /// `(call, tag read through the handle)` for every call after the device's creation.
     static SEEN: RefCell<Vec<(&'static str, u64)>> = const { RefCell::new(Vec::new()) };
+
     /// `(lookups, lookups whose device pointer led to the device's tag)` of the proc-addr mock.
     static LOOKUPS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
 }

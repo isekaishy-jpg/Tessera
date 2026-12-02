@@ -12,14 +12,14 @@
 //! instead of panicking: a panic cannot unwind out of an `extern "system"` function. Every test
 //! starts from [`reset`].
 
+use core::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use tessera_vk::vk;
+
 mod create;
 mod mock;
 mod submit;
 mod teardown;
-
-use core::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
-use tessera_vk::vk;
 
 /// The results the scripted commands return.
 #[derive(Clone, Copy)]
@@ -47,28 +47,39 @@ impl Script {
 thread_local! {
     /// The fallible call that fails (1-based); 0 for none.
     static FAIL_AT: Cell<u32> = const { Cell::new(0) };
+
     /// Fallible calls made since the last [`arm`].
     static CALLS: Cell<u32> = const { Cell::new(0) };
+
     /// The next handle value; never reset, so no two handles of a thread are equal.
     static NEXT: Cell<u64> = const { Cell::new(0x100) };
+
     /// Live handles and their kinds.
     static LIVE: RefCell<BTreeMap<u64, &'static str>> = const { RefCell::new(BTreeMap::new()) };
+
     /// Invalid calls: destroys of null, unknown, other-kind or pending handles, and parent
     /// destroys while work is pending.
     static FAULTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+
     /// The waits and the device and instance teardown, in order.
     static EVENTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+
     /// Each bound buffer or image and its memory.
     static BOUND: RefCell<BTreeMap<u64, u64>> = const { RefCell::new(BTreeMap::new()) };
+
     /// Each image view and its image.
     static VIEWS: RefCell<BTreeMap<u64, u64>> = const { RefCell::new(BTreeMap::new()) };
+
     /// Each command buffer and its pool.
     static POOLS: RefCell<BTreeMap<u64, u64>> = const { RefCell::new(BTreeMap::new()) };
+
     /// Each command buffer and the handles its recorded commands name.
     static RECORDED: RefCell<BTreeMap<u64, BTreeSet<u64>>> =
         const { RefCell::new(BTreeMap::new()) };
+
     /// Handles a submit may still use.
     static PENDING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+
     /// The scripted results.
     static SCRIPT: Cell<Script> = const { Cell::new(Script::SUCCESS) };
 }

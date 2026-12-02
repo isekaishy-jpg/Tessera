@@ -1,12 +1,15 @@
 //! A caught payload destructor leaves every retained step and recycled incarnation accounted for.
-use crate::{Component, Entity, World};
+
+use crate::{Component, Entity, Reflect, Value, World};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone)]
 struct Payload(Arc<AtomicBool>);
+
 impl Component for Payload {}
+
 impl Drop for Payload {
     fn drop(&mut self) {
         assert!(!self.0.swap(false, Ordering::Relaxed), "retired payload");
@@ -94,9 +97,10 @@ fn capacity_and_clear_finish_recycling_before_payload_destruction() {
 
 #[test]
 fn rejected_reflection_unpins_its_capture_before_dropping_it() {
-    #[derive(Clone, Component, crate::Reflect)]
+    #[derive(Clone, Component, Reflect)]
     #[component(reflect)]
     struct Number(i32);
+
     let mut world = World::new();
     let arm = Arc::new(AtomicBool::default());
     let e = world.spawn((Number(3), Payload(arm.clone()))).unwrap();
@@ -106,7 +110,7 @@ fn rejected_reflection_unpins_its_capture_before_dropping_it() {
     arm.store(true, Ordering::Relaxed);
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
-            world.write(e, &path, crate::Value::Bool(true))
+            world.write(e, &path, Value::Bool(true))
         }))
         .is_err()
     );

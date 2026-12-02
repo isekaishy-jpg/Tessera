@@ -5,7 +5,8 @@ use super::mock::{MissingCommand, instance, owned_device, owned_device_with, sha
 use super::{Script, TEARDOWN, events, faults, live, recorded_any, reset, script, settles};
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
-use tessera_vk::{DeviceTable, vk};
+use tessera_vk::DeviceTable;
+use tessera_vk::vk;
 use tessera_vk_smoke::frame::Frame;
 use tessera_vk_smoke::pipeline::Recipe;
 

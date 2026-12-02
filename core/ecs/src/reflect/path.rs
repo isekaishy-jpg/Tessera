@@ -1,6 +1,8 @@
 //! Compile field names once. Each lookup still checks current collection bounds and variants.
-use super::{Kind, Result, Schema, error};
+
+use super::{ByteField, FieldRead, FieldWrite, Kind, MAX_DEPTH, Result, Schema, Value, error};
 use crate::ComponentId;
+use std::any::Any;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -33,6 +35,7 @@ pub enum MapKey {
     /// Name of a payload-free enum variant.
     Variant(String),
 }
+
 impl MapKey {
     /// Parse numeric and named keys once at handle creation.
     fn parse(text: String, kind: &Kind) -> Result<Self> {
@@ -49,9 +52,10 @@ impl MapKey {
             _ => return Err(invalid()),
         })
     }
+
     /// Downcast a scalar key for the collection's native lookup without allocating.
     pub(crate) fn native<K: 'static>(&self) -> Option<&K> {
-        let key: &dyn std::any::Any = match self {
+        let key: &dyn Any = match self {
             Self::String(v) => v,
             Self::U32(v) => v,
             Self::I32(v) => v,
@@ -61,9 +65,9 @@ impl MapKey {
         };
         key.downcast_ref()
     }
+
     /// Logical projection for custom scalar wrappers and named enum keys.
-    pub(crate) fn value(&self) -> super::Value<'_> {
-        use super::Value;
+    pub(crate) fn value(&self) -> Value<'_> {
         match self {
             Self::String(v) => Value::String(v),
             Self::U32(v) => Value::U32(*v),
@@ -79,11 +83,11 @@ impl MapKey {
 #[derive(Clone, Debug)]
 pub struct FieldHandle {
     /// Typed reader bound to this immutable descriptor registration.
-    pub(crate) reader: Option<super::FieldRead>,
+    pub(crate) reader: Option<FieldRead>,
     /// Tracked writer paired with the typed reader.
-    pub(crate) writer: Option<super::FieldWrite>,
+    pub(crate) writer: Option<FieldWrite>,
     /// Precomputed byte offset for runtime leaves.
-    pub(crate) byte: Option<super::ByteField>,
+    pub(crate) byte: Option<ByteField>,
     /// Qualified component identity.
     pub(crate) component: ComponentId,
     /// Pins the exact registration used to compile the path.
@@ -93,11 +97,13 @@ pub struct FieldHandle {
     /// Checked field and collection steps.
     pub(crate) steps: Vec<PathStep>,
 }
+
 impl FieldHandle {
     /// Logical type of the selected field, even when its owner is absent.
     pub fn kind(&self) -> &Kind {
         &self.schema.nodes[self.node]
     }
+
     /// Component to which this handle belongs.
     pub fn component(&self) -> ComponentId {
         self.component
@@ -139,7 +145,7 @@ impl Schema {
         let mut node = 0;
         let mut steps = Vec::new();
         while !path.is_empty() {
-            if steps.len() == 64 {
+            if steps.len() == MAX_DEPTH {
                 return Err(error("field path is too deep"));
             }
             match &self.nodes[node] {

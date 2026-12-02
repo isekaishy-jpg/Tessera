@@ -3,10 +3,13 @@
 use crate::capabilities::{ApiVersion, InstanceCapabilities, raw_names};
 use crate::generated::tables::EntryTable;
 use crate::instance::Instance;
+use crate::loader;
 use crate::result::{self, LoadError, Result};
-use crate::{loader, vk};
+use crate::vk;
 use core::ffi::CStr;
-use core::{fmt, mem, ptr};
+use core::fmt;
+use core::mem;
+use core::ptr;
 
 /// The Vulkan entry point: the global commands, loaded from the system's Vulkan library or from
 /// a given `vkGetInstanceProcAddr`.
@@ -21,16 +24,16 @@ impl Entry {
     /// through [`system_library`](crate::system_library). The module stays loaded for the life
     /// of the process.
     ///
+    /// # Safety
+    ///
+    /// Loading the library runs its initialization code.
+    ///
     /// # Errors
     ///
     /// The [`LoadError`] of [`system_library`](crate::system_library), or
     /// [`LoadError::Symbol`] when the library does not export `vkGetInstanceProcAddr`.
-    ///
-    /// # Safety
-    ///
-    /// Loading the library runs its initialisation code.
     pub unsafe fn load() -> Result<Entry, LoadError> {
-        // SAFETY: the caller accepts the library's initialisation code running.
+        // SAFETY: the caller accepts the library's initialization code running.
         let library = unsafe { loader::system_library(loader::VULKAN)? };
         let get = library
             .symbol(c"vkGetInstanceProcAddr")

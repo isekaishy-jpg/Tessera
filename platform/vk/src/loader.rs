@@ -7,6 +7,11 @@ use crate::vk;
 use core::ffi::{CStr, c_void};
 use core::mem;
 use core::ptr::NonNull;
+#[cfg(windows)]
+use windows::load;
+
+#[cfg(windows)]
+mod windows;
 
 /// The Vulkan loader's file name, which `Entry::load` loads through [`system_library`].
 pub(crate) const VULKAN: &str = "vulkan-1.dll";
@@ -45,6 +50,7 @@ pub struct Library {
 // SAFETY: the module handle names a process-wide mapping that is never freed, and looking a
 // symbol up in it is allowed from any thread.
 unsafe impl Send for Library {}
+
 // SAFETY: as above; `Library` has no interior mutability.
 unsafe impl Sync for Library {}
 
@@ -54,15 +60,14 @@ fn bare(file: &str) -> bool {
     !matches!(file, "" | "." | "..") && !file.contains(['\\', '/', ':', '\0'])
 }
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use windows::load;
-
 /// Loads a bare library name by its absolute system-directory path. On Windows the returned
 /// module's file must resolve to that same entry. The system-directory search flag restricts
 /// directory searches for dependencies. Windows also applies its module reuse and redirection
 /// rules to dependencies. Accepted libraries stay loaded for the life of the process.
+///
+/// # Safety
+///
+/// Loading may run library and dependency initialization code before the handle is verified.
 ///
 /// # Errors
 ///
@@ -70,15 +75,11 @@ use windows::load;
 /// [`LoadError::Library`] if loading or path verification fails, including error 126 for a
 /// missing module and error 13 for a different resolved file. Platforms without a loader
 /// return [`LoadError::Unsupported`].
-///
-/// # Safety
-///
-/// Loading may run library and dependency initialisation code before the handle is verified.
 pub unsafe fn system_library(file: &str) -> Result<Library, LoadError> {
     if !bare(file) {
         return Err(LoadError::Name);
     }
-    // SAFETY: `file` is a bare file name; the caller accepts its initialisation code running.
+    // SAFETY: `file` is a bare file name; the caller accepts its initialization code running.
     unsafe { load(file) }
 }
 

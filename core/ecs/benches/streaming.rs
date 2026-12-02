@@ -1,15 +1,20 @@
 //! Entity scene and simulation acceptance workloads from sprint 11.
-#[path = "streaming/lod.rs"]
-mod lod;
-#[path = "common/timing.rs"]
-mod timing;
+
+use std::process::ExitCode;
 use std::time::Instant;
 use tessera_ecs::*;
 use timing::{ms, report};
 
+#[path = "streaming/lod.rs"]
+mod lod;
+
+#[path = "common/timing.rs"]
+mod timing;
+
 /// Spatial component used by procedural residents and by scene entities.
 #[derive(Clone, Component, Reflect)]
 struct Position([f32; 3]);
+
 /// An NPC has an owning heap vector as well as a direct handle.
 #[derive(Clone, Component, Reflect)]
 struct Npc {
@@ -20,9 +25,11 @@ struct Npc {
     /// Owned waypoints pointing to the post and previous entity.
     route: Vec<Entity>,
 }
+
 /// A second table key that must coexist with the streamed section.
 #[derive(Clone, Reflect, Eq, PartialEq, Hash)]
 struct Material(u32);
+
 /// Native mesh type owned by the asset registry.
 struct Mesh;
 
@@ -202,13 +209,16 @@ fn streaming() -> bool {
         & report("fresh_instance_1k", instance, 1., "ms")
 }
 
-fn main() {
+/// Run the scene or LOD workload named on the command line, or both.
+fn main() -> ExitCode {
     let ok = match std::env::args().nth(1).as_deref() {
         Some("scene") => streaming(),
         Some("lod") => lod::measure(),
         _ => streaming() & lod::measure(),
     };
-    if !ok {
-        std::process::exit(1);
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

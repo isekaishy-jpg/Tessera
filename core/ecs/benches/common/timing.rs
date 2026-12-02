@@ -1,4 +1,5 @@
 //! Shared reporting for release workloads: a human line and a `qualify|` record per measurement.
+
 use std::time::Instant;
 
 /// Median and range printed beside the unmodified acceptance cap, then the gate's record.

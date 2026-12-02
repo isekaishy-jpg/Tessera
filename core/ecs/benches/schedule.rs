@@ -1,21 +1,29 @@
 //! Scheduled million-entity frame and observer throughput against the sprint 11 limits.
 
-mod common;
-#[path = "common/frame.rs"]
-mod frame;
-#[path = "common/game.rs"]
-mod game;
 use common::*;
 use frame::*;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use tessera_ecs::{On, Query, QueryState, Schedule, World};
 
+mod common;
+
+#[path = "common/frame.rs"]
+mod frame;
+
+#[path = "common/game.rs"]
+mod game;
+
+/// Rows the seeding system spawns into an empty world.
+const SEEDED: usize = 1_000_000;
+
 /// Register the fixture's eight function systems three times, tracking each independent sum.
 fn frame(world: &mut World) -> (Schedule, Vec<Arc<AtomicU64>>) {
     let mut schedule = Schedule::new();
     let mut sums = Vec::new();
+
     macro_rules! system {
         ($rep:ident, $name:ident, $data:ty, $op:expr) => {{
             let slot = Arc::new(AtomicU64::new(0));
@@ -34,6 +42,7 @@ fn frame(world: &mut World) -> (Schedule, Vec<Arc<AtomicU64>>) {
                 .unwrap();
         }};
     }
+
     let serial_rows = std::env::args().any(|s| s == "--serial-rows");
     for repetition in 0..3 {
         schedule
@@ -162,7 +171,7 @@ fn million() -> bool {
         [
             specs.len(),
             specs.len(),
-            specs.iter().filter(|s| s.flags & 2 != 0).count()
+            specs.iter().filter(|s| s.flags & HAS_VELOCITY != 0).count()
         ]
     );
     if serial {
@@ -185,7 +194,7 @@ fn observers() -> bool {
         let entities: Vec<_> = (0..10_000).map(|_| world.spawn_empty()).collect();
         let start = Instant::now();
         for &e in &entities {
-            world.insert(e, Field::<_, 4>(round as u32)).unwrap();
+            world.insert::<Cell>(e, Field(round as u32)).unwrap();
         }
         samples.push(ms(start));
         assert_eq!(count.load(Ordering::Relaxed), round * 10_000);
@@ -198,10 +207,9 @@ fn observers() -> bool {
 
 /// Input of the seeding workload.
 type Input = Field<f32, 9>;
+
 /// Output of the seeding workload.
 type Output = Field<f32, 10>;
-/// Rows the seeding system spawns into an empty world.
-const SEEDED: usize = 1_000_000;
 
 /// A dependent square-root chain: compute-bound per row, so the admitted worker count dominates.
 fn kernel(x: f32) -> f32 {
@@ -274,7 +282,8 @@ fn seeding() {
     println!("seeding.first_workers {admitted:?}");
 }
 
-fn main() {
+/// Run the workload named on the command line, or every workload.
+fn main() -> ExitCode {
     let mut pass = true;
     let mode = std::env::args().find(|a| {
         matches!(
@@ -296,7 +305,9 @@ fn main() {
             pass &= game::measure(count);
         }
     }
-    if !pass {
-        std::process::exit(1);
+    if pass {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

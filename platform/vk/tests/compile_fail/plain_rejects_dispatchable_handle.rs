@@ -1,6 +1,7 @@
 //! A byte parameter takes only `Plain` types: a dispatchable handle is a pointer, not data.
 
-use tessera_vk::{Device, DeviceTable, vk};
+use tessera_vk::vk;
+use tessera_vk::{Device, DeviceTable};
 
 fn main() {
     let device = Device::from_parts(vk::Device::null(), DeviceTable::default());

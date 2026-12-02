@@ -6,18 +6,19 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+[[bench]]
+name = "script"
+harness = false
 
 [features]
 default = ["native"]
 native = ["mlua/luau-jit"]
 
 [dependencies]
-tessera-ecs = { workspace = true, features = ["plain-data"] }
-mlua = { version = "=0.12.3", default-features = false, features = ["vendored", "luau"] }
 bytemuck = { version = "1.25", features = ["derive"] }
+mlua = { version = "=0.12.3", default-features = false, features = ["vendored", "luau"] }
+rustc-hash = "2"
+tessera-ecs = { workspace = true, features = ["plain-data"] }
 
-[[bench]]
-name = "script"
-harness = false
+[lints]
+workspace = true

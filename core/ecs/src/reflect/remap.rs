@@ -1,4 +1,5 @@
 //! Reference reachability for registered automatic entity traversal.
+
 use super::{Kind, Reflect, Result, Schema};
 use crate::Entity;
 use rustc_hash::FxHashSet;

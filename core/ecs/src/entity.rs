@@ -1,5 +1,6 @@
 //! World provenance, logical identity and deferred allocation.
 
+use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,7 @@ impl WorldId {
     /// Issue one tag for the life of the process. Refuse to wrap onto an existing world.
     pub(crate) fn new() -> Self {
         static LAST: AtomicU32 = AtomicU32::new(0);
+
         let last = LAST
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .expect("exhausted ECS world identities");
@@ -69,6 +71,7 @@ impl Pool {
     pub(crate) fn reserve_free(&mut self, additional: usize) {
         self.free.reserve(additional);
     }
+
     /// Build independent slot allocation state for a cloned world, excluding reservations.
     pub(crate) fn snapshot(world: WorldId, occupied: impl ExactSizeIterator<Item = bool>) -> Self {
         let next = occupied.len() as u64;
@@ -84,6 +87,16 @@ impl Pool {
             .collect();
         Self { next, free }
     }
+
+    /// Issue `n` handles in [`Pool::take`] order, or none when the slots cannot cover them all.
+    fn take_many(&mut self, world: WorldId, n: usize) -> Option<Vec<Entity>> {
+        let fresh = n.saturating_sub(self.free.len()) as u64;
+        if self.next.checked_add(fresh)? > u64::from(u32::MAX) + 1 {
+            return None;
+        }
+        (0..n).map(|_| self.take(world)).collect()
+    }
+
     /// Issue a handle, reusing a canceled or destroyed slot first.
     pub(crate) fn take(&mut self, world: WorldId) -> Option<Entity> {
         if let Some(entity) = self.free.pop() {
@@ -119,6 +132,13 @@ struct Canceled {
 }
 
 impl Canceled {
+    /// Queue abandoned handles for the world to recycle on its next allocation.
+    fn cancel(&self, entities: &[Entity]) {
+        let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        handles.extend_from_slice(entities);
+        self.pending.store(true, Ordering::Release);
+    }
+
     /// Reclaim canceled slots while the caller has exclusive access to the allocator.
     #[inline]
     fn reclaim(&self, pool: &mut Pool) {
@@ -155,6 +175,7 @@ impl Allocator {
             canceled: Arc::default(),
         }
     }
+
     /// Exclusive access needs neither an atomic reference-count operation nor a mutex acquisition.
     #[inline]
     pub(crate) fn exclusive(&mut self) -> &mut Pool {
@@ -162,6 +183,7 @@ impl Allocator {
         self.canceled.reclaim(pool);
         pool
     }
+
     /// Issue one ticket to a caller with shared world access.
     pub(crate) fn reserve(&self, world: WorldId) -> Reservation {
         let handle = {
@@ -172,6 +194,62 @@ impl Allocator {
         Reservation {
             entity: handle.expect("exhausted entity slots"),
             pool: Some(self.canceled.clone()),
+        }
+    }
+
+    /// Issue `n` tickets under one lock, for a load or transfer that commits them in order.
+    pub(crate) fn reserve_many(&self, world: WorldId, n: usize) -> Reservations {
+        let handles = {
+            let mut pool = self.pool.lock().unwrap();
+            self.canceled.reclaim(&mut pool);
+            pool.take_many(world, n)
+        };
+        Reservations {
+            entities: handles.expect("exhausted entity slots"),
+            committed: 0,
+            pool: self.canceled.clone(),
+        }
+    }
+}
+
+/// Future entities issued together. They are committed in issue order, and dropping the run
+/// cancels every entity not yet committed.
+#[must_use = "dropping the reservations cancels the future entities"]
+pub(crate) struct Reservations {
+    /// Handles in issue order.
+    entities: Vec<Entity>,
+    /// Handles before this position belong to the live world.
+    committed: usize,
+    /// Where uncommitted handles return.
+    pool: Arc<Canceled>,
+}
+
+impl Reservations {
+    /// Every handle of the run, in issue order.
+    pub(crate) fn entities(&self) -> &[Entity] {
+        &self.entities
+    }
+
+    /// Transfer responsibility for the next uncommitted handle to the live world.
+    pub(crate) fn commit(&mut self) {
+        debug_assert!(self.committed < self.entities.len());
+        self.committed += 1;
+    }
+
+    /// Take over every uncommitted handle of `other`, a run of the same allocator, after this
+    /// run's own handles, for a caller that reserves in steps and commits once in issue order.
+    pub(crate) fn append(&mut self, mut other: Reservations) {
+        debug_assert!(Arc::ptr_eq(&self.pool, &other.pool));
+        self.entities
+            .extend(other.entities.drain(other.committed..));
+    }
+}
+
+impl Drop for Reservations {
+    fn drop(&mut self) {
+        let rest = &self.entities[self.committed..];
+        if !rest.is_empty() {
+            self.pool.cancel(rest);
         }
     }
 }
@@ -197,8 +275,8 @@ impl Reservation {
     }
 }
 
-impl std::fmt::Debug for Reservation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Reservation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Reservation").field(&self.entity).finish()
     }
 }
@@ -206,9 +284,7 @@ impl std::fmt::Debug for Reservation {
 impl Drop for Reservation {
     fn drop(&mut self) {
         if let Some(pool) = &self.pool {
-            let mut handles = pool.handles.lock().unwrap_or_else(|e| e.into_inner());
-            handles.push(self.entity);
-            pool.pending.store(true, Ordering::Release);
+            pool.cancel(&[self.entity]);
         }
     }
 }

@@ -5,11 +5,12 @@
 //! return their scripted result and end the pending uses when it settles them.
 
 use super::{
-    BOUND, PENDING, POOLS, RECORDED, VIEWS, create, destroyed, fails, parent_destroyed, reset,
-    scripted, waited,
+    BOUND, EVENTS, PENDING, POOLS, RECORDED, VIEWS, create, destroyed, fails, parent_destroyed,
+    reset, scripted, waited,
 };
 use core::ffi::c_void;
-use core::{ptr, slice};
+use core::ptr;
+use core::slice;
 use std::collections::BTreeSet;
 use tessera_vk::vk::{self, Handle};
 use tessera_vk::{Device, DeviceTable, Instance, InstanceTable};
@@ -388,7 +389,7 @@ unsafe extern "system" fn cmd_pipeline_barrier2(
     record(cmd, images.iter().map(|i| i.image.object_handle()));
 }
 
-/// `vkCmdBeginRendering`: names every colour attachment's view.
+/// `vkCmdBeginRendering`: names every color attachment's view.
 unsafe extern "system" fn cmd_begin_rendering(
     cmd: vk::CommandBuffer,
     info: *const vk::RenderingInfo<'_>,
@@ -453,7 +454,7 @@ unsafe extern "system" fn queue_submit2(
     submits: *const vk::SubmitInfo2<'_>,
     fence: vk::Fence,
 ) -> vk::Result {
-    super::EVENTS.with(|events| events.borrow_mut().push("submit"));
+    EVENTS.with(|events| events.borrow_mut().push("submit"));
     let code = scripted().submit;
     if code == vk::Result::ERROR_OUT_OF_HOST_MEMORY
         || code == vk::Result::ERROR_OUT_OF_DEVICE_MEMORY

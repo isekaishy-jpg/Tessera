@@ -1,25 +1,38 @@
 //! Ordered record declarations and initialization before publication to a live world.
+
+use crate::values::{axes, number, signed32, unsigned32, unsigned64};
 use mlua::{Error, Result, Table, Value};
 use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
 use tessera_ecs::{ComponentId, Storage, World};
 
+/// Longest record or field name, in bytes, and the most members one record declares.
+const MAX_DECLARED: usize = 256;
+
 /// World-qualified runtime descriptor and its validated script-visible declaration.
 pub(super) struct Record {
     /// Destination descriptor.
-    pub id: ComponentId,
+    pub(super) id: ComponentId,
     /// Byte positions and scalar types for initialization.
     schema: RuntimeSchema,
 }
 
 impl Record {
     /// Register an ordered sequence of {name, type} pairs with natural alignment.
-    pub fn declare(world: &mut World, name: &str, members: Table, policy: &str) -> Result<Self> {
+    pub(super) fn declare(
+        world: &mut World,
+        name: &str,
+        members: Table,
+        policy: &str,
+    ) -> Result<Self> {
         let storage = match policy {
             "dense" => Storage::Dense,
             "sparse" => Storage::Sparse,
             _ => return Err(Error::runtime("expected dense or sparse")),
         };
-        if name.is_empty() || name.len() > 256 || !(1..=256).contains(&members.raw_len()) {
+        if name.is_empty()
+            || name.len() > MAX_DECLARED
+            || !(1..=MAX_DECLARED).contains(&members.raw_len())
+        {
             return Err(Error::runtime("invalid record name or member count"));
         }
         let mut fields = Vec::with_capacity(members.raw_len());
@@ -28,7 +41,7 @@ impl Record {
         for slot in 1..=members.raw_len() {
             let member: Table = members.raw_get(slot)?;
             let field: String = member.raw_get(1)?;
-            if field.is_empty() || field.len() > 256 {
+            if field.is_empty() || field.len() > MAX_DECLARED {
                 return Err(Error::runtime("invalid field name"));
             }
             let ty: String = member.raw_get(2)?;
@@ -64,7 +77,7 @@ impl Record {
     }
 
     /// Assemble and check named initial values before attaching or replacing the component.
-    pub fn bytes(&self, initial: Option<Table>) -> Result<Vec<u8>> {
+    pub(super) fn bytes(&self, initial: Option<Table>) -> Result<Vec<u8>> {
         let mut bytes = vec![0; self.schema.size];
         let Some(table) = initial else {
             return Ok(bytes);
@@ -83,17 +96,10 @@ impl Record {
                 .find(|f| f.name == name.as_ref())
                 .ok_or_else(|| Error::runtime("unknown initializer field"))?;
             let out = &mut bytes[field.offset..];
-            use super::values::{axes, exact, number, unsigned64};
             match (&field.kind, value) {
                 (RuntimeType::Bool, Value::Boolean(v)) => out[0] = u8::from(v),
-                (RuntimeType::U32, v) => {
-                    out[..4]
-                        .copy_from_slice(&(exact(&v, 0., u32::MAX as f64)? as u32).to_le_bytes());
-                }
-                (RuntimeType::I32, v) => {
-                    let n = exact(&v, i32::MIN as f64, i32::MAX as f64)? as i32;
-                    out[..4].copy_from_slice(&n.to_le_bytes());
-                }
+                (RuntimeType::U32, v) => out[..4].copy_from_slice(&unsigned32(&v)?.to_le_bytes()),
+                (RuntimeType::I32, v) => out[..4].copy_from_slice(&signed32(&v)?.to_le_bytes()),
                 (RuntimeType::U64, v) => out[..8].copy_from_slice(&unsigned64(&v)?.to_le_bytes()),
                 (RuntimeType::F32, v) => {
                     out[..4].copy_from_slice(&(number(&v)? as f32).to_le_bytes())

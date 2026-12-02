@@ -36,16 +36,19 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the caller upholds `alloc`'s contract, which `System` shares.
         unsafe { System.alloc(layout) }
     }
+
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         note();
         // SAFETY: as for `alloc`.
         unsafe { System.alloc_zeroed(layout) }
     }
+
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         note();
         // SAFETY: as for `alloc`; `ptr` came from this allocator, which is `System`.
         unsafe { System.realloc(ptr, layout, size) }
     }
+
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: as for `realloc`.
         unsafe { System.dealloc(ptr, layout) }
@@ -67,19 +70,28 @@ const N: usize = 256;
 
 #[derive(Clone, Copy)]
 struct Weight(u32);
+
 impl Component for Weight {}
+
 #[derive(Clone, Copy)]
 struct Mass(u32);
+
 impl Component for Mass {}
+
 #[derive(Clone, Copy)]
 struct Speed(u32);
+
 impl Component for Speed {}
+
 #[derive(Clone, Copy)]
 struct Score(u32);
+
 impl Component for Score {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 enum Follows {}
+
 impl Relation for Follows {
     const EXCLUSIVE: bool = true;
 }

@@ -5,7 +5,8 @@ use crate::generated::tables::DeviceTable;
 use crate::instance::Instance;
 use crate::vk;
 use core::ffi::CStr;
-use core::{fmt, ptr};
+use core::fmt;
+use core::ptr;
 
 /// A loaded `VkDevice`: its handle and the device-level commands, loaded through
 /// `vkGetDeviceProcAddr` (no loader trampoline). It does not destroy the device when dropped

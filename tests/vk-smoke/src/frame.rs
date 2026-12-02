@@ -1,4 +1,4 @@
-//! The offscreen frame: a staged device-local vertex buffer, a colour image rendered with dynamic
+//! The offscreen frame: a staged device-local vertex buffer, a color image rendered with dynamic
 //! rendering, a readback buffer, one command buffer and a fence.
 //!
 //! Every struct field whose zeroed `Default` is invalid or wrong (mip and layer counts, sample
@@ -6,12 +6,15 @@
 //! no ownership transfer.
 
 use crate::failure::{Context, Outcome, fail};
-use crate::owned::{Owned, OwnedDevice, destroy};
-use core::{ptr, slice};
+use crate::owned::destroy;
+use crate::owned::{Owned, OwnedDevice};
+use core::ptr;
+use core::slice;
 use tessera_vk::vk;
 
 /// The image format; the pipeline renders to it.
 pub const FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
+
 /// The image size; the pipeline's viewport and scissor cover it.
 pub const EXTENT: vk::Extent2D = vk::Extent2D {
     width: 64,
@@ -20,24 +23,32 @@ pub const EXTENT: vk::Extent2D = vk::Extent2D {
 
 /// One vertex: a clip-space position, the shader's `float2` at location 0.
 type Vertex = [f32; 2];
+
 /// The format the pipeline reads a `Vertex` as.
 pub const VERTEX_FORMAT: vk::Format = vk::Format::R32G32_SFLOAT;
+
 /// Bytes per `Vertex`: the pipeline's binding stride.
 pub const VERTEX_STRIDE: u32 = size_of::<Vertex>() as u32;
-/// The triangle. It covers the centre, not the corners.
+
+/// The triangle. It covers the center, not the corners.
 const VERTICES: [Vertex; 3] = [[0.0, -0.75], [0.75, 0.75], [-0.75, 0.75]];
+
 /// `VERTICES` in bytes.
 const VERTEX_BYTES: vk::DeviceSize = size_of::<[Vertex; 3]>() as u64;
+
 /// Bytes per `R8G8B8A8` pixel.
 const PIXEL_BYTES: u32 = 4;
+
 /// The readback buffer: the whole image, tightly packed.
 const READBACK_BYTES: vk::DeviceSize = (EXTENT.width * EXTENT.height * PIXEL_BYTES) as u64;
-/// The clear colour, and so the expected corner pixel.
+
+/// The clear color, and so the expected corner pixel.
 const BLACK: [u8; 4] = [0, 0, 0, 255];
-/// The fragment shader's colour, and so the expected centre pixel.
+
+/// The fragment shader's color, and so the expected center pixel.
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 
-/// One mip level and one layer of colour: the image's only subresource.
+/// One mip level and one layer of color: the image's only subresource.
 const COLOR: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     aspect_mask: vk::ImageAspectFlags::COLOR,
     base_mip_level: 0,
@@ -60,15 +71,15 @@ struct Bound<'d, H: Copy> {
 pub struct Frame<'d> {
     /// The device every object belongs to.
     device: &'d OwnedDevice<'d>,
-    /// Signalled when the submitted frame completes.
+    /// Signaled when the submitted frame completes.
     fence: Owned<'d, vk::Fence>,
     /// The command pool on the graphics queue family.
     pool: Owned<'d, vk::CommandPool>,
     /// The one command buffer, freed with `pool`.
     commands: vk::CommandBuffer,
-    /// The colour attachment's view of `image`.
+    /// The color attachment's view of `image`.
     view: Owned<'d, vk::ImageView>,
-    /// The colour image the triangle is rendered into.
+    /// The color image the triangle is rendered into.
     image: Bound<'d, vk::Image>,
     /// Host-visible buffer the image is copied into.
     readback: Bound<'d, vk::Buffer>,
@@ -117,7 +128,7 @@ impl<'d> Frame<'d> {
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC)
             .initial_layout(vk::ImageLayout::UNDEFINED);
-        // SAFETY: `device` is live; `image_info` describes a valid 2D colour image.
+        // SAFETY: `device` is live; `image_info` describes a valid 2D color image.
         let image = unsafe { device.create_image(&image_info, None) }.ctx("vkCreateImage")?;
         // SAFETY: `image` was just created on `device`; only this owner destroys it.
         let image = unsafe { Owned::new(device, image, destroy::image) };
@@ -136,7 +147,7 @@ impl<'d> Frame<'d> {
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(FORMAT)
             .subresource_range(COLOR);
-        // SAFETY: `image` is bound to memory and has colour attachment usage.
+        // SAFETY: `image` is bound to memory and has color attachment usage.
         let view =
             unsafe { device.create_image_view(&view_info, None) }.ctx("vkCreateImageView")?;
         // SAFETY: `view` was just created on `device`; only this owner destroys it.
@@ -157,7 +168,7 @@ impl<'d> Frame<'d> {
         // SAFETY: `pool` is live; `commands` holds `command_buffer_count` handles.
         unsafe { device.allocate_command_buffers(&alloc_info, &mut commands) }
             .ctx("vkAllocateCommandBuffers")?;
-        // SAFETY: `device` is live; the fence starts unsignalled.
+        // SAFETY: `device` is live; the fence starts unsignaled.
         let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }
             .ctx("vkCreateFence")?;
         // SAFETY: `fence` was just created on `device`; only this owner destroys it.
@@ -178,7 +189,7 @@ impl<'d> Frame<'d> {
         })
     }
 
-    /// Checks the unsignalled fence: a zero-timeout wait returns `TIMEOUT` and its status is
+    /// Checks the unsignaled fence: a zero-timeout wait returns `TIMEOUT` and its status is
     /// `NOT_READY` (both success codes the wrappers return, not errors). Before
     /// [`Frame::render`], the fence has never been submitted.
     pub fn check_fence(&self) -> Outcome<()> {
@@ -188,14 +199,14 @@ impl<'d> Frame<'d> {
             unsafe { self.device.wait_for_fences(&[fence], true, 0) }.ctx("vkWaitForFences")?;
         if waited != vk::Result::TIMEOUT {
             return fail(format!(
-                "vkWaitForFences on an unsignalled fence returned {waited}"
+                "vkWaitForFences on an unsignaled fence returned {waited}"
             ));
         }
         // SAFETY: as above.
         let status = unsafe { self.device.get_fence_status(fence) }.ctx("vkGetFenceStatus")?;
         if status != vk::Result::NOT_READY {
             return fail(format!(
-                "vkGetFenceStatus on an unsignalled fence returned {status}"
+                "vkGetFenceStatus on an unsignaled fence returned {status}"
             ));
         }
         Ok(())
@@ -268,7 +279,7 @@ impl<'d> Frame<'d> {
     /// `pipeline` renders [`FORMAT`] with the frame's vertex layout ([`VERTEX_FORMAT`] and
     /// [`VERTEX_STRIDE`] at binding 0, location 0, as [`crate::pipeline::Captured::rebuild`]
     /// builds it); the frame's command buffer is in the initial state; and `render` has not run
-    /// on this frame before, so its fence is unsignalled.
+    /// on this frame before, so its fence is unsignaled.
     ///
     /// # Panics
     ///
@@ -384,11 +395,11 @@ impl<'d> Frame<'d> {
         let command_infos = [vk::CommandBufferSubmitInfo::default().command_buffer(cmd)];
         let submits = [vk::SubmitInfo2::default().command_buffer_infos(&command_infos)];
         // SAFETY: `cmd` was recorded on the frame's device; the queue and fence are the
-        // device's, and the fence is unsignalled (`render` has not run before).
+        // device's, and the fence is unsignaled (`render` has not run before).
         unsafe { device.submit_and_wait(self.queue, &submits, self.fence.handle()) }
     }
 
-    /// Maps the readback buffer through `vkMapMemory2` and checks a centre pixel (the green
+    /// Maps the readback buffer through `vkMapMemory2` and checks a center pixel (the green
     /// triangle) and a corner pixel (the black clear).
     ///
     /// # Safety
@@ -404,13 +415,13 @@ impl<'d> Frame<'d> {
         // SAFETY: `ptr` maps `READBACK_BYTES` bytes of coherent memory that the completed
         // submit wrote (made visible to the host by its last barrier and the fence wait).
         let pixels = unsafe { slice::from_raw_parts(ptr.cast::<u8>(), READBACK_BYTES as usize) };
-        let centre = pixel(pixels, EXTENT.width / 2, EXTENT.height / 2);
+        let center = pixel(pixels, EXTENT.width / 2, EXTENT.height / 2);
         let corner = pixel(pixels, 0, 0);
         let unmap = vk::MemoryUnmapInfo::default().memory(memory);
         // SAFETY: the memory is mapped; `pixels` is not used again.
         unsafe { self.device.unmap_memory2(&unmap) }.ctx("vkUnmapMemory2")?;
-        if centre != GREEN {
-            return fail(format!("centre pixel is {centre:?}, expected {GREEN:?}"));
+        if center != GREEN {
+            return fail(format!("center pixel is {center:?}, expected {GREEN:?}"));
         }
         if corner != BLACK {
             return fail(format!("corner pixel is {corner:?}, expected {BLACK:?}"));

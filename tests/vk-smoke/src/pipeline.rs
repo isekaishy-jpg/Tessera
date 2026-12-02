@@ -7,7 +7,8 @@
 
 use crate::failure::{Context, Outcome, fail};
 use crate::frame::{EXTENT, FORMAT, VERTEX_FORMAT, VERTEX_STRIDE};
-use crate::owned::{Owned, OwnedDevice, destroy};
+use crate::owned::destroy;
+use crate::owned::{Owned, OwnedDevice};
 use crate::shader::Shaders;
 use tessera_vk::vk;
 
@@ -222,7 +223,7 @@ unsafe fn create<'d>(
         .viewports(&viewports)
         .scissors(&scissors);
     // Zeroed `Default`s are invalid here (line width 0, sample count 0) or draw nothing (an
-    // empty colour write mask), so each is set.
+    // empty color write mask), so each is set.
     let rasterization = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
         .cull_mode(vk::CullModeFlags::NONE)

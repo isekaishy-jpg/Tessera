@@ -1,6 +1,7 @@
 //! A byte parameter takes only `Plain` types: a reference's bytes are an address, not data.
 
-use tessera_vk::{Device, DeviceTable, vk};
+use tessera_vk::vk;
+use tessera_vk::{Device, DeviceTable};
 
 static BYTE: u8 = 0;
 

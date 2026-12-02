@@ -3,6 +3,7 @@
 use crate::column::Stamps;
 use crate::{ComponentId, Tick, WorldId};
 use std::ops::{Deref, DerefMut, Range};
+use std::slice::Iter;
 
 #[cfg(test)]
 #[path = "../../../tests/boundaries/slice_origin.rs"]
@@ -117,6 +118,7 @@ impl<T> Copy for SliceRef<'_, T> {}
 
 impl<T> Deref for SliceRef<'_, T> {
     type Target = [T];
+
     fn deref(&self) -> &[T] {
         self.values
     }
@@ -124,7 +126,9 @@ impl<T> Deref for SliceRef<'_, T> {
 
 impl<'a, T> IntoIterator for SliceRef<'a, T> {
     type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
+
+    type IntoIter = Iter<'a, T>;
+
     fn into_iter(self) -> Self::IntoIter {
         self.values.iter()
     }
@@ -189,6 +193,7 @@ impl<'a, T> SliceMut<'a, T> {
 
 impl<T> Deref for SliceMut<'_, T> {
     type Target = [T];
+
     fn deref(&self) -> &[T] {
         self.values
     }

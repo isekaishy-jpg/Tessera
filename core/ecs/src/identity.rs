@@ -2,29 +2,40 @@
 
 use crate::Uid;
 use rustc_hash::FxHashMap;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(test)]
+#[path = "../tests/boundaries/uid_pages.rs"]
+mod tests;
+
 /// One block amortizes process-wide ID allocation and reverse lookup.
 const SIZE: usize = 256;
+
 /// Maximum number of missing page numbers to bridge in the compact directory.
 const MAX_GAP: u64 = 8;
 
 /// Next process-local block and occupied imported blocks beyond that frontier.
 static ISSUER: Mutex<(u64, BTreeSet<u64>)> = Mutex::new((1, BTreeSet::new()));
+
 /// Published import generation. Cached blocks from earlier generations are retired.
 static IMPORTS: AtomicU64 = AtomicU64::new(0);
 
-/// Reserve external IDs only after a complete import has been validated.
+/// Reserve external IDs only after a complete import has been validated. Loads pass UIDs in
+/// ascending order, so each page's run is adjacent and reaches the shared set once.
 pub(crate) fn import(uids: &[Uid]) {
     if uids.is_empty() {
         return;
     }
     let mut issuer = ISSUER.lock().unwrap();
     let first = issuer.0;
+    let mut previous = None;
     let pages = uids.iter().map(|uid| uid.get() / SIZE as u64);
-    issuer.1.extend(pages.filter(|&page| page >= first));
+    issuer
+        .1
+        .extend(pages.filter(|&page| page >= first && previous.replace(page) != Some(page)));
     IMPORTS.fetch_add(1, Ordering::Release);
 }
 
@@ -48,12 +59,14 @@ impl Page {
             count: 0,
         }
     }
+
     /// Return the candidate slot. The caller verifies that it still owns the requested UID.
     fn slot(&self, offset: usize) -> u32 {
         self.slots
             .as_ref()
             .map_or_else(|| self.base.wrapping_add(offset as u32), |s| s[offset])
     }
+
     /// Record a live mapping, expanding irregular pages once.
     fn insert(&mut self, offset: usize, slot: u32) {
         if self.slot(offset) != slot {
@@ -263,7 +276,7 @@ impl Identities {
             .chunk_by(|a, b| b.0 - a.0 <= MAX_GAP + 1)
             .min_by_key(|group| {
                 let span = group.last().unwrap().0 - group[0].0;
-                (std::cmp::Reverse(group.len()), span, group[0].0)
+                (Reverse(group.len()), span, group[0].0)
             });
         if let Some(group) = best {
             self.first = group[0].0;
@@ -282,7 +295,3 @@ impl Identities {
         self.other.shrink_to_fit();
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/boundaries/uid_pages.rs"]
-mod uid_pages;

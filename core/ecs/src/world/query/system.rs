@@ -2,14 +2,14 @@
 
 use super::binding::{self, Presence, Read, ReadSource, Write, WriteSource};
 use super::slice::Place;
-use super::{QueryAccess, QueryData, QueryFilter, QueryState};
+use super::{QueryAccess, QueryData, QueryError, QueryFilter, QueryState};
 use crate::auxiliary::{AuxBuffer, Auxiliary};
 use crate::column::BufferPtr;
 use crate::shared::{Data, Interned};
-use crate::table::{Shape, Tables};
+use crate::table::{Location, Shape, Tables};
+use crate::world::slots::{IdView, id_view};
 use crate::world::workers::{ROWS_PER_WORKER, Workers};
-use crate::{Component, Entity, Tick, World};
-use crate::{Shared, TableData};
+use crate::{Component, Entity, Shared, TableData, Tick, Uid, World};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::any::TypeId;
@@ -17,9 +17,21 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Rows per segment of a grant that may split across workers, so a split can balance its halves.
 const SEGMENT_ROWS: usize = ROWS_PER_WORKER / 4;
+
+/// A table selected in at least this many separate row ranges binds one list of selected rows
+/// instead of one segment per range.
+const POINT_RANGES: usize = 4;
+
+/// A direct table lookup is built only when the highest table index stays within this many entries
+/// per segment.
+const SPANS_PER_SEGMENT: usize = 4;
+
+/// A direct table lookup is always built for this many table indices or fewer.
+const MIN_SPANS: usize = 64;
 
 /// Only rows already admitted by both the data projection and its filter.
 #[derive(Clone, Default)]
@@ -33,19 +45,19 @@ pub struct Selection {
 impl Selection {
     /// Reuse a whole-table selection only while its table IDs and live lengths still agree.
     pub(super) fn whole_tables(
-        previous: &mut Option<std::sync::Arc<Self>>,
+        previous: &mut Option<Arc<Self>>,
         world: &World,
         tables: &[usize],
-    ) -> std::sync::Arc<Self> {
+    ) -> Arc<Self> {
         let ranges = || {
             tables.iter().filter_map(|&table| {
                 let len = world.tables.list[table].entities.len();
                 (len != 0).then_some((table, 0..len))
             })
         };
-        let cached = previous.get_or_insert_with(|| std::sync::Arc::new(Self::new(tables.len())));
+        let cached = previous.get_or_insert_with(|| Arc::new(Self::new(tables.len())));
         if cached.ranges.iter().cloned().ne(ranges()) {
-            let selection = std::sync::Arc::make_mut(cached);
+            let selection = Arc::make_mut(cached);
             selection.len = 0;
             selection.ranges.clear();
             for (table, range) in ranges() {
@@ -54,6 +66,7 @@ impl Selection {
         }
         cached.clone()
     }
+
     /// Capture mutable grants before the directory lends any table to workers.
     pub(in crate::world) fn capture_edits(&self, w: &mut World, access: &QueryAccess) {
         if access.has_writes() {
@@ -110,6 +123,7 @@ impl Selection {
         }
         false
     }
+
     /// Append the next contiguous eligible run.
     pub(super) fn push(&mut self, table: usize, range: Range<usize>) {
         self.len += range.len();
@@ -203,9 +217,9 @@ pub(in crate::world) struct Directory<'w> {
     /// Sparse and toggle allocations, pinned independently of dense storage.
     auxiliary: FxHashMap<usize, AuxBuffer<'w>>,
     /// Interned shared values.
-    shared: &'w HashMap<usize, Box<dyn Interned>>,
+    shared: &'w FxHashMap<usize, Box<dyn Interned>>,
     /// Pinned local and stable identity directories.
-    ids: crate::world::slots::IdView<'w>,
+    ids: IdView<'w>,
     /// Clock attached to each writable guard.
     tick: Tick,
 }
@@ -256,12 +270,7 @@ impl<'w> Directory<'w> {
             columns,
             auxiliary,
             shared: &world.shared,
-            ids: crate::world::slots::IdView {
-                slots: &world.slots,
-                id: world.id,
-                identities: &world.identities,
-                uids: &world.uids,
-            },
+            ids: id_view!(world),
             tick: world.tick,
         }
     }
@@ -271,8 +280,8 @@ impl<'w> Directory<'w> {
     pub(in crate::world) fn write(
         tables: &'w mut Tables,
         aux: &'w mut FxHashMap<usize, Auxiliary>,
-        shared: &'w HashMap<usize, Box<dyn Interned>>,
-        ids: crate::world::slots::IdView<'w>,
+        shared: &'w FxHashMap<usize, Box<dyn Interned>>,
+        ids: IdView<'w>,
         tick: Tick,
         demand: &Demand,
     ) -> Self {
@@ -376,7 +385,7 @@ impl<'w> Directory<'w> {
                     view,
                 });
             };
-            if !D::SLICES && group.len() >= 4 {
+            if !D::SLICES && group.len() >= POINT_RANGES {
                 let points = group.iter().flat_map(|(_, range)| range.clone()).collect();
                 bind(0..table.entities.len(), Some(points));
             } else {
@@ -425,7 +434,7 @@ pub struct Grant<'dir, 'w> {
 
 impl<'w> Grant<'_, 'w> {
     /// Qualified identities used by an explicitly unrestricted traversal read.
-    pub(super) fn ids(&self) -> crate::world::slots::IdView<'w> {
+    pub(super) fn ids(&self) -> IdView<'w> {
         self.directory.ids
     }
 
@@ -440,7 +449,7 @@ impl<'w> Grant<'_, 'w> {
         &self,
         id: usize,
         e: Entity,
-        loc: crate::table::Location,
+        loc: Location,
     ) -> Option<&'w T> {
         assert!(self.access.across.contains(&id));
         let table = self.directory.tables.get(loc.table as usize)?.as_ref()?;
@@ -457,6 +466,7 @@ impl<'w> Grant<'_, 'w> {
         // descriptor. The identity directory and buffers are pinned for this scheduler batch.
         Some(&unsafe { buffer.slice::<T>(row, 1) }[0])
     }
+
     /// Resolve only the selected row range on this table.
     fn region(&self, id: usize) -> Option<Region<'w>> {
         if let Some((_, dense)) = self.directory.columns[self.table.dense.clone()]
@@ -556,6 +566,7 @@ impl<'w> Region<'w> {
             }
         }
     }
+
     /// Bind shared values only within this grant.
     fn read<T: Component>(self, points: Option<&[usize]>) -> ReadSource<'w, T> {
         if let Some(points) = points {
@@ -697,7 +708,7 @@ pub struct Query<'w, D: QueryData, F: QueryFilter = ()> {
     /// Share of the current batch worker budget for row-parallel invocations.
     workers: Workers<'w>,
     /// Stable identity and slot locations until publication.
-    ids: crate::world::slots::IdView<'w>,
+    ids: IdView<'w>,
     /// Type-level filter resolved during preparation.
     filter: PhantomData<fn() -> F>,
 }
@@ -707,13 +718,14 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     pub fn each_slices(
         &mut self,
         mut visit: impl for<'a> FnMut(D::Slice<'a>),
-    ) -> Result<(), super::QueryError> {
+    ) -> Result<(), QueryError> {
         if !D::SLICES {
-            return Err(super::QueryError::NotContiguous);
+            return Err(QueryError::NotContiguous);
         }
         self.visit_slices(|slice, _| visit(slice));
         Ok(())
     }
+
     /// Visit each matching row of this system's prepared view.
     #[inline(always)]
     pub fn each(&mut self, visit: impl for<'a> FnMut(D::Item<'a>)) {
@@ -810,7 +822,12 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     #[cold]
     fn table_spans(segments: &[Segment<'_, D>]) -> Vec<Range<usize>> {
         let len = segments.last().map_or(0, |seg| seg.table + 1);
-        if len > segments.len().saturating_mul(4).max(64) {
+        if len
+            > segments
+                .len()
+                .saturating_mul(SPANS_PER_SEGMENT)
+                .max(MIN_SPANS)
+        {
             return Vec::new();
         }
         let mut spans = vec![0..0; len];
@@ -839,7 +856,7 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
 
     /// Borrow a matching row by stable identity with the same filters and access grant as get.
     #[inline]
-    pub fn get_uid(&mut self, uid: crate::Uid) -> Option<D::Item<'_>> {
+    pub fn get_uid(&mut self, uid: Uid) -> Option<D::Item<'_>> {
         let (entity, loc) = self.ids.resolve(uid)?;
         self.get_at(entity, loc)
     }
@@ -869,7 +886,7 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
 
     /// Resolve one live coordinate against the rows granted to this system.
     #[inline]
-    fn get_at(&mut self, entity: Entity, loc: crate::table::Location) -> Option<D::Item<'_>> {
+    fn get_at(&mut self, entity: Entity, loc: Location) -> Option<D::Item<'_>> {
         let table = loc.table as usize;
         let offset = loc.row as usize;
         let last = self.segments.get(self.last_segment)?;

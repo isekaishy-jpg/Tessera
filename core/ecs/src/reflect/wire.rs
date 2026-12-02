@@ -1,7 +1,17 @@
 //! Schema matching and checked little-endian values.
-use super::{Field, Kind, Reflect, Result, Schema, Variant, VariantAliases, error};
-use crate::{Entity, Uid};
+
+use super::{Field, Kind, MAX_DEPTH, Reflect, Result, Schema, Variant, VariantAliases, error};
+use crate::{Entity, Uid, World};
 use std::collections::HashMap;
+
+/// Most nodes one mapping plan may bind between a saved and a registered schema.
+const MAX_PLAN_NODES: usize = 16_384;
+
+/// Decoded elements allowed per input byte. Zero-sized elements cost work but no bytes.
+const ELEMENTS_PER_BYTE: usize = 8;
+
+/// Decoded elements allowed on top of the per-byte allowance.
+const BASE_ELEMENTS: usize = 65_536;
 
 /// A member of an input object, mapped to its destination ordinal or skipped after validation.
 #[derive(Clone, Copy)]
@@ -33,6 +43,7 @@ pub(crate) struct DecodePlan {
     /// Node zero maps the root.
     nodes: Vec<Mapping>,
 }
+
 impl DecodePlan {
     /// Validate source and destination before compiling an evolution plan.
     pub(crate) fn new(source: Schema, target: &Schema, aliases: &VariantAliases) -> Result<Self> {
@@ -92,7 +103,7 @@ fn build(
     if let Some(&plan) = known.get(&(s, d)) {
         return Ok(plan);
     }
-    if depth > 64 || nodes.len() >= 16384 {
+    if depth > MAX_DEPTH || nodes.len() >= MAX_PLAN_NODES {
         return Err(error("schema mapping is too complex"));
     }
     let id = nodes.len();
@@ -142,20 +153,23 @@ pub struct Encoder<'a> {
     /// Current value nesting.
     pub(crate) depth: usize,
 }
+
 impl Encoder<'_> {
     /// Append initialized wire bytes.
     pub fn raw(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
+
     /// Write a checked container length or variant ordinal.
     pub fn count(&mut self, count: usize) -> Result<()> {
         let count = u32::try_from(count).map_err(|_| error("value exceeds wire length"))?;
         self.raw(&count.to_le_bytes());
         Ok(())
     }
+
     /// Encode one nested value under the recursion limit.
     pub fn item<T: Reflect>(&mut self, value: &T) -> Result<()> {
-        if self.depth >= 64 {
+        if self.depth >= MAX_DEPTH {
             return Err(error("value nesting limit"));
         }
         self.depth += 1;
@@ -163,6 +177,7 @@ impl Encoder<'_> {
         self.depth -= 1;
         result
     }
+
     /// Give each sequence element a minimum wire extent, including zero-sized struct values.
     pub(crate) fn element<T: Reflect>(&mut self, value: &T) -> Result<()> {
         let before = self.bytes.len();
@@ -172,6 +187,7 @@ impl Encoder<'_> {
         }
         Ok(())
     }
+
     /// Encode a map key into temporary canonical bytes with the same context.
     pub(crate) fn key<T: Reflect>(&self, value: &T) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -188,7 +204,7 @@ impl Encoder<'_> {
 /// Reader for one logical payload. Container sizes and recursion are bounded before allocation.
 pub struct Decoder<'a, 'p> {
     /// Read-only application context for typed codecs such as asset handles.
-    world: &'p crate::World,
+    world: &'p World,
     /// Unconsumed input, with the original slice lifetime.
     pub(crate) bytes: &'a [u8],
     /// Evolution plan shared by all records.
@@ -200,20 +216,24 @@ pub struct Decoder<'a, 'p> {
     /// Current value nesting depth.
     depth: usize,
 }
+
 impl<'a, 'p> Decoder<'a, 'p> {
     /// Create a reader after the outer file's directory and schemas have been checked.
     pub(crate) fn new(
         bytes: &'a [u8],
         plan: &'p DecodePlan,
         ids: &'p dyn Fn(u64) -> Option<Entity>,
-        world: &'p crate::World,
+        world: &'p World,
     ) -> Self {
         Self {
             world,
             bytes,
             plan,
             ids,
-            budget: bytes.len().saturating_mul(8).saturating_add(65536),
+            budget: bytes
+                .len()
+                .saturating_mul(ELEMENTS_PER_BYTE)
+                .saturating_add(BASE_ELEMENTS),
             depth: 0,
         }
     }
@@ -222,16 +242,19 @@ impl<'a, 'p> Decoder<'a, 'p> {
     pub fn resource<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.world.resource::<T>()
     }
+
     /// Borrow initialized input bytes and advance the cursor.
     pub fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         self.bytes
             .split_off(..n)
             .ok_or_else(|| error("truncated value"))
     }
+
     /// Read a 32-bit wire length.
     pub fn count(&mut self) -> Result<usize> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
     }
+
     /// Reject lengths which would perform unbounded work even for zero-byte elements.
     fn charge(&mut self, n: usize) -> Result<()> {
         self.budget = self
@@ -240,9 +263,10 @@ impl<'a, 'p> Decoder<'a, 'p> {
             .ok_or_else(|| error("element budget exceeded"))?;
         Ok(())
     }
+
     /// Decode one nested value, accounting for depth.
     pub fn item<T: Reflect>(&mut self, node: usize) -> Result<T> {
-        if self.depth >= 64 {
+        if self.depth >= MAX_DEPTH {
             return Err(error("value nesting limit"));
         }
         self.depth += 1;
@@ -250,6 +274,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
         self.depth -= 1;
         result
     }
+
     /// Decode one sequence element, validating the marker if its logical encoding was empty.
     pub(crate) fn element<T: Reflect>(&mut self, node: usize) -> Result<T> {
         let before = self.bytes.len();
@@ -257,6 +282,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
         self.end_element(before)?;
         Ok(value)
     }
+
     /// Empty sequence elements each occupy one zero marker to bound work by input size.
     fn end_element(&mut self, before: usize) -> Result<()> {
         if self.bytes.len() == before && self.take(1)? != [0] {
@@ -264,16 +290,19 @@ impl<'a, 'p> Decoder<'a, 'p> {
         }
         Ok(())
     }
+
     /// Resolve a saved reference to a preassigned final handle.
     pub fn entity(&mut self) -> Result<Entity> {
         let raw = u64::from_le_bytes(self.take(8)?.try_into().unwrap());
         (self.ids)(raw).ok_or_else(|| error("unresolved entity reference"))
     }
+
     /// Read a valid UTF-8 string without copying.
     pub fn string(&mut self) -> Result<&'a str> {
         let n = self.count()?;
         std::str::from_utf8(self.take(n)?).map_err(|_| error("invalid UTF-8"))
     }
+
     /// Decode members that exist locally, validating removed fields in their original types.
     fn members(
         &mut self,
@@ -288,6 +317,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
         }
         Ok(())
     }
+
     /// Decode named or ordinal struct fields.
     pub fn fields(
         &mut self,
@@ -299,6 +329,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
         };
         self.members(members, visit)
     }
+
     /// Decode the active variant's source ordinal into a local variant number and payload plan.
     pub fn variant(&mut self, node: usize) -> Result<(usize, usize)> {
         let ordinal = self.count()?;
@@ -312,6 +343,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
             .0;
         Ok((local, ordinal))
     }
+
     /// Decode members of the previously validated enum variant.
     pub fn variant_fields(
         &mut self,
@@ -328,6 +360,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
             .ok_or_else(|| error("unknown variant"))?;
         self.members(members, visit)
     }
+
     /// Decode the element count and return its compiled child plan.
     pub(crate) fn sequence(&mut self, node: usize) -> Result<(usize, usize)> {
         let Mapping::Sequence(child, len) = self.plan.nodes[node] else {
@@ -340,6 +373,7 @@ impl<'a, 'p> Decoder<'a, 'p> {
         self.charge(n)?;
         Ok((n, child))
     }
+
     /// Decode the map count and both compiled child plans.
     pub(crate) fn map(&mut self, node: usize) -> Result<(usize, usize, usize)> {
         let Mapping::Map(k, v) = self.plan.nodes[node] else {
@@ -349,10 +383,11 @@ impl<'a, 'p> Decoder<'a, 'p> {
         self.charge(n)?;
         Ok((n, k, v))
     }
+
     /// Validate and consume an omitted source field, including nested references and tags.
     fn skip(&mut self, id: usize, depth: usize) -> Result<()> {
         self.charge(1)?;
-        if depth >= 64 {
+        if depth >= MAX_DEPTH {
             return Err(error("skipped value nesting limit"));
         }
         match &self.plan.source.nodes[id] {

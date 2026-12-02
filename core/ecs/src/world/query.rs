@@ -2,10 +2,14 @@
 
 use super::World;
 use crate::entity::WorldId;
-use crate::{Component, ComponentId, Entity, StorageError, Tick};
+use crate::{Component, ComponentId, Entity, Storage, StorageError, Tick};
 use smallvec::SmallVec;
 use std::fmt;
 use std::marker::PhantomData;
+
+#[cfg(test)]
+#[path = "../../tests/boundaries/query_ticks.rs"]
+mod tests;
 
 mod binding;
 mod data;
@@ -14,23 +18,23 @@ mod filter;
 mod slice;
 pub(in crate::world) mod system;
 mod traversal;
-pub use system::Query;
-pub use traversal::{Inherit, InheritedSlice, Up};
-#[cfg(test)]
-#[path = "../../tests/boundaries/query_ticks.rs"]
-mod tick_tests;
+
 pub use data::QueryData;
 pub use filter::{Added, Changed, Enabled, IncludeDisabled, Or, QueryFilter, With, Without};
 pub use slice::{SliceMut, SliceOrigin, SliceRef};
+pub use system::Query;
+pub use traversal::{Inherit, InheritedSlice, Up};
 
 /// Dense marker excluding an entity from ordinary queries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Disabled;
+
 impl Component for Disabled {}
 
 /// Prefab definitions are excluded from ordinary gameplay queries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Prefab;
+
 impl Component for Prefab {}
 
 /// Return whether a row owns T without borrowing its value.
@@ -62,7 +66,9 @@ impl fmt::Display for QueryError {
         }
     }
 }
+
 impl std::error::Error for QueryError {}
+
 impl From<StorageError> for QueryError {
     fn from(value: StorageError) -> Self {
         Self::Storage(value)
@@ -108,7 +114,7 @@ enum Mode {
 }
 
 impl QueryAccess {
-    /// Empty access declaration bound to its descriptor catalogue.
+    /// Empty access declaration bound to its descriptor catalog.
     fn new(world: WorldId) -> Self {
         Self {
             world,
@@ -135,7 +141,7 @@ impl QueryAccess {
 
     /// Record a term of storage policy `T::STORAGE`: dense terms join the projection.
     fn bind_term<T: Component>(&mut self, id: usize, mode: Mode) {
-        if T::STORAGE == crate::Storage::Dense {
+        if T::STORAGE == Storage::Dense {
             self.project(id, mode);
         } else {
             self.aux = true;
@@ -249,7 +255,7 @@ impl QueryAccess {
         if required && !self.required.contains(&id) {
             self.required.push(id);
         }
-        if required && T::STORAGE == crate::Storage::Sparse && !self.sparse.contains(&id) {
+        if required && T::STORAGE == Storage::Sparse && !self.sparse.contains(&id) {
             self.sparse.push(id);
         }
         Ok(id)

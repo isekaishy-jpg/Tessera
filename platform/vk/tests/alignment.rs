@@ -9,9 +9,10 @@ use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use tessera_vk::{AlignedBytes, Device, DeviceTable, vk};
+use tessera_vk::vk;
+use tessera_vk::{AlignedBytes, Device, DeviceTable};
 
-/// The arena's size: 34 times the most this binary was measured to allocate (30 544 bytes).
+/// The arena's size: 34 times the most this binary was measured to allocate (30,544 bytes).
 const ARENA_SIZE: usize = 1 << 20;
 
 /// The memory every allocation of this binary comes from.

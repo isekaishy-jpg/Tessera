@@ -9,14 +9,19 @@ use std::any::{Any, TypeId};
 pub(crate) trait Family: Any + Send + Sync {
     /// Prepare the vector header for a new table.
     fn ensure(&mut self, table: usize);
+
     /// Move a row between two tables without erasing its element type.
     fn move_row(&mut self, from: usize, to: usize, row: usize);
+
     /// Borrow a registered table vector.
     fn column(&self, table: usize) -> &dyn Values;
+
     /// Borrow a registered table vector exclusively.
     fn column_mut(&mut self, table: usize) -> &mut dyn Values;
+
     /// Apply the same table compaction as the entity directory.
     fn compact(&mut self, keep: &[bool]);
+
     /// Clone independent column allocations.
     fn duplicate(&self) -> Box<dyn Family>;
 }
@@ -27,25 +32,33 @@ impl<T: Clone + Send + Sync + 'static> Family for Vec<Vec<T>> {
             self.resize_with(table + 1, Vec::new);
         }
     }
+
     fn move_row(&mut self, from: usize, to: usize, row: usize) {
         let value = self[from].swap_remove(row);
         self[to].push(value);
     }
+
     fn column(&self, table: usize) -> &dyn Values {
         &self[table]
     }
+
     fn column_mut(&mut self, table: usize) -> &mut dyn Values {
         &mut self[table]
     }
+
     fn compact(&mut self, keep: &[bool]) {
         let mut bits = keep.iter();
         self.retain(|_| *bits.next().unwrap());
         self.shrink_to_fit();
     }
+
     fn duplicate(&self) -> Box<dyn Family> {
         Box::new(self.clone())
     }
 }
+
+/// Builds an empty family of one component type.
+pub(crate) type Factory = fn() -> Box<dyn Family>;
 
 /// Cache the erased object's concrete type ID beside the pointer so lookup can be inlined.
 pub(crate) struct Entry {
@@ -55,17 +68,21 @@ pub(crate) struct Entry {
     ty: TypeId,
     /// Never replaced independently of its cached type.
     inner: Box<dyn Family>,
+    /// Builds this family again, for another world importing the component.
+    make: Factory,
 }
 
 impl Entry {
     /// Derive the tag from the owned trait object itself.
-    fn new(inner: Box<dyn Family>) -> Self {
+    fn new(inner: Box<dyn Family>, make: Factory) -> Self {
         Self {
             revision: 0,
             ty: inner.as_ref().type_id(),
             inner,
+            make,
         }
     }
+
     /// Borrow a checked family without another indirect call to Any::type_id.
     #[inline]
     pub(crate) fn typed<T: 'static>(&self) -> Option<&Vec<Vec<T>>> {
@@ -76,6 +93,7 @@ impl Entry {
         // SAFETY: new obtained the checked tag from this allocation; the shared borrow pins it.
         Some(unsafe { &*ptr })
     }
+
     /// Exclusively borrow a checked family for a registered write.
     #[inline]
     pub(crate) fn typed_mut<T: 'static>(&mut self) -> &mut Vec<Vec<T>> {
@@ -111,7 +129,7 @@ impl Clone for Families {
             entries: self
                 .entries
                 .iter()
-                .map(|f| f.as_ref().map(|f| Entry::new(f.inner.duplicate())))
+                .map(|f| f.as_ref().map(|f| Entry::new(f.inner.duplicate(), f.make)))
                 .collect(),
             hints: self.hints,
         }
@@ -119,11 +137,12 @@ impl Clone for Families {
 }
 
 impl Families {
-    /// Borrow two distinct families without traversing the full component catalogue.
+    /// Borrow two distinct families without traversing the full component catalog.
     pub(crate) fn pair_mut(&mut self, a: usize, b: usize) -> (&mut Entry, &mut Entry) {
         let [first, second] = self.entries.get_disjoint_mut([a, b]).unwrap();
         (first.as_mut().unwrap(), second.as_mut().unwrap())
     }
+
     /// Borrow installed families at strictly increasing descriptors in one ascending pass over
     /// the entries. A repeated, decreasing or uninstalled descriptor panics.
     pub(crate) fn disjoint_mut(&mut self, ids: &[usize]) -> SmallVec<[&mut Entry; 8]> {
@@ -142,6 +161,7 @@ impl Families {
         }
         borrowed
     }
+
     /// Borrow the tagged family for a dense query component.
     pub(crate) fn existing(&self, id: usize) -> Option<&Entry> {
         self.entries.get(id)?.as_ref()
@@ -152,33 +172,43 @@ impl Families {
     pub(crate) fn entry(&self, id: usize) -> &Entry {
         self.entries[id].as_ref().unwrap()
     }
+
+    /// Builder of an installed family, for importing the component into another world.
+    pub(crate) fn constructor(&self, id: usize) -> Option<Factory> {
+        Some(self.entries.get(id)?.as_ref()?.make)
+    }
+
     /// Install one family's typed storage.
-    pub(crate) fn register(&mut self, id: usize, make: fn() -> Box<dyn Family>) {
+    pub(crate) fn register(&mut self, id: usize, make: Factory) {
         if self.entries.len() <= id {
             self.entries.resize_with(id + 1, || None);
         }
         self.entries[id].get_or_insert_with(|| {
-            let entry = Entry::new(make());
+            let entry = Entry::new(make(), make);
             self.hints[type_bucket(entry.ty)] =
                 u32::try_from(id).expect("component descriptor index");
             entry
         });
     }
+
     /// Immutable erased family.
     #[inline]
     pub(crate) fn get(&self, id: usize) -> &dyn Family {
         self.entries[id].as_ref().unwrap().inner.as_ref()
     }
+
     /// Exclusive erased family.
     #[inline]
     pub(crate) fn get_mut(&mut self, id: usize) -> &mut dyn Family {
         self.entries[id].as_mut().unwrap().write()
     }
+
     /// Borrow the compact array of vector headers for a known Rust type.
     #[inline]
     pub(crate) fn typed<T: 'static>(&self, id: usize) -> Option<&Vec<Vec<T>>> {
         self.entries.get(id)?.as_ref()?.typed()
     }
+
     /// Try the indexed family before consulting the registry on a collision or a miss.
     #[inline]
     pub(crate) fn hinted<T: 'static>(&self) -> Option<&Vec<Vec<T>>> {
@@ -191,6 +221,7 @@ impl Families {
     pub(crate) fn typed_mut<T: 'static>(&mut self, id: usize, table: usize) -> &mut Vec<T> {
         &mut self.entries[id].as_mut().unwrap().typed_mut::<T>()[table]
     }
+
     /// Drop empty table headers and align remaining table indices.
     pub(crate) fn compact(&mut self, keep: &[bool]) {
         for f in self.entries.iter_mut().flatten() {

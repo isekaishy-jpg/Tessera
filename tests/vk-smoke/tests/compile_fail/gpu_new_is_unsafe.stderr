@@ -1,14 +1,14 @@
 error[E0133]: call to unsafe function `Gpu::<'i>::new` is unsafe and requires unsafe block
-  --> tests/compile_fail/gpu_new_is_unsafe.rs:11:16
+  --> tests/compile_fail/gpu_new_is_unsafe.rs:12:16
    |
-11 |       let _gpu = Gpu::new(
+12 |       let _gpu = Gpu::new(
    |  ________________^
-12 | |         &instance,
-13 | |         vk::PhysicalDevice::null(),
-14 | |         String::new(),
-15 | |         0,
-16 | |         vk::PhysicalDeviceMemoryProperties::default(),
-17 | |     );
+13 | |         &instance,
+14 | |         vk::PhysicalDevice::null(),
+15 | |         String::new(),
+16 | |         0,
+17 | |         vk::PhysicalDeviceMemoryProperties::default(),
+18 | |     );
    | |_____^ call to unsafe function
    |
    = note: consult the function's documentation for information on how to avoid undefined behavior

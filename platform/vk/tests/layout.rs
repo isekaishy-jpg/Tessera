@@ -7,16 +7,17 @@
 //! It needs the Vulkan SDK (`VULKAN_SDK`) and MSVC (found through `vswhere.exe`), and fails
 //! naming whichever is missing.
 
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
 #[path = "layout/rust_layout.rs"]
 #[allow(
     elided_lifetimes_in_paths,
     reason = "generated: elided lifetime arguments keep the longest names within 100 columns"
 )]
 mod rust_layout;
-
-use std::path::{Path, PathBuf};
-use std::process::{self, Command};
-use std::{env, fs};
 
 /// The SDK's include directory.
 fn sdk_include() -> PathBuf {
@@ -112,20 +113,13 @@ fn c_lines(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// A temporary directory, removed when dropped (also when the test panics).
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn layout_matches_msvc() {
-    let dir = TempDir(env::temp_dir().join(format!("tessera-vk-layout-{}", process::id())));
-    fs::create_dir_all(&dir.0).expect("the build directory is created");
-    let c = c_lines(&dir.0);
+    let dir = tempfile::Builder::new()
+        .prefix("tessera-vk-layout-")
+        .tempdir()
+        .expect("the build directory is created");
+    let c = c_lines(dir.path());
     drop(dir);
     let rust = rust_layout::lines();
     let differences: Vec<String> = c

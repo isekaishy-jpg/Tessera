@@ -1,5 +1,12 @@
 //! Real world files, schema-aware invalid inputs, and unchanged-destination checks.
-use tessera_ecs::{ChildOf, Component, Entity, Reflect, World};
+
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use tessera_ecs::reflect::{RuntimeSchema, RuntimeType};
+use tessera_ecs::{ChildOf, Component, Entity, Reflect, Shared, World};
+
+#[path = "common/wire.rs"]
+mod wire;
 
 /// A representative persisted row containing scalar, variable-length and entity fields.
 #[derive(Clone, Component, Reflect)]
@@ -11,25 +18,24 @@ struct Record {
     /// References requiring the complete destination UID directory.
     links: Vec<Entity>,
 }
+
 /// Existing, independently owned destination resource.
 #[derive(Reflect)]
 struct Revision(u32);
 
 #[test]
 fn loading_interns_shared_values_before_publishing_runtime_rows() {
-    use std::cell::Cell;
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use tessera_ecs::Shared;
-    use tessera_ecs::reflect::{RuntimeSchema, RuntimeType};
-
     thread_local! { static ARMED: Cell<bool> = const { Cell::new(false) }; }
+
     #[derive(Clone, Eq, Hash, PartialEq, Reflect)]
     struct Material(u32);
+
     impl Drop for Material {
         fn drop(&mut self) {
             assert!(!ARMED.replace(false), "retiring duplicate material");
         }
     }
+
     let mut source = World::new();
     source.persist_shared::<Material>().unwrap();
     let runtime = source
@@ -141,19 +147,24 @@ fn exercise(bytes: &[u8]) -> bool {
 
 #[test]
 fn rejects_invalid_scalars_names_references_and_cycles() {
+    const LABEL: &[u8] = b"sample-record";
+
     let file = fixture();
     assert!(exercise(&file));
-    let label = file
-        .windows(13)
-        .position(|s| s == b"sample-record")
-        .unwrap();
-    for (pos, value) in [(label - 5, 2), (label, 0xff), (0, 0), (6, 99)] {
+    let label = file.windows(LABEL.len()).position(|s| s == LABEL).unwrap();
+    // A Record row: `live` (1 byte), the label length (4), the label, the link count (4) and
+    // each link's UID (8).
+    let live = label - 5;
+    let first_link = label + LABEL.len() + 4..label + LABEL.len() + 12;
+    // The file-kind byte of the magic (`TSECS\0`, kind, reserved).
+    let kind = 6;
+    for (pos, value) in [(live, 2), (label, 0xff), (0, 0), (kind, 99)] {
         let mut invalid = file.clone();
         invalid[pos] = value;
         assert!(!exercise(&invalid));
     }
     let mut invalid = file.clone();
-    invalid[label + 17..label + 25].fill(0);
+    invalid[first_link].fill(0);
     assert!(!exercise(&invalid));
     let mut cycle = file.clone();
     let end = cycle.len();
@@ -161,7 +172,7 @@ fn rejects_invalid_scalars_names_references_and_cycles() {
     cycle[end - 4..].copy_from_slice(&source);
     assert!(!exercise(&cycle));
     let mut duplicate = file.clone();
-    duplicate.copy_within(12..20, 20);
+    duplicate.copy_within(wire::uid(0), wire::uid(1).start);
     assert!(!exercise(&duplicate));
     let mut extra = file;
     extra.push(1);
@@ -179,7 +190,7 @@ fn next(seed: &mut u64) -> usize {
 #[test]
 fn mutated_world_files_preserve_the_public_invariants() {
     let baseline = fixture();
-    let mut seed = 0x8fd3b7295a40c631;
+    let mut seed = 0x8fd3_b729_5a40_c631;
     let mut rejected = 0;
     // Native runs exercise the full corpus. Miri also runs the targeted structural tests above.
     let cases = if cfg!(miri) { 16 } else { 4000 };
@@ -218,8 +229,8 @@ fn imported_active_and_distant_uids_leave_fresh_allocations_unique() {
     saved.spawn_empty();
     saved.spawn_empty();
     let mut file = saved.save().unwrap();
-    file[12..20].copy_from_slice(&next_local.to_le_bytes());
-    file[20..28].copy_from_slice(&(u64::MAX - 7).to_le_bytes());
+    file[wire::uid(0)].copy_from_slice(&next_local.to_le_bytes());
+    file[wire::uid(1)].copy_from_slice(&(u64::MAX - 7).to_le_bytes());
     let loaded = live.load(&file).unwrap();
     let uid = live.uid(loaded[0]).unwrap();
     for _ in 0..257 {

@@ -1,11 +1,30 @@
 //! Typed bundle planning and runtime-defined structural spawns.
 
-use super::World;
+use super::{On, World};
 use crate::column::Owned;
 use crate::entity::WorldId;
 use crate::table::{Shape, factory};
-use crate::{Component, ComponentId, Entity, Storage, StorageError};
+use crate::{
+    Component, ComponentId, Disabled, Entity, Prefab, Reservation, Shared, Storage, StorageError,
+};
 use std::any::TypeId;
+use std::fmt;
+use std::hash::Hash;
+
+/// Most bytes one speculative growth of a tuple table reserves. Vec controls growth beyond it.
+const GROWTH_BYTES: usize = 2 * 1024 * 1024;
+
+/// Most rows one speculative growth reserves.
+const GROWTH_ROWS: usize = 16_384;
+
+/// Rows one speculative growth reserves per existing row, so a table grows to eight times its size.
+const GROWTH_FACTOR: usize = 7;
+
+/// Fewest rows one speculative growth reserves.
+const MIN_GROWTH_ROWS: usize = 4;
+
+/// Most components in one tuple bundle.
+const MAX_ARITY: usize = 8;
 
 /// A prepared tuple layout in one world.
 #[derive(Clone, Copy)]
@@ -13,7 +32,7 @@ pub struct Plan {
     /// Destination table for the dense component subset.
     table: u32,
     /// Component indices in tuple order.
-    ids: [u32; 8],
+    ids: [u32; MAX_ARITY],
 }
 
 /// Exclusive access to resolve a tuple layout on a world cache miss.
@@ -64,10 +83,12 @@ pub trait Bundle: sealed::Write {}
 /// Only crate-owned tuple implementations may write a prepared row.
 mod sealed {
     use super::*;
+
     /// Private operations underlying Bundle.
     pub trait Write: Sized + 'static {
         /// Resolve the tuple's component types in this world.
         fn plan(planner: BundlePlanner<'_>) -> Result<Plan, StorageError>;
+
         /// Append the values for this row in tuple order.
         fn write(self, row: BundleRow<'_>);
     }
@@ -77,11 +98,12 @@ mod sealed {
 macro_rules! bundle {
     ($($ty:ident $pos:tt),+) => {
         impl<$($ty: Component),+> Bundle for ($($ty,)+) {}
+
         impl<$($ty: Component),+> sealed::Write for ($($ty,)+) {
             #[cold]
             #[inline(never)]
             fn plan(BundlePlanner(world): BundlePlanner<'_>) -> Result<Plan, StorageError> {
-                let mut ids = [0; 8];
+                let mut ids = [0; MAX_ARITY];
                 let mut shape = Shape::default();
                 $(
                     let id = world.prepare_writable::<$ty>()?;
@@ -89,15 +111,19 @@ macro_rules! bundle {
                         return Err(StorageError::DuplicateComponent(world.register::<$ty>()));
                     }
                     ids[$pos] = id as u32;
-                    if $ty::STORAGE == Storage::Dense { shape.dense.push(id); }
+                    if $ty::STORAGE == Storage::Dense {
+                        shape.dense.push(id);
+                    }
                 )+
                 shape.dense.sort_unstable();
                 Ok(Plan { table: world.tables.resolve(shape, world.tick), ids })
             }
+
             #[inline]
             fn write(self, BundleRow { world, entity, plan }: BundleRow<'_>) {
-                if $($ty::STORAGE==Storage::Dense)&&+
-                    && world.tables.list[plan.table as usize].uniform_spawn==Some(world.tick) {
+                if $($ty::STORAGE == Storage::Dense)&&+
+                    && world.tables.list[plan.table as usize].uniform_spawn == Some(world.tick)
+                {
                     $(world.tables.values
                         .typed_mut::<$ty>(plan.ids[$pos] as usize, plan.table as usize)
                         .push(self.$pos);)+
@@ -110,13 +136,13 @@ macro_rules! bundle {
 }
 
 bundle!(A 0);
-bundle!(A 0,B 1);
-bundle!(A 0,B 1,C 2);
-bundle!(A 0,B 1,C 2,D 3);
-bundle!(A 0,B 1,C 2,D 3,E 4);
-bundle!(A 0,B 1,C 2,D 3,E 4,F 5);
-bundle!(A 0,B 1,C 2,D 3,E 4,F 5,G 6);
-bundle!(A 0,B 1,C 2,D 3,E 4,F 5,G 6,H 7);
+bundle!(A 0, B 1);
+bundle!(A 0, B 1, C 2);
+bundle!(A 0, B 1, C 2, D 3);
+bundle!(A 0, B 1, C 2, D 3, E 4);
+bundle!(A 0, B 1, C 2, D 3, E 4, F 5);
+bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+bundle!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
 
 /// A runtime bundle entry validated at build time.
 struct Entry {
@@ -132,7 +158,7 @@ struct Entry {
 
 /// An owned variable-shaped bundle for spawning runtime and typed components together.
 pub struct DynamicBundle {
-    /// Catalogue revision when this bundle was opened.
+    /// Catalog revision when this bundle was opened.
     revision: u64,
     /// World in which descriptors were resolved.
     world: WorldId,
@@ -201,6 +227,7 @@ impl DynamicBundle {
                     })
                 }))
     }
+
     /// Verify both provenance and uniqueness.
     fn check(&self, world: &World, id: ComponentId) -> Result<(), StorageError> {
         if self.world != world.id || world.registry.get(id).is_none() {
@@ -213,8 +240,8 @@ impl DynamicBundle {
     }
 }
 
-impl std::fmt::Debug for DynamicBundle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for DynamicBundle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DynamicBundle")
             .field("world", &self.world)
             .field("components", &self.entries.len())
@@ -328,8 +355,8 @@ impl World {
     pub fn spawn_prefab<B: Bundle>(&mut self, bundle: B) -> Result<Entity, StorageError> {
         let mut plan = self.bundle_plan::<B>()?;
         let mut shape = self.tables.list[plan.table as usize].shape.clone();
-        let prefab = self.prepare::<crate::Prefab>()?;
-        let disabled = self.prepare::<crate::Disabled>()?;
+        let prefab = self.prepare::<Prefab>()?;
+        let disabled = self.prepare::<Disabled>()?;
         let mut add = |id| match shape.dense.binary_search(&id) {
             Ok(_) => false,
             Err(pos) => {
@@ -347,10 +374,10 @@ impl World {
             plan,
         });
         if add_prefab {
-            self.push_value(e, plan.table, prefab, crate::Prefab);
+            self.push_value(e, plan.table, prefab, Prefab);
         }
         if add_disabled {
-            self.push_value(e, plan.table, disabled, crate::Disabled);
+            self.push_value(e, plan.table, disabled, Disabled);
         }
         self.observe_spawns(&[e]);
         Ok(e)
@@ -377,7 +404,7 @@ impl World {
     /// Publish a command's reserved handle directly with its validated bundle.
     pub(super) fn spawn_reserved<B: Bundle>(
         &mut self,
-        ticket: crate::Reservation,
+        ticket: Reservation,
         bundle: B,
     ) -> Result<(), StorageError> {
         let entity = ticket.entity();
@@ -407,9 +434,13 @@ impl World {
             .fold(size_of::<Entity>(), |bytes, &id| {
                 bytes.saturating_add(self.registry.entry(id).layout().size())
             });
-        // Bound speculative growth for wide tuples. Vec controls ordinary growth beyond this.
-        let budget = (2 * 1024 * 1024 / row_bytes).clamp(1, 16384);
-        let additional = table.entities.len().saturating_mul(7).max(4).min(budget);
+        let budget = (GROWTH_BYTES / row_bytes).clamp(1, GROWTH_ROWS);
+        let additional = table
+            .entities
+            .len()
+            .saturating_mul(GROWTH_FACTOR)
+            .max(MIN_GROWTH_ROWS)
+            .min(budget);
         table.entities.reserve(additional);
         self.slots.reserve(additional);
         self.uids.reserve(additional);
@@ -465,10 +496,10 @@ impl World {
     }
 
     /// Spawn a variable-shaped bundle directly into a table keyed by a shared component.
-    pub fn spawn_dynamic_in<T: Clone + Eq + std::hash::Hash + Send + Sync + 'static>(
+    pub fn spawn_dynamic_in<T: Clone + Eq + Hash + Send + Sync + 'static>(
         &mut self,
         bundle: DynamicBundle,
-        shared: crate::Shared<T>,
+        shared: Shared<T>,
     ) -> Result<Entity, DynamicBundle> {
         if !bundle.valid_for(self) {
             return Err(bundle);
@@ -516,20 +547,20 @@ impl World {
         self.touch(e);
         let event = if let Some(aux) = self.auxiliary.get_mut(&key) {
             if aux.insert(e, value, self.tick).is_some() {
-                super::On::Set
+                On::Set
             } else {
-                super::On::Add
+                On::Add
             }
         } else if let Some(mut cell) = self.dense_mut::<Box<[u8]>>(from, key) {
             *cell = value;
-            super::On::Set
+            On::Set
         } else {
             let to = self.tables.edge(from.table, key, self.tick);
             let (at, swapped) = self.tables.migrate(e, from, to, self.tick);
             self.repair(swapped, from);
             self.repair(Some(e), at);
             self.push_bytes(e, to, key, value);
-            super::On::Add
+            On::Add
         };
         self.notify(key, event, e);
         Ok(())

@@ -1,32 +1,44 @@
 //! Graph consistency across query, scheduler, hierarchy and lifecycle entry points.
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use tessera_ecs::{
-    ChildOf, Cleanup, Component, DynamicBundle, Entity, IncludeDisabled, Inherit, InstanceOf, On,
-    Partition, Query, QueryState, Relation, ResMut, Schedule, Shared, Storage, StorageError,
-    Target, Targets, Up, With, Without, World,
+    Changed, ChildOf, Cleanup, Component, DynamicBundle, Entity, EntityRemapper, Has,
+    IncludeDisabled, Inherit, InstanceOf, On, Partition, Prefab, Query, QueryState, Relation,
+    ResMut, Schedule, Shared, Storage, StorageError, Target, Targets, Up, With, Without, World,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Local(i32);
+
 impl Component for Local {}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Global(i32);
+
 impl Component for Global {}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Label(String);
+
 impl Component for Label {}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Color(u32);
+
 impl Component for Color {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 #[derive(Clone, Copy)]
 struct Tag;
+
 impl Component for Tag {}
+
 enum Likes {}
+
 impl Relation for Likes {}
 
 #[test]
@@ -66,8 +78,6 @@ fn removing_a_group_filters_each_survivor_once_and_preserves_retired_self_edges(
 
 #[test]
 fn shared_retirement_never_delivers_an_unfinished_operations_notices() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let mut w = World::new();
     for _ in 0..2 {
         let e = w.spawn((Tag,)).unwrap();
@@ -119,20 +129,29 @@ fn retiring_routes_deliver_one_terminal_value_regardless_of_degree() {
         assert_eq!(*removals.lock().unwrap(), [route]);
     }
 }
+
 enum Paired {}
+
 impl Relation for Paired {
     const EXCLUSIVE: bool = true;
+
     const SYMMETRIC: bool = true;
 }
+
 enum Friends {}
+
 impl Relation for Friends {
     const SYMMETRIC: bool = true;
 }
+
 enum Owns {}
+
 impl Relation for Owns {
     const CLEANUP: Cleanup = Cleanup::DespawnSource;
 }
+
 enum Route {}
+
 impl Relation for Route {
     const EXCLUSIVE: bool = true;
 }
@@ -337,8 +356,6 @@ fn incremental_levels_follow_physical_order_through_swaps_reparents_and_trim() {
 
 #[test]
 fn prefab_roles_guard_live_instances_and_validate_inherited_children_before_spawning() {
-    use tessera_ecs::Prefab;
-
     let mut world = World::new();
     let root = world.spawn_prefab((Tag,)).unwrap();
     let variant = world.spawn_prefab((Tag,)).unwrap();
@@ -396,8 +413,7 @@ fn prefabs_inherit_children_and_owned_overrides_across_clone_and_deletion() {
     w.get_mut_override::<Label>(a).unwrap().0.push('!');
     w.insert(base, Label("ash".into())).unwrap();
     assert_eq!(w.get_inherited::<Label>(b).unwrap().0, "ash");
-    let mut owners =
-        QueryState::<(Entity, Inherit<Label>, tessera_ecs::Has<Label>)>::new(&mut w).unwrap();
+    let mut owners = QueryState::<(Entity, Inherit<Label>, Has<Label>)>::new(&mut w).unwrap();
     let mut ownership = HashMap::new();
     owners
         .each(&mut w, |(e, _, owned)| {
@@ -492,7 +508,7 @@ fn ownership_cleanup_finishes_before_a_removal_hook_can_interrupt_it() {
     w.set_name(child, "leaf").unwrap();
     w.relate::<Likes>(survivor, child).unwrap();
     w.on_remove::<Tag>(|_, _| panic!("interrupt retirement"));
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.despawn(root)));
+    let caught = catch_unwind(AssertUnwindSafe(|| w.despawn(root)));
     assert!(caught.is_err());
     assert_eq!(w.len(), 1);
     assert!(w.name(child).is_none());
@@ -505,9 +521,11 @@ fn ownership_cleanup_finishes_before_a_removal_hook_can_interrupt_it() {
 fn panicking_application_remapper_leaves_both_worlds_unchanged() {
     #[derive(Clone)]
     struct Interrupted;
+
     impl Component for Interrupted {
-        const REMAP: Option<tessera_ecs::EntityRemapper<Self>> = Some(|_, _| panic!("remap"));
+        const REMAP: Option<EntityRemapper<Self>> = Some(|_, _| panic!("remap"));
     }
+
     let mut w = World::new();
     let mut dest = World::new();
     let a = w.spawn((Interrupted,)).unwrap();
@@ -521,7 +539,7 @@ fn panicking_application_remapper_leaves_both_worlds_unchanged() {
     w.relate::<ChildOf>(child, a).unwrap();
     let counters = (w.counters(), dest.counters());
     assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        catch_unwind(AssertUnwindSafe(|| {
             w.move_to(&mut dest, &[a, b]).unwrap();
         }))
         .is_err()
@@ -577,10 +595,10 @@ fn interrupted_propagation_marks_exactly_the_installed_outputs() {
     let rows: Vec<_> = (0..8)
         .map(|i| w.spawn((Local(i), Global(-1))).unwrap())
         .collect();
-    let mut changed = QueryState::<Entity, tessera_ecs::Changed<Global>>::new(&mut w).unwrap();
+    let mut changed = QueryState::<Entity, Changed<Global>>::new(&mut w).unwrap();
     changed.each(&mut w, |_| ()).unwrap();
     w.advance_tick();
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let caught = catch_unwind(AssertUnwindSafe(|| {
         w.propagate::<ChildOf, Local, Global>(|_, local| {
             assert_ne!(local.0, 3);
             Global(local.0)
@@ -601,14 +619,17 @@ fn interrupted_propagation_marks_exactly_the_installed_outputs() {
 #[test]
 fn fallible_toggle_snapshot_precedes_every_ownership_edit_in_both_worlds() {
     struct Fragile;
+
     impl Clone for Fragile {
         fn clone(&self) -> Self {
             panic!("interrupted value snapshot")
         }
     }
+
     impl Component for Fragile {
         const STORAGE: Storage = Storage::Toggle;
     }
+
     let mut w = World::new();
     let mut dest = World::new();
     let root = w.spawn_empty();
@@ -619,7 +640,7 @@ fn fallible_toggle_snapshot_precedes_every_ownership_edit_in_both_worlds() {
     w.on_remove::<Fragile>(|_, _| {});
     for transfer in [false, true] {
         assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            catch_unwind(AssertUnwindSafe(|| {
                 if transfer {
                     w.move_to(&mut dest, &[root]).unwrap();
                 } else {
@@ -668,7 +689,7 @@ fn indexed_fan_in_repairs_swapped_sources_and_preserves_value_hook_snapshots() {
     w.unrelate::<Likes>(children[1], root).unwrap();
     assert_eq!(
         history.lock().unwrap().as_slice(),
-        [(children[1], vec![root]), (children[1], vec![root, other]),]
+        [(children[1], vec![root]), (children[1], vec![root, other])]
     );
     for &e in children.iter().step_by(2) {
         w.despawn(e);
@@ -685,6 +706,7 @@ fn indexed_fan_in_repairs_swapped_sources_and_preserves_value_hook_snapshots() {
 fn scheduled_traversal_grants_cover_remote_rows_and_mix_with_independent_writes() {
     type ParentInputs<'w> =
         Query<'w, (Up<ChildOf, Color>, Up<ChildOf, Local>, &'static mut Global)>;
+
     let mut w = World::new();
     let parent = w.spawn((Color(9), Local(2))).unwrap();
     let middle = w.spawn_empty();

@@ -1,8 +1,16 @@
 //! Finite schema graphs shared by inspector paths and wire plans.
-use super::{Reflect, Result, error};
+
+use super::remap::References;
+use super::{MAX_DEPTH, MAX_SCHEMA_NODES, Reflect, Result, error};
 use serde::{Deserialize, Serialize};
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
+
+/// Most members of one struct or variant, and most variants of one enum.
+const MAX_MEMBERS: usize = 4096;
+
+/// Longest fixed-size array.
+const MAX_ARRAY_LEN: usize = 1 << 20;
 
 /// One named member and its child schema node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +85,7 @@ pub struct SchemaBuilder {
 
 /// Former variant spellings declared by the type at each target schema node.
 pub(crate) type VariantAliases = HashMap<usize, &'static [(&'static str, usize)]>;
+
 impl SchemaBuilder {
     /// Intern a concrete type before descending into any recursive child.
     pub fn node<T: Reflect>(&mut self) -> usize {
@@ -115,10 +124,10 @@ impl Schema {
     }
 
     /// Build the schema and its automatic reference plan from the same type directory.
-    pub(crate) fn planned<T: Reflect>() -> (Self, super::remap::References, VariantAliases) {
+    pub(crate) fn planned<T: Reflect>() -> (Self, References, VariantAliases) {
         let mut builder = SchemaBuilder::default();
         builder.node::<T>();
-        let refs = super::remap::References::new(&builder.nodes, builder.ids);
+        let refs = References::new(&builder.nodes, builder.ids);
         (
             Self {
                 nodes: builder.nodes,
@@ -131,12 +140,12 @@ impl Schema {
     /// Check names, references and finite fixed-size structure before using an external schema.
     pub fn validate(&self) -> Result<()> {
         let n = self.nodes.len();
-        if n == 0 || n > 8192 {
+        if n == 0 || n > MAX_SCHEMA_NODES {
             return Err(error("invalid schema node count"));
         }
         let fields = |members: &[Field]| {
             let mut names = HashSet::new();
-            members.len() <= 4096
+            members.len() <= MAX_MEMBERS
                 && members
                     .iter()
                     .all(|f| f.node < n && !f.name.is_empty() && names.insert(f.name.as_str()))
@@ -147,12 +156,12 @@ impl Schema {
                 Kind::Enum(variants) => {
                     let mut names = HashSet::new();
                     !variants.is_empty()
-                        && variants.len() <= 4096
+                        && variants.len() <= MAX_MEMBERS
                         && variants.iter().all(|v| {
                             !v.name.is_empty() && names.insert(v.name.as_str()) && fields(&v.fields)
                         })
                 }
-                Kind::Array(child, len) => *child < n && *len <= 1 << 20,
+                Kind::Array(child, len) => *child < n && *len <= MAX_ARRAY_LEN,
                 Kind::List(child) => *child < n,
                 Kind::Map(k, v) => *k < n && *v < n,
                 _ => true,
@@ -170,7 +179,7 @@ impl Schema {
 
     /// Fixed-size recursion cannot produce a finite native value. Lists and maps break the chain.
     fn fixed_depth(&self, id: usize, state: &mut [u8], depth: usize) -> Result<u8> {
-        if depth > 64 || state[id] == u8::MAX {
+        if depth > MAX_DEPTH || state[id] == u8::MAX {
             return Err(error("cyclic or excessively deep schema"));
         }
         if state[id] != 0 {
@@ -180,7 +189,8 @@ impl Schema {
         let mut height = 1u8;
         let mut visit = |node| -> Result<()> {
             height = height.max(1 + self.fixed_depth(node, state, depth + 1)?);
-            if height > 65 {
+            // A chain of MAX_DEPTH edges holds one more node than edges.
+            if usize::from(height) > MAX_DEPTH + 1 {
                 return Err(error("excessively deep schema"));
             }
             Ok(())

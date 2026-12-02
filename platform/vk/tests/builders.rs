@@ -7,7 +7,8 @@ use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr;
 use std::panic::{self, UnwindSafe};
-use tessera_vk::{AlignedBytes, vk};
+use tessera_vk::AlignedBytes;
+use tessera_vk::vk;
 
 /// The first word of every SPIR-V module: shader code the setters store by pointer.
 const SPIRV_MAGIC: u32 = 0x0723_0203;
@@ -20,6 +21,7 @@ fn output_arrays_borrow_storage_independently_of_the_element_chain() {
         // SAFETY: the builder borrowed one live row for this mock driver write.
         unsafe { (*list.p_layered_apis).vendor_id = 42 };
     }
+
     let mut chain = vk::PhysicalDeviceLayeredApiVulkanPropertiesKHR::default();
     let mut rows = [vk::PhysicalDeviceLayeredApiPropertiesKHR::default().push_next(&mut chain)];
     query(&mut rows);

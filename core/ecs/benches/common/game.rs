@@ -9,9 +9,11 @@ macro_rules! components {
     ($($name:ident($payload:ty)),+ $(,)?) => {$(
         #[derive(Clone)]
         struct $name($payload);
+
         impl Component for $name {}
     )+};
 }
+
 components!(
     Position([f32; 3]),
     Global([f32; 3]),
@@ -20,11 +22,12 @@ components!(
     Npc(f32),
     Side(usize),
     Health(f32),
-    Target(Entity),
+    Aim(Entity),
     Gun(f32),
     MeshId(u32),
     BodyId(u32)
 );
+
 /// Seconds advanced per simulation frame.
 const DT: f32 = 1.0 / 60.0;
 
@@ -36,21 +39,28 @@ struct Shot {
     /// Target chosen at firing time.
     victim: Entity,
 }
+
 impl Component for Shot {}
+
 /// Remaining burn duration on an affected actor.
 #[derive(Clone)]
 struct Fire(f32);
+
 impl Component for Fire {
     const STORAGE: Storage = Storage::Sparse;
 }
+
 /// Frequently toggled gameplay tag.
 #[derive(Clone)]
 struct Stun;
+
 impl Component for Stun {
     const STORAGE: Storage = Storage::Toggle;
 }
+
 /// Damage delivered to a particular actor on the next frame.
 struct Hit(Entity);
+
 /// Cumulative render extraction compared after every frame.
 #[derive(Default, PartialEq, Debug)]
 struct Extract {
@@ -77,7 +87,7 @@ fn acquire(
             if !candidates.is_empty() {
                 commands.insert(
                     e,
-                    Target(candidates[(7 * ordinal + *frame) % candidates.len()]),
+                    Aim(candidates[(7 * ordinal + *frame) % candidates.len()]),
                 );
             }
         }
@@ -86,7 +96,7 @@ fn acquire(
 
 /// Resolve each opponent and steer toward its current horizontal position.
 fn steer(
-    mut agents: Query<'_, (&Npc, &Target, &Position, &mut Motion)>,
+    mut agents: Query<'_, (&Npc, &Aim, &Position, &mut Motion)>,
     mut positions: Query<'_, &Position>,
 ) {
     agents.each(|(speed, target, here, mut vel)| {
@@ -110,10 +120,10 @@ fn integrate(mut bodies: Query<'_, (&mut Position, &Motion)>) {
     });
 }
 
-/// Fire a deferred projectile at the owner’s target on each cooldown.
+/// Fire a deferred projectile at the owner's target on each cooldown.
 fn shoot(
-    mut guns: Query<'_, (&mut Gun, &tessera_ecs::Target<ChildOf>, &Global)>,
-    mut aims: Query<'_, &Target>,
+    mut guns: Query<'_, (&mut Gun, &Target<ChildOf>, &Global)>,
+    mut aims: Query<'_, &Aim>,
     commands: &mut Commands<'_>,
 ) {
     guns.each(|(mut gun, owner, at)| {
@@ -238,7 +248,7 @@ fn repopulate(
 
 /// Resolve each owner and transform its weapon to world space.
 fn follow(
-    mut children: Query<'_, (&tessera_ecs::Target<ChildOf>, &Position, &mut Global), With<Gun>>,
+    mut children: Query<'_, (&Target<ChildOf>, &Position, &mut Global), With<Gun>>,
     mut parents: Query<'_, &Global, Without<Gun>>,
 ) {
     children.each(|(owner, local, mut global)| {
@@ -249,16 +259,18 @@ fn follow(
 }
 
 /// Only root entities with a changed local position require propagation.
-type ChangedRoots = (Changed<Position>, Without<tessera_ecs::Target<ChildOf>>);
+type ChangedRoots = (Changed<Position>, Without<Target<ChildOf>>);
 
 /// Propagate changed local positions to root world transforms.
 fn transform(mut changed: Query<'_, (&Position, &mut Global), ChangedRoots>) {
     changed.each(|(p, mut global)| global.0 = p.0);
 }
+
 /// Update bounds centers for changed world transforms.
 fn bounds(mut changed: Query<'_, (&Global, &mut Extent), Changed<Global>>) {
     changed.each(|(g, mut extent)| extent.0[..3].copy_from_slice(&g.0));
 }
+
 /// Accumulate the exact changes visible to the render extract.
 fn extract(mut changed: Query<'_, &Global, Changed<Global>>, mut stats: ResMut<'_, Extract>) {
     let mut count = 0;
@@ -330,7 +342,13 @@ fn scene(count: usize) -> (World, Schedule) {
     assert_eq!(body_sum, 4_999 * 5_000 / 2);
     assert_eq!(assets, (0..50_000u64).map(|i| i % 64).sum::<u64>() + 5_000);
     let mut s = Schedule::new();
-    macro_rules! register { ($($f:ident),+) => { $(s.add(&mut w,stringify!($f),$f).unwrap();)+ }; }
+
+    macro_rules! register {
+        ($($f:ident),+) => {
+            $(s.add(&mut w, stringify!($f), $f).unwrap();)+
+        };
+    }
+
     register!(
         acquire, steer, integrate, shoot, expire, damage, burn, stun, repopulate, follow,
         transform, bounds, extract

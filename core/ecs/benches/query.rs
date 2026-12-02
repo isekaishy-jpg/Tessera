@@ -1,13 +1,16 @@
 //! Serial query regression matrix on the original million-row scene distributions.
 
-mod common;
 use common::*;
-use std::{hint::black_box, time::Instant};
+use frame::*;
+use std::hint::black_box;
+use std::process::{Command, ExitCode};
+use std::time::Instant;
 use tessera_ecs::{Disabled, Entity, QueryState, World};
+
+mod common;
 
 #[path = "common/frame.rs"]
 mod frame;
-use frame::*;
 
 /// Median, preserving the measured observations for the report.
 fn median(samples: &[f64]) -> f64 {
@@ -130,6 +133,7 @@ fn parallel_update(
     layout: &str,
 ) {
     const ZERO: [[f32; 4]; 3] = [[0.0; 4]; 3];
+
     q.each(w, |(_, mut m)| m.0 = ZERO).unwrap();
     for &e in entities.iter().step_by(100) {
         w.get_mut::<Matrix>(e).unwrap().0 = ZERO;
@@ -156,7 +160,7 @@ fn parallel_update(
 }
 
 /// Each layout runs in its own process, using the default optimized bench profile.
-fn main() {
+fn main() -> ExitCode {
     let mode = std::env::args().find(|s| s == "flat" || s == "partitioned");
     let passed = if let Some(mode) = mode {
         measure(mode == "partitioned")
@@ -164,7 +168,7 @@ fn main() {
         let exe = std::env::current_exe().unwrap();
         let mut ok = true;
         for mode in ["flat", "partitioned"] {
-            let mut child = std::process::Command::new(&exe);
+            let mut child = Command::new(&exe);
             child.arg(mode);
             if std::env::args().any(|a| a == "--samples") {
                 child.arg("--samples");
@@ -173,7 +177,9 @@ fn main() {
         }
         ok
     };
-    if !passed {
-        std::process::exit(1);
+    if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

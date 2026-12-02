@@ -1,7 +1,12 @@
 //! Capture independent row ownership and publish one validated inverse before invoking callbacks.
+
 use super::{HistoryError, Step, World};
-use crate::world::{Detached, persist::scene::DeferredEdge};
-use crate::{Entity, On, Uid, column::Owned, table::Shape};
+use crate::column::Owned;
+use crate::table::Shape;
+use crate::world::Detached;
+use crate::world::persist::scene::DeferredEdge;
+use crate::{Entity, InstanceOf, On, Prefab, Tick, Uid};
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 /// Complete earlier state of one live entity. No value borrows the source world.
@@ -21,6 +26,7 @@ pub(super) struct Row {
     /// External relationship claims belonging to a worker.
     deferred: Vec<DeferredEdge>,
 }
+
 impl Row {
     /// Read one coherent row or the state before its creation.
     pub(super) fn capture(w: &World, e: Entity) -> Option<Self> {
@@ -49,8 +55,9 @@ impl Row {
             deferred: w.external.edges.get(&e).cloned().unwrap_or_default(),
         })
     }
+
     /// Save current addition times for cells that survive this structural rebuild.
-    fn live_additions(&self, w: &World, e: Entity, wanted: &Row) -> Vec<(usize, crate::Tick)> {
+    fn live_additions(&self, w: &World, e: Entity, wanted: &Row) -> Vec<(usize, Tick)> {
         let at = w.live(e).unwrap().location;
         let table = &w.tables.list[at.table as usize];
         self.shape
@@ -65,6 +72,7 @@ impl Row {
             .filter(|(id, _)| wanted.owns(*id))
             .collect()
     }
+
     /// Exchange the saved values with live cells while preserving their original addition ticks.
     fn exchange(&mut self, w: &mut World, e: Entity) {
         let at = w.live(e).unwrap().location;
@@ -88,6 +96,7 @@ impl Row {
             col.changes.latest = w.tick;
         }
     }
+
     /// Retain the physical row when only its typed values require replacement.
     fn in_place(&self, prior: &Self) -> bool {
         self.shape == prior.shape
@@ -98,6 +107,7 @@ impl Row {
             && self.deferred.is_empty()
             && prior.deferred.is_empty()
     }
+
     /// Whether the restored row owns this native or auxiliary cell.
     fn owns(&self, id: usize) -> bool {
         self.shape.dense.binary_search(&id).is_ok()
@@ -153,16 +163,13 @@ pub(super) fn validate(w: &World, step: &Step) -> Result<(), HistoryError> {
             w.journal_targets(kind, source)
         }
     };
-    let mut checked = rustc_hash::FxHashSet::default();
-    let mut path = rustc_hash::FxHashSet::default();
-    let prefab_key = w
-        .registry
-        .find::<crate::Prefab>()
-        .map(|id| id.index as usize);
+    let mut checked = FxHashSet::default();
+    let mut path = FxHashSet::default();
+    let prefab_key = w.registry.find::<Prefab>().map(|id| id.index as usize);
     let instance_kind = w.journal_instance_kind();
     let is_prefab = |e| {
         step.indices.get(&e).map_or_else(
-            || w.get::<crate::Prefab>(e).is_some(),
+            || w.get::<Prefab>(e).is_some(),
             |&i| {
                 step.rows[i]
                     .1
@@ -186,8 +193,8 @@ pub(super) fn validate(w: &World, step: &Step) -> Result<(), HistoryError> {
             }
             if let Some(kind) = instance_kind
                 && !is_prefab(*e)
-                && w.get::<crate::Prefab>(*e).is_some()
-                && w.related_to::<crate::InstanceOf>(*e)
+                && w.get::<Prefab>(*e).is_some()
+                && w.related_to::<InstanceOf>(*e)
                     .iter()
                     .any(|s| targets(kind, s).contains(e))
             {
@@ -257,6 +264,7 @@ pub(super) struct Notices {
     /// Newly introduced component memberships.
     added: Vec<(Entity, usize)>,
 }
+
 impl Notices {
     /// Publish deterministic membership notifications after rebuilding all topology.
     pub(super) fn publish(self, w: &mut World) {

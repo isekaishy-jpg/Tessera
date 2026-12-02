@@ -3,7 +3,8 @@
 
 use core::error::Error;
 use core::ffi::c_char;
-use tessera_vk::{fixed_str, vk};
+use tessera_vk::fixed_str;
+use tessera_vk::vk;
 
 #[test]
 fn enums_print_their_name_or_their_raw_value() {
@@ -86,7 +87,7 @@ fn results_display_their_name_and_description() {
     let text = vk::Result::ERROR_OUT_OF_HOST_MEMORY.to_string();
     assert!(text.starts_with("ERROR_OUT_OF_HOST_MEMORY: "), "{text}");
     assert_eq!(
-        vk::Result::from_raw(12345).to_string(),
+        vk::Result::from_raw(12_345).to_string(),
         "unknown VkResult 12345"
     );
     let error: &dyn Error = &vk::Result::ERROR_DEVICE_LOST;

@@ -1,7 +1,9 @@
 //! Propagate from parent outputs to children, with no references across structural edits.
+
 use super::{Relation, StorageError, World};
 use crate::{Component, Storage};
 use std::any::TypeId;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 impl World {
     /// Update each entity with both L and G in parent-first order. Missing parent G yields None.
@@ -49,7 +51,7 @@ impl World {
             .map(|table| table.position(l).and_then(|_| table.position(g)))
             .collect();
         let mut count = 0;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = catch_unwind(AssertUnwindSafe(|| {
             for level in &order.levels {
                 for loc in level.rows() {
                     let t = loc.table as usize;
@@ -61,6 +63,8 @@ impl World {
                         .and_then(|p| globals.get(p.table as usize)?.get(p.row as usize));
                     let value = combine(parent, &locals[t][r]);
                     let previous = std::mem::replace(&mut globals[t][r], value);
+                    // Count the installed output before the old value's destructor can unwind,
+                    // so the recovery below stamps this row too.
                     count += 1;
                     drop(previous);
                 }
@@ -84,7 +88,7 @@ impl World {
                     .set(loc.row as usize, table.entities.len(), self.tick);
                 stamps.latest = self.tick;
             }
-            std::panic::resume_unwind(panic);
+            resume_unwind(panic);
         }
         // Every live entity belongs to one level. A full pass covers each eligible column.
         for (table, pos) in self.tables.list.iter_mut().zip(positions) {

@@ -5,7 +5,7 @@ use std::any::{TypeId, type_name};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::thread;
-use tessera_ecs::{RegistryError, Reservation, Tick, World};
+use tessera_ecs::{Component, Partition, RegistryError, Reservation, Shared, Tick, Uid, World};
 
 #[test]
 fn stale_and_foreign_handles_are_rejected() {
@@ -56,7 +56,9 @@ fn reservations_activate_out_of_order_and_cancel_cleanly() {
 #[test]
 fn workers_reserve_distinct_entities() {
     fn shared<T: Send + Sync>() {}
+
     fn movable<T: Send>() {}
+
     shared::<World>();
     movable::<Reservation>();
     let mut world = World::new();
@@ -112,8 +114,10 @@ fn registry_separates_runtime_and_typed_identity() {
 fn typed_lookup_rekeys_colliding_and_overflow_descriptors_on_snapshot() {
     #[derive(Clone)]
     struct Payload<const N: u8>(u8);
-    impl<const N: u8> tessera_ecs::Component for Payload<N> {}
-    fn verify<const N: u8>(source: &World, snapshot: &World, uid: tessera_ecs::Uid) {
+
+    impl<const N: u8> Component for Payload<N> {}
+
+    fn verify<const N: u8>(source: &World, snapshot: &World, uid: Uid) {
         let id = source.registry().find::<Payload<N>>().unwrap();
         let copy = snapshot.registry().find::<Payload<N>>().unwrap();
         assert_ne!(id, copy);
@@ -126,7 +130,9 @@ fn typed_lookup_rekeys_colliding_and_overflow_descriptors_on_snapshot() {
             assert_eq!(world.get::<Payload<N>>(entity).unwrap().0, N);
         }
     }
+
     let mut world = World::new();
+
     macro_rules! exercise {
         ($($size:literal),+) => {{
             let uids = [$({
@@ -139,6 +145,7 @@ fn typed_lookup_rekeys_colliding_and_overflow_descriptors_on_snapshot() {
             assert!(snapshot.registry().find::<String>().is_none());
         }};
     }
+
     // More types than direct slots guarantees collisions and overflow on every compiler build.
     exercise!(
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
@@ -183,4 +190,74 @@ fn ticks_order_wraparound_and_saturate_at_the_sweep() {
     let mut world = World::new();
     assert_eq!(world.advance_tick(), now);
     assert_eq!(world.tick(), now);
+}
+
+#[test]
+fn stats_count_live_cells_and_shared_keys_across_physical_tables() {
+    #[derive(Clone, Component)]
+    struct Position(i32);
+
+    #[derive(Clone, Component)]
+    struct Speed(i32);
+
+    #[derive(Clone, Component)]
+    #[component(storage = "sparse")]
+    struct Notes {
+        label: String,
+    }
+
+    #[derive(Clone, Component)]
+    #[component(storage = "toggle")]
+    struct Marked;
+
+    let mut w = World::new();
+    let a = w.spawn((Position(1), Marked)).unwrap();
+    let b = w
+        .spawn((
+            Position(2),
+            Speed(3),
+            Notes {
+                label: "heap".into(),
+            },
+        ))
+        .unwrap();
+    let c = w.spawn((Position(3),)).unwrap();
+    for e in [a, b] {
+        w.set_shared(e, Shared(Partition(7))).unwrap();
+    }
+    w.set_shared(c, Shared(Partition(8))).unwrap();
+    let stats = w.stats();
+    assert_eq!((stats.entities, stats.partitions), (3, 2));
+    assert_eq!(stats.tables.iter().map(|t| t.rows).sum::<usize>(), 3);
+    let component = |id| stats.components.iter().find(|c| c.component == id).unwrap();
+    let pos = component(w.registry().find::<Position>().unwrap());
+    assert_eq!(
+        (pos.rows, pos.tables, pos.bytes),
+        (3, 3, 3 * size_of::<Position>())
+    );
+    let section = component(w.registry().find::<Shared<Partition>>().unwrap());
+    assert_eq!(
+        (section.rows, section.tables, section.bytes),
+        (3, 3, 2 * size_of::<Partition>())
+    );
+    let tag = component(w.registry().find::<Marked>().unwrap());
+    // One membership bit word covers the owner's slot.
+    assert_eq!((tag.rows, tag.tables, tag.bytes), (1, 1, size_of::<u64>()));
+    let sparse = component(w.registry().find::<Notes>().unwrap());
+    assert_eq!(
+        (sparse.rows, sparse.tables, sparse.bytes),
+        (
+            1,
+            1,
+            // One owner and two reverse-directory slots, each stored as a u32.
+            size_of::<Notes>() + 3 * size_of::<u32>()
+        )
+    );
+    assert_eq!(stats.counters.spawns, 3);
+    let values = (
+        w.get::<Position>(c).unwrap().0,
+        w.get::<Speed>(b).unwrap().0,
+        w.get::<Notes>(b).unwrap().label.as_str(),
+    );
+    assert_eq!(values, (3, 3, "heap"));
 }

@@ -1,23 +1,36 @@
 //! World-bound capabilities and temporary VM callbacks for a selection.
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+use crate::Script;
+use crate::access;
+use crate::records::Record;
+use crate::values;
+use mlua::ffi;
 use mlua::{Error, Function, Result, Table, Value};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_int;
+use std::rc::Rc;
 use tessera_ecs::{Entity, FieldHandle, World, WorldId};
-
-use crate::{Script, records::Record, values};
 
 /// Maximum number of distinct component and field grants of each kind per selection.
 const GRANTS: u64 = 1024;
-/// Largest integer through which all prior integers are representable in a Luau number.
-pub(super) const MAX_TOKEN: u64 = (1 << 53) - 1;
+
+/// Largest row, field or record token. Tokens are Luau numbers, so each must stay exact.
+const MAX_TOKEN: u64 = values::MAX_EXACT;
+
+/// Longest component name a field grant may name, in bytes.
+const MAX_COMPONENT_NAME: usize = 1024;
+
+/// Longest field path a field grant may bind, in bytes.
+const MAX_FIELD_PATH: usize = 4096;
 
 /// Invoke the scoped callback once per granted row under the host's protected call.
 ///
 /// # Safety
 /// The private caller supplies a function, first token and count in argument slots 1–3.
 /// The validated token range fits exactly in a Luau number.
-unsafe extern "C-unwind" fn call_rows(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int {
-    use mlua::ffi;
+unsafe extern "C-unwind" fn call_rows(state: *mut ffi::lua_State) -> c_int {
     // SAFETY: the VM owns this call frame. Each call consumes the two temporary slots.
     // Only numbers and the state pointer remain live if a guest or host callback raises.
     unsafe {
@@ -46,7 +59,7 @@ pub struct Scene {
     /// Read-only array of numeric row capabilities.
     list: Table,
     /// Reverse mapping for reflected entity references.
-    reverse: HashMap<Entity, u64>,
+    reverse: FxHashMap<Entity, u64>,
     /// Compiled world handles in grant order.
     fields: Vec<FieldHandle>,
     /// Previously granted names and paths.
@@ -77,7 +90,7 @@ impl Scene {
             .and_then(|v| v.checked_add(2 * GRANTS))
             .filter(|&v| v <= MAX_TOKEN + 1)
             .ok_or_else(|| Error::runtime("scene IDs exhausted"))?;
-        let mut reverse = HashMap::with_capacity(entities.len());
+        let mut reverse = FxHashMap::with_capacity_and_hasher(entities.len(), Default::default());
         for (i, &e) in entities.iter().enumerate() {
             if !world.contains(e) || reverse.insert(e, base + i as u64).is_some() {
                 return Err(Error::runtime("scene requires distinct live owners"));
@@ -130,7 +143,7 @@ impl Scene {
 
     /// Look up an existing checked path or bind it for the first time.
     fn bind(&mut self, world: &World, component: String, path: String) -> Result<f64> {
-        if component.len() > 1024 || path.len() > 4096 {
+        if component.len() > MAX_COMPONENT_NAME || path.len() > MAX_FIELD_PATH {
             return Err(Error::runtime("field name or path too long"));
         }
         let key = (component, path);
@@ -181,7 +194,7 @@ impl Scene {
                     if let Some(pair) = cache.borrow().get(&slot) {
                         return Ok(pair.clone());
                     }
-                    let pair = crate::access::pair(scope, context, ctx.0.fields[slot].clone())?;
+                    let pair = access::pair(scope, context, ctx.0.fields[slot].clone())?;
                     cache.borrow_mut().insert(slot, pair.clone());
                     Ok(pair)
                 })?,
@@ -201,7 +214,7 @@ impl Scene {
                     let (scene, world) = &*ctx;
                     let value = world
                         .read(scene.entity(row)?, scene.field(field)?)
-                        .ok_or_else(|| Error::runtime("field unavailable"))?;
+                        .ok_or_else(values::unavailable)?;
                     values::encode(lua, scene, value)
                 })?,
             )?;

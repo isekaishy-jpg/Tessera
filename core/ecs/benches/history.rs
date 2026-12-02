@@ -1,11 +1,14 @@
 //! Selected simulation rollback and editor transaction workloads.
-#[path = "common/timing.rs"]
-mod timing;
+
+use std::process::ExitCode;
 use std::time::Instant;
 use tessera_ecs::{
     ChildOf, Component, Entity, History, Query, QueryState, Schedule, Shared, World,
 };
 use timing::{ms, report};
+
+#[path = "common/timing.rs"]
+mod timing;
 
 /// The original two simulation columns carry three axes each.
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
@@ -14,6 +17,7 @@ struct Axes<const N: u8>([f32; 3]);
 /// Record the original first eight frames, then exercise the same ring while data change.
 fn rollback() -> bool {
     const N: usize = 300_000;
+
     let mut saves = Vec::new();
     let mut restores = Vec::new();
     let mut changing = Vec::new();
@@ -73,6 +77,7 @@ fn rollback() -> bool {
     let capture = report("rollback_snapshot_300k", saves, 1.5, "ms");
     report("rollback_restore_300k", restores, 3.7, "ms") && capture
 }
+
 /// An editor row whose snapshots own heap values and a stable runtime handle.
 #[derive(Clone, Component)]
 struct Npc {
@@ -223,12 +228,14 @@ fn profiling() -> bool {
     report("schedule_profile_overhead", samples, 130., "ns/system/run")
 }
 
-fn main() {
+/// Run the rollback, editor and profiling workloads; a missed limit fails the run.
+fn main() -> ExitCode {
     let rollback_ok = rollback();
     let editor_ok = editor();
     let profile_ok = profiling();
-    assert!(
-        rollback_ok && editor_ok && profile_ok,
-        "history workload exceeded its sprint limit"
-    );
+    if rollback_ok && editor_ok && profile_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

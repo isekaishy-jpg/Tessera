@@ -1,10 +1,10 @@
 error[E0277]: the trait bound `bool: Plain` is not satisfied
-  --> tests/compile_fail/plain_rejects_bool.rs:14:13
+  --> tests/compile_fail/plain_rejects_bool.rs:15:13
    |
- 9 |         device.cmd_push_constants(
+10 |         device.cmd_push_constants(
    |                ------------------ required by a bound introduced by this call
 ...
-14 |             &[true],
+15 |             &[true],
    |             ^^^^^^^ the trait `Plain` is not implemented for `bool`
    |
    = help: the following other types implement trait `Plain`:

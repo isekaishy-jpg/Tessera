@@ -2,12 +2,17 @@
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 
 #[cfg(test)]
 #[path = "../../tests/boundaries/workers.rs"]
 mod tests;
+
+/// Minimum row count per scheduled row worker.
+pub(in crate::world) const ROWS_PER_WORKER: usize = 65_536;
 
 /// Jobs are submitted only by join, which waits for their borrowed work to finish.
 struct Job {
@@ -34,7 +39,7 @@ struct Queue {
     /// Protects job publication and thread creation together.
     state: Mutex<State>,
     /// Number of jobs queued or running. Completed jobs release their worker before signaling.
-    occupied: std::sync::atomic::AtomicUsize,
+    occupied: AtomicUsize,
     /// Wakes a worker on submission or all workers on shutdown.
     ready: Condvar,
 }
@@ -55,8 +60,7 @@ impl Queue {
             };
             drop(state);
             let outcome = catch_unwind(AssertUnwindSafe(job.run));
-            self.occupied
-                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            self.occupied.fetch_sub(1, Ordering::Relaxed);
             let _ = job.finished.send(outcome);
         }
     }
@@ -77,13 +81,7 @@ impl Pool {
         {
             let mut state = self.queue.state.lock().unwrap();
             let started = state.threads.len();
-            if started < capacity
-                && self
-                    .queue
-                    .occupied
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    >= started
-            {
+            if started < capacity && self.queue.occupied.load(Ordering::Relaxed) >= started {
                 let queue = self.queue.clone();
                 let thread = thread::Builder::new()
                     .name(format!("tessera-ecs-{started}"))
@@ -106,9 +104,7 @@ impl Pool {
                 >(run)
             };
             state.jobs.push_back(Job { run, finished });
-            self.queue
-                .occupied
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.queue.occupied.fetch_add(1, Ordering::Relaxed);
         }
         self.queue.ready.notify_one();
         let local = catch_unwind(AssertUnwindSafe(caller));
@@ -132,9 +128,6 @@ impl Drop for Pool {
         }
     }
 }
-
-/// Minimum row count per scheduled row worker.
-pub(in crate::world) const ROWS_PER_WORKER: usize = 65_536;
 
 /// The part of an admitted worker budget available to a batch, system or query.
 #[derive(Clone, Copy)]

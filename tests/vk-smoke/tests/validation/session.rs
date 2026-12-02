@@ -1,4 +1,5 @@
 //! Callback attribution, probe recovery and the registration's ownership lifetime.
+
 use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use tessera_vk::{Instance, InstanceTable};
@@ -109,6 +110,7 @@ fn concurrent_sessions_and_recording_threads_have_distinct_attribution() {
     assert_eq!(first.messages(), u64::MAX);
 }
 
+/// `vkDestroyInstance` reporting one message through the collector its handle points to.
 unsafe extern "system" fn destroy(instance: vk::Instance, _: *const vk::AllocationCallbacks<'_>) {
     // SAFETY: this mock's handle is the collector address retained through destruction.
     let collector = unsafe { &*instance.as_raw().cast::<Collector>() };

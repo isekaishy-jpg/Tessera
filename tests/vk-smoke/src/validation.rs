@@ -7,10 +7,17 @@ use crate::failure::{Context, Outcome, fail};
 use crate::owned::OwnedInstance;
 use crate::text;
 use core::ffi::{CStr, c_char, c_void};
+use core::mem;
+use core::ptr;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::ThreadId;
-use tessera_vk::{Entry, vk};
+use std::thread::{self, ThreadId};
+use tessera_vk::Entry;
+use tessera_vk::vk;
+
+#[cfg(test)]
+#[path = "../tests/validation/session.rs"]
+mod tests;
 
 /// The Khronos validation layer.
 const LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -51,16 +58,16 @@ struct Active {
 }
 
 impl Collector {
-    /// Recover the gate even if a previous host operation unwound.
+    /// Recovers the gate even if a previous host operation unwound.
     fn counts(&self) -> MutexGuard<'_, Counts> {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Attribute one warning or error without holding any lock across Vulkan calls.
+    /// Attributes one warning or error without holding any lock across Vulkan calls.
     fn classify(&self, id: Option<&CStr>) -> bool {
         let mut counts = self.counts();
         if let Some(active) = &mut counts.probe {
-            if id == Some(HAZARD) && active.thread == std::thread::current().id() {
+            if id == Some(HAZARD) && active.thread == thread::current().id() {
                 active.candidates = active.candidates.saturating_add(1);
                 return true;
             }
@@ -70,14 +77,14 @@ impl Collector {
         false
     }
 
-    /// Acquire the recording interval before invoking any user code.
+    /// Acquires the recording interval before invoking any user code.
     fn begin(&self) -> Outcome<Probe<'_>> {
         let mut counts = self.counts();
         if counts.probe.is_some() {
             return fail("a validation probe is already active on this session");
         }
         counts.probe = Some(Active {
-            thread: std::thread::current().id(),
+            thread: thread::current().id(),
             candidates: 0,
             others: 0,
         });
@@ -85,11 +92,11 @@ impl Collector {
     }
 }
 
-/// Reclassify provisional messages if recording exits before verification.
+/// Reclassifies provisional messages if recording exits before verification.
 struct Probe<'a>(Option<&'a Collector>);
 
 impl Probe<'_> {
-    /// Close the interval and settle its candidates before another probe may begin.
+    /// Closes the interval and settles its candidates before another probe may begin.
     fn finish(mut self) -> Outcome<()> {
         let mut counts = self.0.take().expect("live probe").counts();
         let probe = counts.probe.take().expect("exclusive recording");
@@ -119,24 +126,6 @@ impl Drop for Probe<'_> {
         }
     }
 }
-
-impl Session {
-    /// Unexpected warnings and errors, including any messages from failed probes.
-    pub fn messages(&self) -> u64 {
-        self.collector.counts().messages
-    }
-
-    /// Require exactly one expected hazard on this recording thread and no other messages.
-    pub fn probe(&self, record: impl FnOnce() -> Outcome<()>) -> Outcome<()> {
-        let probe = self.collector.begin()?;
-        record()?;
-        probe.finish()
-    }
-}
-
-#[cfg(test)]
-#[path = "../tests/validation/session.rs"]
-mod tests;
 
 /// Counts the message and writes it to stderr. It must not panic: a panic cannot unwind out of
 /// an `extern "system"` function, so writes ignore their result (`eprintln!` would panic on a
@@ -185,10 +174,22 @@ fn messenger_info(collector: &Collector) -> vk::DebugUtilsMessengerCreateInfoEXT
                 | vk::DebugUtilsMessageTypeFlagsEXT::PERFORMANCE,
         )
         .pfn_user_callback(Some(on_message))
-        .user_data(std::ptr::from_ref(collector).cast_mut().cast())
+        .user_data(ptr::from_ref(collector).cast_mut().cast())
 }
 
 impl Session {
+    /// Unexpected warnings and errors, including any messages from failed probes.
+    pub fn messages(&self) -> u64 {
+        self.collector.counts().messages
+    }
+
+    /// Requires exactly one expected hazard on this recording thread and no other messages.
+    pub fn probe(&self, record: impl FnOnce() -> Outcome<()>) -> Outcome<()> {
+        let probe = self.collector.begin()?;
+        record()?;
+        probe.finish()
+    }
+
     /// Loads the system's Vulkan library and creates the instance (Vulkan 1.4) with the validation
     /// layer and a messenger, requesting synchronization validation (`validate_sync` through
     /// `VK_EXT_layer_settings`, verified by [`Session::probe`]). A messenger is also chained into
@@ -196,13 +197,13 @@ impl Session {
     ///
     /// # Safety
     ///
-    /// Loading the library runs its initialisation code. The library is never freed, so every table
+    /// Loading the library runs its initialization code. The library is never freed, so every table
     /// loaded through it stays valid.
     pub unsafe fn create_instance(&mut self) -> Outcome<OwnedInstance> {
-        if std::mem::replace(&mut self.attempted, true) {
+        if mem::replace(&mut self.attempted, true) {
             return fail("this validation session already attempted instance creation");
         }
-        // SAFETY: the caller accepts the library's initialisation code running.
+        // SAFETY: the caller accepts the library's initialization code running.
         let entry = unsafe { Entry::load() }.ctx("loading the Vulkan library")?;
         // SAFETY: global enumerations with no preconditions.
         let layers = unsafe { entry.enumerate_instance_layer_properties() }

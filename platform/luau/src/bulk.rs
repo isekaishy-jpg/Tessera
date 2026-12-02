@@ -1,8 +1,9 @@
 //! Typed proof of each native layout, erased only after binding its byte operations.
-use std::marker::PhantomData;
 
-use bytemuck::Pod;
+use bytemuck::{Pod, bytes_of, bytes_of_mut, cast_slice, cast_slice_mut};
 use mlua::{Buffer, Error, Result};
+use std::io::Read;
+use std::marker::PhantomData;
 use tessera_ecs::{
     Component, ComponentId, Entity, FieldHandle, Reflect, SliceMut, SliceOrigin, SliceRef, World,
     WorldId,
@@ -23,13 +24,13 @@ pub struct Field<T> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Layout {
     /// Component identity used to check overlapping packed writes.
-    pub id: ComponentId,
+    pub(super) id: ComponentId,
     /// Bytes between starts of neighboring rows.
-    pub stride: usize,
+    pub(super) stride: usize,
     /// Bytes between the row and its selected field.
-    pub offset: usize,
+    pub(super) offset: usize,
     /// Fixed extent of the field.
-    pub width: usize,
+    pub(super) width: usize,
 }
 
 impl<T: Component + Reflect + Pod> Field<T> {
@@ -89,15 +90,12 @@ impl<T: Component + Reflect + Pod> Field<T> {
 
     /// Grant all plain bytes of caller-owned values as a VM-owned input buffer.
     pub fn detached<'a>(&self, rows: &'a [T]) -> Detached<'a> {
-        Detached(self.grant(rows.len(), Box::new(bytemuck::cast_slice::<T, u8>(rows))))
+        Detached(self.grant(rows.len(), Box::new(cast_slice::<T, u8>(rows))))
     }
 
     /// Grant all plain bytes of caller-owned values, written back after a successful call.
     pub fn detached_mut<'a>(&self, rows: &'a mut [T]) -> Detached<'a> {
-        Detached(self.grant(
-            rows.len(),
-            Box::new(bytemuck::cast_slice_mut::<T, u8>(rows)),
-        ))
+        Detached(self.grant(rows.len(), Box::new(cast_slice_mut::<T, u8>(rows))))
     }
 
     /// Bind byte access for `len` rows to this field's world and layout.
@@ -150,7 +148,7 @@ fn gather<T: Component + Pod>(
         let value = values
             .get(e)
             .ok_or_else(|| Error::runtime("missing packed component"))?;
-        let src = bytemuck::bytes_of(value);
+        let src = bytes_of(value);
         dest.copy_from_slice(&src[layout.offset..layout.offset + layout.width]);
     }
     Ok(())
@@ -160,7 +158,7 @@ fn gather<T: Component + Pod>(
 fn scatter<T: Component + Pod>(world: &mut World, rows: &[Entity], layout: Layout, bytes: &[u8]) {
     for (&e, src) in rows.iter().zip(bytes.chunks_exact(layout.width)) {
         let mut value = world.get_mut::<T>(e).expect("gather validated row");
-        let out = bytemuck::bytes_of_mut(&mut *value);
+        let out = bytes_of_mut(&mut *value);
         out[layout.offset..layout.offset + layout.width].copy_from_slice(src);
     }
 }
@@ -194,6 +192,7 @@ pub struct Detached<'a>(pub(super) Grant<'a>);
 pub(super) trait ColumnBytes {
     /// Copy into the VM without marking rows.
     fn bytes(&self) -> &[u8];
+
     /// Publish bytes from a buffer whose size was validated before running Luau.
     fn publish(&mut self, buffer: &Buffer);
 }
@@ -202,14 +201,16 @@ impl ColumnBytes for &[u8] {
     fn bytes(&self) -> &[u8] {
         self
     }
+
     fn publish(&mut self, _: &Buffer) {}
 }
+
 impl ColumnBytes for &mut [u8] {
     fn bytes(&self) -> &[u8] {
         self
     }
+
     fn publish(&mut self, buffer: &Buffer) {
-        use std::io::Read;
         buffer
             .clone()
             .cursor()
@@ -217,22 +218,25 @@ impl ColumnBytes for &mut [u8] {
             .expect("validated fixed buffer length");
     }
 }
+
 impl<T: Pod> ColumnBytes for SliceRef<'_, T> {
     fn bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(self)
+        cast_slice(self)
     }
+
     fn publish(&mut self, _: &Buffer) {}
 }
+
 impl<T: Pod> ColumnBytes for SliceMut<'_, T> {
     fn bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(self)
+        cast_slice(self)
     }
+
     fn publish(&mut self, buffer: &Buffer) {
-        use std::io::Read;
         buffer
             .clone()
             .cursor()
-            .read_exact(bytemuck::cast_slice_mut(self))
+            .read_exact(cast_slice_mut(self))
             .expect("validated fixed buffer length");
     }
 }

@@ -9,11 +9,11 @@ publish.workspace = true
 [lib]
 proc-macro = true
 
-[lints]
-workspace = true
-
 [dependencies]
 proc-macro-crate = "3"
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "3", features = ["full", "visit"] }
+
+[lints]
+workspace = true

@@ -1,5 +1,7 @@
 //! Recovery of started state transitions through the public machine and world.
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex};
 use tessera_ecs::{Res, ScheduleError, State, StateMachine, World, in_state};
 
 #[test]
@@ -49,7 +51,7 @@ fn interrupted_exit_and_initial_entry_can_be_aborted_after_reconciliation() {
                 StateMachine::<i32>::default().abort(w),
                 Err(ScheduleError::PendingEntry)
             );
-            panic!("application cancelled entry");
+            panic!("application canceled entry");
         })
         .unwrap();
     assert!(catch_unwind(AssertUnwindSafe(|| machine.transition(&mut world, 1))).is_err());
@@ -68,9 +70,9 @@ fn interrupted_exit_and_initial_entry_can_be_aborted_after_reconciliation() {
     assert!(machine.abort(&mut world).unwrap());
     assert!(in_state(3)(&world));
 }
+
 #[test]
 fn replacement_world_does_not_inherit_the_original_transition() {
-    use std::sync::{Arc, Mutex};
     let saved = Arc::new(Mutex::new(None));
     let slot = saved.clone();
     let mut machine = StateMachine::default();

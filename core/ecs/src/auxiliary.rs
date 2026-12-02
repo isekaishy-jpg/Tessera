@@ -8,6 +8,9 @@ use std::any::Any;
 #[path = "../tests/boundaries/sparse.rs"]
 mod tests;
 
+/// Membership bits in one toggle word.
+const WORD_BITS: usize = u64::BITS as usize;
+
 /// Sparse component values and their reverse mapping.
 pub(crate) struct Sparse {
     /// Dense row indexed by world slot. Vacant entries lie outside the live row range.
@@ -98,7 +101,7 @@ impl Membership<'_> {
                 Some((row, row))
             }
             Self::Toggle(bits) => {
-                (bits.get(slot / 64)? & (1 << (slot % 64)) != 0).then_some((0, slot))
+                (bits.get(slot / WORD_BITS)? & (1 << (slot % WORD_BITS)) != 0).then_some((0, slot))
             }
         }
     }
@@ -116,16 +119,25 @@ pub(crate) struct AuxBuffer<'w> {
 }
 
 impl Auxiliary {
-    /// Population and bytes occupied by values, reverse indices and packed membership.
-    pub(crate) fn population_bytes(&self, size: usize) -> (usize, usize) {
+    /// Number of members.
+    pub(crate) fn population(&self) -> usize {
         match self {
-            Self::Sparse(s) => (
-                s.slots.len(),
-                s.slots.len() * (size + size_of::<u32>()) + s.indices.len() * size_of::<u32>(),
-            ),
-            Self::Toggle(t) => (t.members, t.bits.len() * size_of::<u64>()),
+            Self::Sparse(s) => s.slots.len(),
+            Self::Toggle(t) => t.members,
         }
     }
+
+    /// Population and bytes occupied by values, reverse indices and packed membership.
+    pub(crate) fn population_bytes(&self, size: usize) -> (usize, usize) {
+        let bytes = match self {
+            Self::Sparse(s) => {
+                s.slots.len() * (size + size_of::<u32>()) + s.indices.len() * size_of::<u32>()
+            }
+            Self::Toggle(t) => t.bits.len() * size_of::<u64>(),
+        };
+        (self.population(), bytes)
+    }
+
     /// Borrow membership separately from values and row stamps.
     pub(crate) fn membership(&self) -> Membership<'_> {
         match self {
@@ -133,6 +145,7 @@ impl Auxiliary {
             Self::Toggle(t) => Membership::Toggle(&t.bits),
         }
     }
+
     /// Project immutable storage without an exclusive world borrow.
     pub(crate) fn read_buffer(&self) -> AuxBuffer<'_> {
         let (members, values) = match self {
@@ -162,7 +175,7 @@ impl Auxiliary {
                 Membership::Toggle(&t.bits),
                 t.value.write_buffer(),
                 &mut t.changes,
-                t.bits.len() * 64,
+                t.bits.len() * WORD_BITS,
             ),
         };
         changes.latest = now;
@@ -173,6 +186,7 @@ impl Auxiliary {
             stamps,
         }
     }
+
     /// Lend disjoint sparse values and stamps in table row order to parallel workers.
     pub(crate) fn sparse_writes<T: Component>(
         &mut self,
@@ -210,6 +224,7 @@ impl Auxiliary {
         ordered.sort_unstable_by_key(|entry| entry.0);
         ordered
     }
+
     /// Bind a whole table by scattering disjoint sparse values into their current table rows.
     pub(crate) fn sparse_table<T: Component>(
         &mut self,
@@ -238,6 +253,28 @@ impl Auxiliary {
             Self::Toggle(_) => None,
         }
     }
+
+    /// The world slot of every member: a sparse set's owners in packed order, or the set toggle
+    /// bits in slot order.
+    pub(crate) fn member_slots(&self) -> impl Iterator<Item = u32> + '_ {
+        let (owners, bits): (&[u32], &[u64]) = match self {
+            Self::Sparse(s) => (&s.slots, &[]),
+            Self::Toggle(t) => (&[], &t.bits),
+        };
+        let set = bits.iter().enumerate().flat_map(|(word, &bits)| {
+            let mut pending = bits;
+            std::iter::from_fn(move || {
+                if pending == 0 {
+                    return None;
+                }
+                let bit = pending.trailing_zeros();
+                pending &= pending - 1;
+                Some((word * WORD_BITS) as u32 + bit)
+            })
+        });
+        owners.iter().copied().chain(set)
+    }
+
     /// Whether this store has any live membership.
     pub(crate) fn occupied(&self) -> bool {
         match self {
@@ -265,12 +302,13 @@ impl Auxiliary {
                     .downcast_ref::<Vec<T>>()
                     .unwrap()[0]
                     .clone();
-                t.bits[row / 64] &= !(1 << (row % 64));
+                t.bits[row / WORD_BITS] &= !(1 << (row % WORD_BITS));
                 t.members -= 1;
                 Some(val)
             }
         }
     }
+
     /// Concrete value position, independent of a toggle's bit or tracking position.
     pub(crate) fn value_row(&self, entity: Entity) -> Option<usize> {
         self.row(entity).map(|row| {
@@ -281,6 +319,7 @@ impl Auxiliary {
             }
         })
     }
+
     /// Prepare a destination of the same kind. Toggle representatives are cloned before any move.
     pub(crate) fn empty(&self) -> Self {
         match self {
@@ -322,22 +361,25 @@ impl Auxiliary {
                 dst.changes.push(len, now, now, now);
             }
             (Self::Toggle(src), Self::Toggle(dst)) => {
-                if dst.bits.len() <= index / 64 {
-                    dst.bits.resize(index / 64 + 1, 0);
+                if dst.bits.len() <= index / WORD_BITS {
+                    dst.bits.resize(index / WORD_BITS + 1, 0);
                 }
-                dst.bits[index / 64] |= 1 << (index % 64);
-                src.bits[row / 64] &= !(1 << (row % 64));
+                dst.bits[index / WORD_BITS] |= 1 << (index % WORD_BITS);
+                src.bits[row / WORD_BITS] &= !(1 << (row % WORD_BITS));
                 dst.members += 1;
                 src.members -= 1;
                 dst.changes.latest = now;
-                dst.changes.written.set(index, dst.bits.len() * 64, now);
+                dst.changes
+                    .written
+                    .set(index, dst.bits.len() * WORD_BITS, now);
                 if let Some(s) = &mut dst.changes.added {
-                    s.set(index, dst.bits.len() * 64, now);
+                    s.set(index, dst.bits.len() * WORD_BITS, now);
                 }
             }
             _ => unreachable!("a registered component has one storage policy"),
         }
     }
+
     /// Borrow the typed vector, for example to stage a remapped clone of one row.
     pub(crate) fn values(&self) -> &dyn Values {
         match self {
@@ -345,6 +387,7 @@ impl Auxiliary {
             Self::Toggle(t) => t.value.as_ref(),
         }
     }
+
     /// Access the typed vector to remap or exchange values in place.
     pub(crate) fn values_mut(&mut self) -> &mut dyn Values {
         match self {
@@ -370,6 +413,7 @@ impl Auxiliary {
             }),
         }
     }
+
     /// Construct packed sparse storage for either a native type or an owned runtime record.
     pub(crate) fn sparse<T: Clone + Send + Sync + 'static>() -> Self {
         Self::Sparse(Sparse {
@@ -379,6 +423,7 @@ impl Auxiliary {
             changes: Changes::default(),
         })
     }
+
     /// Construct a component-specific store.
     pub(crate) fn new<T: Component>() -> Self {
         match T::STORAGE {
@@ -399,7 +444,7 @@ impl Auxiliary {
         match self {
             Self::Sparse(s) => Sparse::position(&s.indices, s.slots.len(), index),
             Self::Toggle(t) => {
-                (t.bits.get(index / 64)? & (1 << (index % 64)) != 0).then_some(index)
+                (t.bits.get(index / WORD_BITS)? & (1 << (index % WORD_BITS)) != 0).then_some(index)
             }
         }
     }
@@ -437,7 +482,7 @@ impl Auxiliary {
         let row = self.row(entity)?;
         let (values, pos, changes, len) = match self {
             Self::Sparse(s) => (&mut s.values, row, &mut s.changes, s.slots.len()),
-            Self::Toggle(t) => (&mut t.value, 0, &mut t.changes, t.bits.len() * 64),
+            Self::Toggle(t) => (&mut t.value, 0, &mut t.changes, t.bits.len() * WORD_BITS),
         };
         let value = (values.as_mut() as &mut dyn Any)
             .downcast_mut::<Vec<T>>()?
@@ -464,16 +509,16 @@ impl Auxiliary {
                 s.push_slot(entity.index);
             }
             Self::Toggle(t) => {
-                if t.bits.len() <= index / 64 {
-                    t.bits.resize(index / 64 + 1, 0);
+                if t.bits.len() <= index / WORD_BITS {
+                    t.bits.resize(index / WORD_BITS + 1, 0);
                 }
                 let values = (t.value.as_mut() as &mut dyn Any)
                     .downcast_mut::<Vec<T>>()
                     .unwrap();
-                let word = index / 64;
-                let mask = 1 << (index % 64);
+                let word = index / WORD_BITS;
+                let mask = 1 << (index % WORD_BITS);
                 t.changes.latest = now;
-                t.changes.written.set(index, t.bits.len() * 64, now);
+                t.changes.written.set(index, t.bits.len() * WORD_BITS, now);
                 if t.bits[word] & mask != 0 {
                     return Some(std::mem::replace(&mut values[0], value));
                 }
@@ -483,7 +528,7 @@ impl Auxiliary {
                 t.bits[word] |= mask;
                 t.members += 1;
                 if let Some(s) = &mut t.changes.added {
-                    s.set(index, t.bits.len() * 64, now);
+                    s.set(index, t.bits.len() * WORD_BITS, now);
                 }
             }
         }
@@ -510,17 +555,17 @@ impl Auxiliary {
                 s.push_slot(entity.index);
             }
             Self::Toggle(t) => {
-                if t.bits.len() <= index / 64 {
-                    t.bits.resize(index / 64 + 1, 0);
+                if t.bits.len() <= index / WORD_BITS {
+                    t.bits.resize(index / WORD_BITS + 1, 0);
                 }
                 // A captured toggle already has an installed representative.
                 drop(value);
-                t.bits[index / 64] |= 1 << (index % 64);
+                t.bits[index / WORD_BITS] |= 1 << (index % WORD_BITS);
                 t.members += 1;
                 t.changes.latest = now;
-                t.changes.written.set(index, t.bits.len() * 64, now);
+                t.changes.written.set(index, t.bits.len() * WORD_BITS, now);
                 if let Some(s) = &mut t.changes.added {
-                    s.set(index, t.bits.len() * 64, added);
+                    s.set(index, t.bits.len() * WORD_BITS, added);
                 }
             }
         }
@@ -550,7 +595,7 @@ impl Auxiliary {
                 }
             }
             Self::Toggle(t) => {
-                t.bits[row / 64] &= !(1 << (row % 64));
+                t.bits[row / WORD_BITS] &= !(1 << (row % WORD_BITS));
                 t.members -= 1;
                 None
             }

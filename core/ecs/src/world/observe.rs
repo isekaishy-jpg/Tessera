@@ -1,6 +1,7 @@
 //! Reentrant component observation after structural publication.
 
 use super::World;
+use super::relation::Notices;
 use crate::{Component, Entity};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -21,6 +22,7 @@ pub enum On {
 
 /// A callback cannot retain a borrowed component across another structural operation.
 type Observer = Arc<dyn Fn(&mut World, Entity) + Send + Sync>;
+
 /// Pending event captures the kind and descriptor at the point of publication.
 type Notice = (usize, On, Entity);
 
@@ -117,11 +119,7 @@ impl World {
     }
 
     /// Deliver initial memberships and coalesced resident changes after graph installation.
-    pub(super) fn publish_import(
-        &mut self,
-        entities: &[Entity],
-        changes: super::relation::Notices,
-    ) {
+    pub(super) fn publish_import(&mut self, entities: &[Entity], changes: Notices) {
         let mut batch = Batch::new();
         if self.observers.watches(On::Add) {
             for &e in entities {
@@ -175,7 +173,7 @@ impl World {
             self.observers.nested.extend(batch);
             return;
         }
-        // A cancelled dispatch may have left entries with a moved world. None of them belong
+        // A canceled dispatch may have left entries with a moved world. None of them belong
         // to this operation. The guard marks them invalid even when that world is unreachable.
         self.observers.nested.clear();
         shared.store(true, Ordering::Release);

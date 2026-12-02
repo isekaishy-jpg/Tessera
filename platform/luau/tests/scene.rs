@@ -1,6 +1,8 @@
 //! Exercise the public sandbox API against live worlds and persisted runtime declarations.
+
+use std::time::Duration;
 use tessera_ecs::{Value, World};
-use tessera_luau::{Execution, Script, ScriptLimits};
+use tessera_luau::{Error, Execution, Script, ScriptLimits};
 
 /// Module used by each isolated VM in this suite.
 const SOURCE: &str = include_str!("scene.luau");
@@ -95,7 +97,7 @@ fn module_evaluation_times_out_and_memory_exhaustion_allows_vm_reuse() {
             "local n=0 for i=1,100000000 do n+=i end return {n}",
             mode,
             ScriptLimits {
-                timeout: std::time::Duration::from_millis(20),
+                timeout: Duration::from_millis(20),
                 ..Default::default()
             },
         )
@@ -107,17 +109,14 @@ fn module_evaluation_times_out_and_memory_exhaustion_allows_vm_reuse() {
             mode,
             ScriptLimits {
                 memory_bytes: 1 << 20,
-                timeout: std::time::Duration::from_secs(2),
+                timeout: Duration::from_secs(2),
             },
         )
         .unwrap();
         let mut w = World::new();
         let mut scene = script.scene(&w, &[]).unwrap();
         let error = script.call("memory", &mut w, &mut scene).unwrap_err();
-        assert!(
-            matches!(error, tessera_luau::Error::MemoryError(_)),
-            "{error}"
-        );
+        assert!(matches!(error, Error::MemoryError(_)), "{error}");
         script.call("empty", &mut w, &mut scene).unwrap();
     }
 }

@@ -1,9 +1,13 @@
 //! Derive-time field obligations and identifiers for generated bindings.
+
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
 use std::collections::HashSet;
+use syn::punctuated::Punctuated;
+use syn::visit::{self, Visit};
 use syn::{
-    Data, DeriveInput, GenericArgument, GenericParam, Generics, PathArguments, Type, parse_quote,
+    Data, DeriveInput, GenericArgument, GenericParam, Generics, LitStr, PathArguments, Token, Type,
+    TypePath, WhereClause, WherePredicate, parse_quote,
 };
 
 /// Private binding prefix disjoint from the input's complete generic namespace.
@@ -75,13 +79,13 @@ struct Projection<'a> {
     found: bool,
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Projection<'_> {
-    fn visit_type_path(&mut self, path: &'ast syn::TypePath) {
+impl<'ast> Visit<'ast> for Projection<'_> {
+    fn visit_type_path(&mut self, path: &'ast TypePath) {
         self.found |= path.qself.is_some()
             || (path.path.segments.len() > 1
                 && self.parameters.contains(&path.path.segments[0].ident));
         if !self.found {
-            syn::visit::visit_type_path(self, path);
+            visit::visit_type_path(self, path);
         }
     }
 }
@@ -102,10 +106,10 @@ struct ContainerBounds<'a> {
     /// Resolved crate exporting Reflect.
     root: &'a TokenStream,
     /// Predicates collected for the generated implementation.
-    clause: &'a mut syn::WhereClause,
+    clause: &'a mut WhereClause,
 }
 
-impl<'ast> syn::visit::Visit<'ast> for ContainerBounds<'_> {
+impl<'ast> Visit<'ast> for ContainerBounds<'_> {
     fn visit_type(&mut self, ty: &'ast Type) {
         let tokens = ty.to_token_stream();
         let root = self.root;
@@ -148,7 +152,7 @@ impl<'ast> syn::visit::Visit<'ast> for ContainerBounds<'_> {
                 }
             }
         }
-        syn::visit::visit_type(self, ty);
+        visit::visit_type(self, ty);
     }
 }
 
@@ -156,7 +160,7 @@ impl<'ast> syn::visit::Visit<'ast> for ContainerBounds<'_> {
 pub(super) fn add_bounds(
     input: &mut DeriveInput,
     root: &TokenStream,
-    explicit: Option<&syn::LitStr>,
+    explicit: Option<&LitStr>,
 ) -> syn::Result<()> {
     let params: HashSet<_> = input
         .generics
@@ -190,9 +194,8 @@ pub(super) fn add_bounds(
         .predicates
         .push(parse_quote!(Self: ::core::marker::Send + ::core::marker::Sync + 'static));
     if let Some(explicit) = explicit {
-        let predicates = explicit.parse_with(
-            syn::punctuated::Punctuated::<syn::WherePredicate, syn::Token![,]>::parse_terminated,
-        )?;
+        let predicates =
+            explicit.parse_with(Punctuated::<WherePredicate, Token![,]>::parse_terminated)?;
         bounds.predicates.extend(predicates);
         return Ok(());
     }
@@ -209,7 +212,7 @@ pub(super) fn add_bounds(
             parameters: &params,
             found: false,
         };
-        syn::visit::Visit::visit_type(&mut projection, ty);
+        projection.visit_type(ty);
         if !recursive
             && (plain
                 || projection.found
@@ -225,7 +228,7 @@ pub(super) fn add_bounds(
                 root,
                 clause: bounds,
             };
-            syn::visit::Visit::visit_type(&mut visitor, ty);
+            visitor.visit_type(ty);
         }
     }
     Ok(())

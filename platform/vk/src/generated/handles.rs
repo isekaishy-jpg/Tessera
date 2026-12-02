@@ -58,7 +58,7 @@ impl core::fmt::Debug for Instance {
 }
 
 // SAFETY: an opaque token the bindings never dereference; Vulkan lets a handle move between
-// threads, and every command that uses it is `unsafe`, with the external synchronisation its
+// threads, and every command that uses it is `unsafe`, with the external synchronization its
 // valid usage requires.
 unsafe impl Send for Instance {}
 
@@ -121,7 +121,7 @@ impl core::fmt::Debug for PhysicalDevice {
 }
 
 // SAFETY: an opaque token the bindings never dereference; Vulkan lets a handle move between
-// threads, and every command that uses it is `unsafe`, with the external synchronisation its
+// threads, and every command that uses it is `unsafe`, with the external synchronization its
 // valid usage requires.
 unsafe impl Send for PhysicalDevice {}
 
@@ -184,7 +184,7 @@ impl core::fmt::Debug for Device {
 }
 
 // SAFETY: an opaque token the bindings never dereference; Vulkan lets a handle move between
-// threads, and every command that uses it is `unsafe`, with the external synchronisation its
+// threads, and every command that uses it is `unsafe`, with the external synchronization its
 // valid usage requires.
 unsafe impl Send for Device {}
 
@@ -247,7 +247,7 @@ impl core::fmt::Debug for Queue {
 }
 
 // SAFETY: an opaque token the bindings never dereference; Vulkan lets a handle move between
-// threads, and every command that uses it is `unsafe`, with the external synchronisation its
+// threads, and every command that uses it is `unsafe`, with the external synchronization its
 // valid usage requires.
 unsafe impl Send for Queue {}
 
@@ -310,7 +310,7 @@ impl core::fmt::Debug for CommandBuffer {
 }
 
 // SAFETY: an opaque token the bindings never dereference; Vulkan lets a handle move between
-// threads, and every command that uses it is `unsafe`, with the external synchronisation its
+// threads, and every command that uses it is `unsafe`, with the external synchronization its
 // valid usage requires.
 unsafe impl Send for CommandBuffer {}
 
@@ -2825,7 +2825,7 @@ impl core::fmt::Debug for ExternalComputeQueueNV {
 }
 
 // SAFETY: an opaque token the bindings never dereference; Vulkan lets a handle move between
-// threads, and every command that uses it is `unsafe`, with the external synchronisation its
+// threads, and every command that uses it is `unsafe`, with the external synchronization its
 // valid usage requires.
 unsafe impl Send for ExternalComputeQueueNV {}
 

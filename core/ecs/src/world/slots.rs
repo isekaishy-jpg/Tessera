@@ -1,9 +1,31 @@
 //! Compact entity directory. Uncommon table IDs and long-lived recycled slots keep full width.
 
 use super::Live;
-use crate::Entity;
+use crate::entity::WorldId;
+use crate::identity::Identities;
 use crate::table::Location;
+use crate::{Entity, Uid};
 use rustc_hash::FxHashMap;
+
+#[cfg(test)]
+#[path = "../../tests/boundaries/slots.rs"]
+mod tests;
+
+/// Low bits reserved for the common table index.
+const TABLE_BITS: u32 = 20;
+
+/// Mask for extracting the table from a packed tag.
+const TABLE_MASK: u32 = (1 << TABLE_BITS) - 1;
+
+/// First generation that needs the full-width entry: the packed tag's high bits hold only lower
+/// generations, and the all-ones values are the sentinels below.
+const PACKED_GENERATIONS: u32 = u32::MAX >> TABLE_BITS;
+
+/// This slot uses its full-width secondary entry.
+const EXTENDED: u32 = u32::MAX - 1;
+
+/// No live entity owns this slot.
+const VACANT: u32 = u32::MAX;
 
 /// Shared identity directories which stay pinned while values in distinct families are lent.
 #[derive(Clone, Copy)]
@@ -11,16 +33,32 @@ pub(in crate::world) struct IdView<'w> {
     /// Live physical locations.
     pub(in crate::world) slots: &'w Slots,
     /// Origin of all local runtime handles.
-    pub(in crate::world) id: crate::entity::WorldId,
+    pub(in crate::world) id: WorldId,
     /// Candidate slot for a stable identity.
-    pub(in crate::world) identities: &'w crate::identity::Identities,
+    pub(in crate::world) identities: &'w Identities,
     /// Exact stable identity currently occupying each slot.
-    pub(in crate::world) uids: &'w [Option<crate::Uid>],
+    pub(in crate::world) uids: &'w [Option<Uid>],
 }
+
+/// Build an [`IdView`] from a world's identity fields only, so callers may lend its other
+/// fields mutably at the same time.
+macro_rules! id_view {
+    ($world:expr) => {
+        $crate::world::slots::IdView {
+            slots: &$world.slots,
+            id: $world.id,
+            identities: &$world.identities,
+            uids: &$world.uids,
+        }
+    };
+}
+
+pub(in crate::world) use id_view;
+
 impl IdView<'_> {
     /// Resolve stable identity against the current occupant and its physical row.
     #[inline]
-    pub(in crate::world) fn resolve(self, uid: crate::Uid) -> Option<(Entity, Location)> {
+    pub(in crate::world) fn resolve(self, uid: Uid) -> Option<(Entity, Location)> {
         let index = self.identities.resolve(uid, self.uids)?;
         let live = self.slots.get(index)?;
         Some((
@@ -33,19 +71,6 @@ impl IdView<'_> {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/boundaries/slots.rs"]
-mod tests;
-
-/// Low bits reserved for the common table index.
-const TABLE_BITS: u32 = 20;
-/// Mask for extracting the table from a packed tag.
-const TABLE_MASK: u32 = (1 << TABLE_BITS) - 1;
-/// This slot uses its full-width secondary entry.
-const EXTENDED: u32 = u32::MAX - 1;
-/// No live entity owns this slot.
-const VACANT: u32 = u32::MAX;
 
 /// Packed directory entry addressed directly by entity index.
 #[derive(Clone, Copy)]
@@ -90,7 +115,7 @@ impl Slots {
     /// Publish, relocate or reuse an entity slot. Skipped reservations remain vacant.
     #[inline]
     pub(super) fn set(&mut self, entity: Entity, location: Location) {
-        let compact = entity.generation < (u32::MAX >> TABLE_BITS) && location.table <= TABLE_MASK;
+        let compact = entity.generation < PACKED_GENERATIONS && location.table <= TABLE_MASK;
         let tag = if compact {
             (entity.generation << TABLE_BITS) | location.table
         } else {

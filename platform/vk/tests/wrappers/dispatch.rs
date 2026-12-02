@@ -7,7 +7,9 @@ use super::{
 };
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_void};
-use tessera_vk::{Device, Entry, Instance, vk};
+use core::ptr;
+use tessera_vk::vk;
+use tessera_vk::{Device, Entry, Instance, Result};
 
 thread_local! {
     /// Whether [`device_proc`] exports the core `vkCmdPipelineBarrier2` spelling.
@@ -120,7 +122,7 @@ fn pointers(names: &[&CStr]) -> Vec<*const c_char> {
 }
 
 /// An instance requesting `target` with the given instance extensions, through the mock loader.
-fn instance_for(target: u32, extensions: &[&CStr]) -> tessera_vk::Result<Instance> {
+fn instance_for(target: u32, extensions: &[&CStr]) -> Result<Instance> {
     let app = vk::ApplicationInfo::default().api_version(target);
     let names = pointers(extensions);
     let info = vk::InstanceCreateInfo::default()
@@ -132,11 +134,7 @@ fn instance_for(target: u32, extensions: &[&CStr]) -> tessera_vk::Result<Instanc
 }
 
 /// A device on a physical device reporting `version`, with the given device extensions.
-fn device_on(
-    instance: &Instance,
-    version: u32,
-    extensions: &[&CStr],
-) -> tessera_vk::Result<Device> {
+fn device_on(instance: &Instance, version: u32, extensions: &[&CStr]) -> Result<Device> {
     DEVICE_VERSION.set(version);
     let names = pointers(extensions);
     let info = vk::DeviceCreateInfo::default().enabled_extension_names(&names);
@@ -190,7 +188,7 @@ fn promoted_device_names_follow_the_effective_version_and_enabled_extensions() {
         let mut route = None;
         if let Some(command) = device.table().cmd_pipeline_barrier2 {
             // SAFETY: both mock barrier commands only record their own identifier.
-            unsafe { command(vk::CommandBuffer::null(), core::ptr::null()) };
+            unsafe { command(vk::CommandBuffer::null(), ptr::null()) };
             route = seen().last().copied();
         }
         assert_eq!(route, expected, "target {target:#x}, device {physical:#x}");

@@ -1,4 +1,5 @@
 //! Apply target-deletion policy through an explicit worklist, including ownership cycles.
+
 use super::{Cleanup, Entity, Notices, World};
 use crate::auxiliary::Auxiliary;
 use crate::world::{Batch, Detached};
@@ -136,7 +137,7 @@ impl World {
             }
         }
 
-        // Capture all affected forward owners before the first journalled structural edit.
+        // Capture all affected forward owners before the first journaled structural edit.
         let mut seen = FxHashSet::default();
         let mut survivors = SmallVec::new();
         // A single target's reverse index already contains each source once per kind.

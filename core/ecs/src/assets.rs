@@ -1,4 +1,5 @@
 //! Typed asset ownership shared between worlds. World files store the asset's path.
+
 use crate::Component;
 use crate::reflect::{Decoder, Encoder, Kind, Reflect, Result, SchemaBuilder, Value, error};
 use std::collections::HashMap;
@@ -7,7 +8,7 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 /// Paths owned by live asset slots in one registry.
 type Directory<A> = Mutex<HashMap<Arc<str>, Weak<Slot<A>>>>;
 
-/// A shared catalogue. Insert a clone as a resource in each world that decodes these handles.
+/// A shared catalog. Insert a clone as a resource in each world that decodes these handles.
 pub struct Assets<A>(Arc<Directory<A>>);
 
 impl<A> Default for Assets<A> {
@@ -15,11 +16,13 @@ impl<A> Default for Assets<A> {
         Self(Arc::default())
     }
 }
+
 impl<A> Clone for Assets<A> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
+
 impl<A> Assets<A> {
     /// Find the existing strong slot or create an unloaded slot for this exact path.
     pub fn get(&self, path: &str) -> Handle<A> {
@@ -64,6 +67,7 @@ struct Slot<A> {
     /// Readers may hold an earlier loaded revision across replacement.
     value: RwLock<Option<Arc<A>>>,
 }
+
 impl<A> Drop for Slot<A> {
     fn drop(&mut self) {
         if let Some(owner) = self.owner.upgrade() {
@@ -80,24 +84,29 @@ impl<A> Drop for Slot<A> {
 
 /// Strong reference to one typed asset slot. Clones keep its payload alive.
 pub struct Handle<A>(Arc<Slot<A>>);
+
 impl<A> Clone for Handle<A> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
+
 impl<A> Handle<A> {
     /// Stable path saved for this reference.
     pub fn path(&self) -> &str {
         &self.0.path
     }
+
     /// Borrow the current payload through an independently owned revision.
     pub fn value(&self) -> Option<Arc<A>> {
         self.0.value.read().unwrap().clone()
     }
+
     /// Publish a loaded revision and return the previous payload, if any.
     pub fn replace(&self, value: A) -> Option<Arc<A>> {
         self.0.value.write().unwrap().replace(Arc::new(value))
     }
+
     /// Retain the path without retaining the payload.
     pub fn downgrade(&self) -> WeakHandle<A> {
         WeakHandle {
@@ -117,6 +126,7 @@ pub struct WeakHandle<A> {
     /// Direct access while the original slot is live.
     slot: Weak<Slot<A>>,
 }
+
 impl<A> Clone for WeakHandle<A> {
     fn clone(&self) -> Self {
         Self {
@@ -126,11 +136,13 @@ impl<A> Clone for WeakHandle<A> {
         }
     }
 }
+
 impl<A> WeakHandle<A> {
     /// Stable path saved even while the asset is unloaded.
     pub fn path(&self) -> &str {
         &self.path
     }
+
     /// Acquire a strong handle only if the slot is already live.
     pub fn upgrade(&self) -> Option<Handle<A>> {
         self.slot
@@ -151,15 +163,18 @@ impl<A> WeakHandle<A> {
 macro_rules! asset_component {
     ($handle:ident, $lookup:ident) => {
         impl<A: Send + Sync + 'static> Component for $handle<A> {}
+
         impl<A: Send + Sync + 'static> Reflect for $handle<A> {
             fn describe(_: &mut SchemaBuilder) -> Kind {
                 Kind::String
             }
+
             fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
                 out.count(self.path().len())?;
                 out.raw(self.path().as_bytes());
                 Ok(())
             }
+
             fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
                 let path = input.string()?;
                 let assets = input.resource::<Assets<A>>().ok_or_else(|| {
@@ -170,11 +185,13 @@ macro_rules! asset_component {
                 })?;
                 Ok(assets.$lookup(path))
             }
+
             fn leaf(&self) -> Option<Value<'_>> {
                 Some(Value::String(self.path()))
             }
         }
     };
 }
+
 asset_component!(Handle, get);
 asset_component!(WeakHandle, weak);

@@ -4,7 +4,7 @@
 //!
 //! It compiles its Slang shaders with the SDK's `slangc`, creates a Vulkan 1.4 instance and
 //! device, records a known hazard and requires the layer to report it, checks `TIMEOUT` and
-//! `NOT_READY` on an unsignalled fence, stages a device-local vertex buffer through
+//! `NOT_READY` on an unsignaled fence, stages a device-local vertex buffer through
 //! `vkMapMemory2`, builds a pipeline with `VK_KHR_pipeline_binary` capture and rebuilds it from
 //! the binaries' bytes, renders a triangle offscreen with the rebuilt pipeline and checks two
 //! read-back pixels. Each check prints `ok <step>`; the last line is the message count. It exits
@@ -13,11 +13,13 @@
 use std::process::ExitCode;
 use tessera_vk_smoke::failure::{Outcome, fail};
 use tessera_vk_smoke::frame::Frame;
+use tessera_vk_smoke::gpu;
 use tessera_vk_smoke::owned::{OwnedDevice, OwnedInstance};
 use tessera_vk_smoke::pipeline::Recipe;
 use tessera_vk_smoke::shader::{self, Shaders};
-use tessera_vk_smoke::{gpu, validation::Session};
+use tessera_vk_smoke::validation::Session;
 
+/// Runs every step, then fails when a step failed or validation reported a message.
 fn main() -> ExitCode {
     let mut validation = Session::default();
     let result = run(&mut validation);
@@ -51,7 +53,7 @@ fn run(validation: &mut Session) -> Outcome<()> {
 fn steps(validation: &mut Session) -> Outcome<()> {
     let shaders = shader::compile()?;
     ok("shader compiled");
-    // SAFETY: loading the system's Vulkan library runs its initialisation code, which this
+    // SAFETY: loading the system's Vulkan library runs its initialization code, which this
     // program accepts.
     let instance = unsafe { validation.create_instance() }?;
     ok("instance with validation");

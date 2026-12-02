@@ -7,7 +7,10 @@ use crate::auxiliary::{Auxiliary, Membership};
 use crate::column::Changes;
 use crate::family::Entry;
 use crate::shared::{Data, Interned, Pool};
-use crate::{Component, Entity, Shared, TableData, Tick};
+use crate::table::Location;
+use crate::world::slots::{IdView, id_view};
+use crate::{Component, Entity, Shared, Storage, TableData, Tick};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -38,7 +41,7 @@ pub struct Bindings<'w, 'r> {
     /// Shared value keys in the table.
     keys: &'w [(usize, usize)],
     /// World-local shared pools.
-    shared: &'w HashMap<usize, Box<dyn Interned>>,
+    shared: &'w FxHashMap<usize, Box<dyn Interned>>,
     /// Table aggregates.
     data: &'w HashMap<TypeId, Box<dyn Data>>,
     /// Live rows in table order.
@@ -52,7 +55,7 @@ pub struct Bindings<'w, 'r> {
     /// Current change tick.
     now: Tick,
     /// Pinned identities for cross-table projections.
-    pub(super) ids: crate::world::slots::IdView<'w>,
+    pub(super) ids: IdView<'w>,
 }
 
 impl<'w, 'r> Bindings<'w, 'r> {
@@ -129,12 +132,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 whole_slice: false,
                 candidates,
                 now: world.tick,
-                ids: crate::world::slots::IdView {
-                    slots: &world.slots,
-                    id: world.id,
-                    identities: &world.identities,
-                    uids: &world.uids,
-                },
+                ids: id_view!(world),
             },
             rows,
         )
@@ -166,7 +164,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
         &self,
         id: usize,
         e: Entity,
-        loc: crate::table::Location,
+        loc: Location,
     ) -> Option<&'w T> {
         match self.leases.iter().find(|(key, _)| *key == id)?.1.as_ref()? {
             Lease::Read(f) | Lease::Remote(f) => f
@@ -213,7 +211,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
             }
             Some(Lease::WriteAux(store))
                 if let Some(rows) = self.candidates
-                    && T::STORAGE == crate::Storage::Sparse =>
+                    && T::STORAGE == Storage::Sparse =>
             {
                 // Scan physical sparse storage only when it costs at most one table scan.
                 if matches!(rows, Rows::All)
@@ -276,7 +274,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
 
 /// Resolve an interned shared key in a pinned table signature.
 pub(super) fn shared_value<'w, T: Clone + Eq + Hash + Send + Sync + 'static>(
-    shared: &'w HashMap<usize, Box<dyn Interned>>,
+    shared: &'w FxHashMap<usize, Box<dyn Interned>>,
     keys: &[(usize, usize)],
     id: usize,
 ) -> Option<&'w Shared<T>> {

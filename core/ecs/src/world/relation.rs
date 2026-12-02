@@ -1,24 +1,34 @@
 //! Directed edges, reverse indices and graph publication.
-use super::{On, World};
+
+use super::{Batch, On, World};
 use crate::column::Owned;
-use crate::{Buffer, Component, Entity, EntityRemapper, Storage, StorageError, Uid};
+use crate::{
+    Buffer, Component, Entity, EntityRemapper, Prefab, Shared, Storage, StorageError, Uid,
+};
+use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 use std::any::TypeId;
 use std::marker::PhantomData;
+use std::ops::Deref;
 
 mod cascade;
 mod index;
 mod journal;
-pub use cascade::{CascadeLevel, CascadeLevels};
 mod lifecycle;
 mod movement;
 mod name;
 pub(in crate::world) mod prefab;
 mod propagate;
 mod sections;
+
+pub use cascade::{CascadeLevel, CascadeLevels};
 pub(super) use index::Graph;
 pub(super) use movement::GraphMove;
-pub(super) use name::Names;
+pub(super) use name::{NAME_SEPARATOR, Names};
 pub use prefab::Related;
+
+/// Targets a source keeps inline before its edge list spills to the heap.
+const INLINE_TARGETS: usize = 3;
 
 /// Policy applied to surviving sources when their target disappears.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,30 +46,38 @@ pub trait Relation: Send + Sync + 'static {
     fn stable_name() -> &'static str {
         std::any::type_name::<Self>()
     }
+
     /// A source has at most one target, stored in a dense column.
     const EXCLUSIVE: bool = false;
+
     /// Every edge has a matching reverse edge of the same kind.
     const SYMMETRIC: bool = false;
+
     /// Consequence for a source losing its target to destruction.
     const CLEANUP: Cleanup = Cleanup::Remove;
 }
 
 /// The exclusive owning hierarchy edge from child to parent.
 pub enum ChildOf {}
+
 impl Relation for ChildOf {
     fn stable_name() -> &'static str {
         "tessera.ChildOf"
     }
+
     const EXCLUSIVE: bool = true;
+
     const CLEANUP: Cleanup = Cleanup::DespawnSource;
 }
 
 /// An exclusive edge from an instance or prefab variant to its definition.
 pub enum InstanceOf {}
+
 impl Relation for InstanceOf {
     fn stable_name() -> &'static str {
         "tessera.InstanceOf"
     }
+
     const EXCLUSIVE: bool = true;
 }
 
@@ -70,22 +88,27 @@ pub struct Target<R> {
     /// Relationship type without an owned marker.
     marker: PhantomData<fn() -> R>,
 }
+
 impl<R> Copy for Target<R> {}
+
 impl<R> Clone for Target<R> {
     fn clone(&self) -> Self {
         *self
     }
 }
+
 impl<R> Target<R> {
     /// Stable identity of the target.
     pub fn uid(&self) -> Uid {
         self.uid
     }
+
     /// Resolve in a world which currently contains the target.
     pub fn resolve(&self, world: &World) -> Option<Entity> {
         world.resolve(self.uid)
     }
 }
+
 impl<R: Relation> Component for Target<R> {
     const MANAGED: bool = true;
 }
@@ -93,10 +116,11 @@ impl<R: Relation> Component for Target<R> {
 /// Authoritative forward list for a many-to-many kind. Its order may change on unlink.
 pub struct Targets<R> {
     /// Public inspection is shared; structural writes go through World.
-    values: Buffer<Entity, 3>,
+    values: Buffer<Entity, INLINE_TARGETS>,
     /// Relationship type.
     marker: PhantomData<fn() -> R>,
 }
+
 impl<R> Clone for Targets<R> {
     fn clone(&self) -> Self {
         Self {
@@ -105,15 +129,20 @@ impl<R> Clone for Targets<R> {
         }
     }
 }
-impl<R> std::ops::Deref for Targets<R> {
+
+impl<R> Deref for Targets<R> {
     type Target = [Entity];
+
     fn deref(&self) -> &[Entity] {
         &self.values
     }
 }
+
 impl<R: Relation> Component for Targets<R> {
     const STORAGE: Storage = Storage::Sparse;
+
     const MANAGED: bool = true;
+
     const REMAP: Option<EntityRemapper<Self>> = Some(|list, map| {
         for e in &mut list.values {
             *e = map(*e);
@@ -135,9 +164,9 @@ pub(super) struct Notices {
 #[derive(Default)]
 struct ResidentChanges {
     /// Endpoints already present before the imported rows were activated.
-    owners: rustc_hash::FxHashSet<Entity>,
+    owners: FxHashSet<Entity>,
     /// Original value and initial event kind are retained on the first change only.
-    seen: rustc_hash::FxHashSet<(usize, Entity)>,
+    seen: FxHashSet<(usize, Entity)>,
 }
 
 impl Notices {
@@ -177,8 +206,9 @@ impl Notices {
             self.items.push((id, event, e, prior));
         }
     }
+
     /// Finish hook and observer bookkeeping without dispatching observers inside a compound edit.
-    pub(super) fn publish(self, w: &mut World, batch: &mut super::Batch) {
+    pub(super) fn publish(self, w: &mut World, batch: &mut Batch) {
         for (id, event, e, old) in self.items {
             if event == On::Remove
                 && let Some(log) = w.removed.get_mut(&id)
@@ -208,15 +238,18 @@ struct Ops {
     exclusive: bool,
     /// Both directed memberships must agree after publication.
     symmetric: bool,
+    /// Edits must keep the ancestry chain cycle-free ([`cascade::acyclic`]).
+    acyclic: bool,
     /// Deletion behavior.
     cleanup: Cleanup,
     /// Copy outgoing endpoints for one source before changing its row.
-    outgoing: fn(&World, Entity, &mut smallvec::SmallVec<[Entity; 3]>),
+    outgoing: fn(&World, Entity, &mut SmallVec<[Entity; INLINE_TARGETS]>),
     /// Remove all retiring targets from one surviving source.
     strip_retired: fn(&mut World, Entity, &lifecycle::Cut, &mut Notices),
     /// Strip an outgoing edge whose old reverse index lives in another world.
     strip: fn(&mut World, Entity, Entity, &mut Notices),
 }
+
 impl Ops {
     /// Bind one set of marker-specialized operations.
     fn of<R: Relation>() -> Self {
@@ -226,8 +259,9 @@ impl Ops {
             prefab: TypeId::of::<R>() == TypeId::of::<InstanceOf>(),
             install: World::relation_kind::<R>,
             exclusive: R::EXCLUSIVE,
-            cleanup: R::CLEANUP,
             symmetric: R::SYMMETRIC,
+            acyclic: cascade::acyclic::<R>(),
+            cleanup: R::CLEANUP,
             outgoing: |w, e, list| list.extend(w.targets::<R>(e)),
             strip_retired: World::strip_retired::<R>,
             strip: World::strip_edge::<R>,
@@ -244,6 +278,7 @@ impl World {
             self.get::<Targets<R>>(source)?.first().copied()
         }
     }
+
     /// Iterate the live source's forward endpoints.
     pub fn targets<R: Relation>(&self, source: Entity) -> impl Iterator<Item = Entity> + '_ {
         let one = if R::EXCLUSIVE {
@@ -259,6 +294,7 @@ impl World {
         one.into_iter()
             .chain(many.into_iter().flat_map(|v| v.iter().copied()))
     }
+
     /// Borrow incoming sources. Missing, stale and foreign targets have no incoming edges.
     pub fn related_to<R: Relation>(&self, target: Entity) -> Related<'_> {
         let k = if self.contains(target) {
@@ -268,6 +304,7 @@ impl World {
         };
         self.incoming(k, target)
     }
+
     /// Add a relationship, replacing any previous exclusive target. Duplicate edges return false.
     pub fn relate<R: Relation>(
         &mut self,
@@ -279,9 +316,7 @@ impl World {
                 return Err(StorageError::MissingEntity(e));
             }
         }
-        if TypeId::of::<R>() == TypeId::of::<InstanceOf>()
-            && self.get::<crate::Prefab>(target).is_none()
-        {
+        if TypeId::of::<R>() == TypeId::of::<InstanceOf>() && self.get::<Prefab>(target).is_none() {
             return Err(StorageError::ExpectedPrefab(target));
         }
         if self.targets::<R>(source).any(|e| e == target) {
@@ -311,11 +346,12 @@ impl World {
         if R::SYMMETRIC && source != target {
             self.link_one::<R>(k, target, source, &mut notices);
         }
-        let mut batch = super::Batch::new();
+        let mut batch = Batch::new();
         notices.publish(self, &mut batch);
         self.dispatch(batch);
         Ok(true)
     }
+
     /// Remove a relationship and its symmetric counterpart. A missing edge returns false.
     pub fn unrelate<R: Relation>(
         &mut self,
@@ -347,11 +383,12 @@ impl World {
         if R::SYMMETRIC && source != target {
             self.unlink_one::<R>(k, target, source, &mut notices);
         }
-        let mut batch = super::Batch::new();
+        let mut batch = Batch::new();
         notices.publish(self, &mut batch);
         self.dispatch(batch);
         Ok(true)
     }
+
     /// Capture reciprocal owners, including both partners displaced by an exclusive link.
     fn capture_relation<R: Relation>(
         &mut self,
@@ -403,6 +440,63 @@ impl World {
             }
         }
     }
+
+    /// Add `Target<R>`, and an instance's base key, to the tables of new exclusive sources, so
+    /// [`World::import_spawned`] writes their edges without migrating the rows. `target` gives a
+    /// target ordinal's final UID, or `None` for an edge that stays deferred.
+    pub(in crate::world) fn fold_spawned<R: Relation>(
+        &mut self,
+        tables: &mut [u32],
+        edges: &[(u32, u32)],
+        target: &dyn Fn(&World, u32) -> Option<Uid>,
+    ) {
+        debug_assert!(R::EXCLUSIVE && !R::SYMMETRIC);
+        if edges.is_empty() {
+            return;
+        }
+        let k = self.relation_kind::<R>();
+        let id = self.prepare::<Target<R>>().expect("dense relation");
+        let instance = self.graph.kinds[k].ops.prefab;
+        for &(source, t) in edges {
+            let Some(uid) = target(self, t) else {
+                continue;
+            };
+            let source = source as usize;
+            let mut table = self.tables.edge(tables[source], id, self.tick);
+            if instance {
+                let (base, key) = self.intern_shared(Shared(prefab::Base(uid)));
+                table = self.tables.keyed(table, base, key, self.tick);
+            }
+            tables[source] = table;
+        }
+    }
+
+    /// Install prevalidated exclusive edges on new sources whose tables
+    /// [`World::fold_spawned`] prepared: write each `Target<R>` in place and index it.
+    pub(in crate::world) fn import_spawned<R: Relation>(
+        &mut self,
+        entities: &[Entity],
+        tables: &[u32],
+        edges: &[(u32, u32)],
+        notices: &mut Notices,
+    ) {
+        let k = self.relation_kind::<R>();
+        let Some(id) = self.registry.find::<Target<R>>() else {
+            return;
+        };
+        let id = id.index as usize;
+        for &(source, target) in edges {
+            let table = tables[source as usize];
+            let (source, target) = (entities[source as usize], entities[target as usize]);
+            let value = Target::<R> {
+                uid: self.uid(target).unwrap(),
+                marker: PhantomData,
+            };
+            self.push_value(source, table, id, value);
+            self.index_spawned::<R>(k, source, target, notices);
+        }
+    }
+
     /// Install one prevalidated directed edge and update both indices before callbacks.
     fn link_one<R: Relation>(
         &mut self,
@@ -442,11 +536,8 @@ impl World {
             changes.note(self, id, On::Add, source, old);
         }
         if self.graph.kinds[k].ops.prefab {
-            self.set_shared(
-                source,
-                crate::Shared(prefab::Base(self.uid(target).unwrap())),
-            )
-            .unwrap();
+            self.set_shared(source, Shared(prefab::Base(self.uid(target).unwrap())))
+                .unwrap();
         } else {
             self.graph.kinds[k]
                 .incoming
@@ -456,12 +547,38 @@ impl World {
             order.dirty.push(source.index);
         }
     }
+
+    /// Index a new exclusive edge whose `Target<R>`, and an instance's base key, the source's
+    /// spawn already wrote, with the notice and reverse entry [`World::link_one`] gives a fresh
+    /// source.
+    fn index_spawned<R: Relation>(
+        &mut self,
+        k: usize,
+        source: Entity,
+        target: Entity,
+        changes: &mut Notices,
+    ) {
+        debug_assert!(R::EXCLUSIVE && !R::SYMMETRIC);
+        let id = self
+            .registry
+            .find::<Target<R>>()
+            .expect("spawned edge")
+            .index as usize;
+        changes.note(self, id, On::Add, source, None::<Target<R>>);
+        if !self.graph.kinds[k].ops.prefab {
+            self.graph.kinds[k].incoming.insert(true, target, source);
+        }
+        if let Some(order) = &mut self.graph.kinds[k].order {
+            order.dirty.push(source.index);
+        }
+    }
+
     /// Edit an existing list in place. Only a value-aware callback needs a prior snapshot.
     fn edit_targets<R: Relation>(
         &mut self,
         source: Entity,
         changes: &mut Notices,
-        edit: impl FnOnce(&mut Buffer<Entity, 3>),
+        edit: impl FnOnce(&mut Buffer<Entity, INLINE_TARGETS>),
     ) -> bool {
         let Some(id) = self
             .registry
@@ -484,6 +601,7 @@ impl World {
         changes.note(self, id, On::Set, source, old);
         true
     }
+
     /// Detach exactly one directed edge which both indices currently contain.
     fn unlink_one<R: Relation>(
         &mut self,
@@ -503,6 +621,7 @@ impl World {
             order.dirty.push(source.index);
         }
     }
+
     /// Remove a surviving source's exclusive value and its derived prefab membership.
     fn remove_target<R: Relation>(&mut self, source: Entity, changes: &mut Notices) {
         if TypeId::of::<R>() == TypeId::of::<InstanceOf>() {

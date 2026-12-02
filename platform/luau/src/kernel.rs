@@ -1,11 +1,26 @@
 //! Persistent VM-owned buffers for selected fields and whole ECS query columns.
-use std::{collections::VecDeque, io::Read, rc::Rc};
 
+use crate::bulk::{Grant, Layout};
+use crate::{Column, Detached, PackedField, Scene, Script};
 use mlua::{Buffer, Error, Function, Lua, Result, Table};
+use std::collections::VecDeque;
+use std::io::Read;
+use std::rc::Rc;
 use tessera_ecs::{World, WorldId};
 
-use super::bulk::{Grant, Layout};
-use super::{Column, Detached, PackedField, Scene, Script};
+/// Optional grant frames a VM keeps across its kernels.
+const CACHED_FRAMES: usize = 8;
+
+/// Cached frames may hold at most `1 / CACHE_SHARE` of the heap. The rest stays for the module, VM
+/// metadata and construction overlap.
+const CACHE_SHARE: usize = 2;
+
+/// Views one kernel invocation may receive.
+const MAX_VIEWS: usize = 64;
+
+/// Bytes copied per block when refreshing a VM buffer. Bounded copies keep large grants on the
+/// cache-friendly copy path used for smaller columns on the reference host.
+const REFRESH_BYTES: usize = 128 * 1024;
 
 /// Compiled module function and its reusable buffers for one world.
 pub struct Kernel<'s> {
@@ -58,7 +73,7 @@ impl Frames {
     /// Bound cached payload separately from the VM allocator's total charge.
     fn reserve(&mut self, bytes: usize, budget: usize) {
         let mut retained: usize = self.recent.iter().map(|frame| frame.bytes).sum();
-        while self.recent.len() >= 8 || retained.saturating_add(bytes) > budget {
+        while self.recent.len() >= CACHED_FRAMES || retained.saturating_add(bytes) > budget {
             let Some(old) = self.recent.pop_front() else {
                 break;
             };
@@ -99,8 +114,10 @@ impl Drop for Kernel<'_> {
 impl Kernel<'_> {
     /// Validate row extents and acquire persistent buffers for this exact set of layouts.
     fn prepare(&self, layouts: Vec<Layout>, count: usize) -> Result<Rc<Frame>> {
-        if layouts.is_empty() || layouts.len() > 64 {
-            return Err(Error::runtime("expected one to 64 kernel views"));
+        if layouts.is_empty() || layouts.len() > MAX_VIEWS {
+            return Err(Error::runtime(format!(
+                "expected one to {MAX_VIEWS} kernel views"
+            )));
         }
         let total = layouts.iter().try_fold(0usize, |sum, l| {
             l.stride.checked_mul(count).and_then(|v| sum.checked_add(v))
@@ -117,8 +134,7 @@ impl Kernel<'_> {
         {
             return Ok(frame);
         }
-        // Leave half of the heap for the module, VM metadata and construction overlap.
-        let budget = limit / 2;
+        let budget = limit / CACHE_SHARE;
         self.script.frames.borrow_mut().reserve(bytes, budget);
         let lua = &self.script.lua;
         if lua.used_memory().saturating_add(bytes) >= limit {
@@ -247,9 +263,6 @@ impl Kernel<'_> {
             if c.component != c.grant.layout.id {
                 return Err(Error::runtime("column of another component than its field"));
             }
-            if c.grant.len != count {
-                return Err(Error::runtime("mismatched row counts"));
-            }
             if c.origin != origin {
                 return Err(Error::runtime("columns from different query groups"));
             }
@@ -268,21 +281,19 @@ impl Kernel<'_> {
             if b.0.world != self.world {
                 return Err(Error::runtime("foreign buffer"));
             }
-            if b.0.len != count {
-                return Err(Error::runtime("mismatched row counts"));
-            }
         }
         self.invoke(buffers, count)
     }
 
-    /// Refresh the frame for `count` rows, run the function and publish only on success.
+    /// Check that every source spans `count` rows, refresh the frame, run the function and
+    /// publish only on success.
     fn invoke<'a, S: Source<'a>>(&mut self, sources: &mut [S], count: usize) -> Result<()> {
+        if sources.iter_mut().any(|s| s.grant().len != count) {
+            return Err(Error::runtime("mismatched row counts"));
+        }
         let layouts = sources.iter_mut().map(|s| s.grant().layout).collect();
         let frame = self.prepare(layouts, count)?;
         for (s, buffer) in sources.iter_mut().zip(&frame.buffers) {
-            // The VM reads these bytes immediately. Bounded copies keep large grants on
-            // the cache-friendly copy path used for smaller columns on the reference host.
-            const REFRESH_BYTES: usize = 128 * 1024;
             for (block, bytes) in s.grant().data.bytes().chunks(REFRESH_BYTES).enumerate() {
                 buffer.write_bytes(block * REFRESH_BYTES, bytes);
             }
