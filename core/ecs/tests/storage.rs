@@ -574,6 +574,75 @@ fn scalar_transfer_rebinds_cached_shapes_after_trim_and_preserves_irregular_uid_
     assert_eq!(a.len() + b.len(), rows.len());
 }
 
+/// Batch input over `0..4` that panics in `next()` at `fail_at` or when dropped.
+struct Faulty {
+    next: i32,
+    fail_at: Option<i32>,
+    fail_on_drop: bool,
+}
+impl Iterator for Faulty {
+    type Item = (Position,);
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next == 4 {
+            return None;
+        }
+        if Some(self.next) == self.fail_at {
+            panic!("intentional input failure");
+        }
+        self.next += 1;
+        Some((Position(self.next - 1),))
+    }
+}
+impl Drop for Faulty {
+    fn drop(&mut self) {
+        if self.fail_on_drop && !std::thread::panicking() {
+            panic!("intentional input drop failure");
+        }
+    }
+}
+
+/// A failed input leaves rows, counters, observers and the open edit untouched.
+fn assert_failed_batch_publishes_nothing(faulty: Faulty) {
+    let mut w = World::new();
+    let added = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&added);
+    w.observe::<Position>(On::Add, move |_, _| {
+        seen.fetch_add(1, Ordering::Relaxed);
+    });
+    w.spawn((Position(9),)).unwrap();
+    let (len, counters, calls) = (w.len(), w.counters(), added.load(Ordering::Relaxed));
+    w.begin_undo().unwrap();
+    assert!(catch_unwind(AssertUnwindSafe(|| w.spawn_batch(faulty))).is_err());
+    assert_eq!(w.end_undo().unwrap(), 0);
+    assert_eq!((w.len(), w.counters()), (len, counters));
+    assert_eq!(added.load(Ordering::Relaxed), calls);
+    let rows = w.spawn_batch((0..3).map(|n| (Position(n),))).unwrap();
+    let values: Vec<_> = rows
+        .iter()
+        .map(|&e| w.get::<Position>(e).unwrap().0)
+        .collect();
+    assert_eq!(values, [0, 1, 2]);
+    assert_eq!(added.load(Ordering::Relaxed), calls + 3);
+}
+
+#[test]
+fn a_batch_input_panicking_in_next_publishes_nothing() {
+    assert_failed_batch_publishes_nothing(Faulty {
+        next: 0,
+        fail_at: Some(2),
+        fail_on_drop: false,
+    });
+}
+
+#[test]
+fn a_batch_input_panicking_on_drop_publishes_nothing() {
+    assert_failed_batch_publishes_nothing(Faulty {
+        next: 0,
+        fail_at: None,
+        fail_on_drop: true,
+    });
+}
+
 #[repr(align(128))]
 #[derive(Clone)]
 struct Aligned([u8; 128]);

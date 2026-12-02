@@ -4,11 +4,13 @@
 Handles and component IDs belong to the world that issued them. Resolve a UID to find the local
 handle after a move or clone.
 
-Use `World::spawn` for a typed tuple and `spawn_batch` for a homogeneous iterator. A
-`DynamicBundle` owns one runtime-defined row. A `DynamicSpawner` reuses its staging slots across
-many rows and accepts both typed keys and validated opaque bytes. Shared values group rows with
-the same dense shape into separate tables. A `TableData<T>` belongs to the table and stays there
-when an entity moves. Table compaction releases empty shapes and their shared keys.
+Use `World::spawn` for a typed tuple and `spawn_batch` for a homogeneous iterator.
+`spawn_batch` consumes the whole input before it spawns, so an iterator that panics leaves the
+world unchanged. A `DynamicBundle` owns one runtime-defined row. A `DynamicSpawner` reuses its
+staging slots across many rows and accepts both typed keys and validated opaque bytes. Shared
+values group rows with the same dense shape into separate tables. A `TableData<T>` belongs to
+the table and stays there when an entity moves. Table compaction releases empty shapes and their
+shared keys.
 
 `Component::STORAGE` defaults to contiguous dense columns. Choose `Sparse` for frequent
 membership changes or `Toggle` for a packed zero-sized tag without a destructor. A mutable

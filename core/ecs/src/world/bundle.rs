@@ -422,14 +422,15 @@ impl World {
         }
     }
 
-    /// Spawn multiple tuples in input order, reserving capacity from the iterator's lower bound.
+    /// Spawn multiple tuples in input order. The input is consumed before the world changes.
     pub fn spawn_batch<B: Bundle>(
         &mut self,
         bundles: impl IntoIterator<Item = B>,
     ) -> Result<Vec<Entity>, StorageError> {
+        // The caller's iterator is the only user code here, so a panic in it leaves no row.
+        let bundles: Vec<B> = bundles.into_iter().collect();
         let plan = self.bundle_plan::<B>()?;
-        let iter = bundles.into_iter();
-        let count = iter.size_hint().0;
+        let count = bundles.len();
         self.slots.reserve(count);
         self.uids.reserve(count);
         let table = &mut self.tables.list[plan.table as usize];
@@ -442,7 +443,7 @@ impl World {
                 .reserve_rows(count);
         }
         let mut entities = Vec::with_capacity(count);
-        for bundle in iter {
+        for bundle in bundles {
             let entity = self.spawn_at(plan.table);
             bundle.write(BundleRow {
                 world: self,
