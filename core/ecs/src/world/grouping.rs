@@ -1,11 +1,22 @@
 //! World operations on shared grouping and table-local aggregates.
 
-use super::World;
+use super::{On, World};
 use crate::shared::Pool;
 use crate::{Entity, Shared, StorageError, TableData};
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+
+#[cfg(test)]
+#[path = "../../tests/boundaries/unload.rs"]
+mod tests;
+
+/// Selected tables of one zone unload, proven free of per-row obligations. Only
+/// `prove_unload` builds one, and `despawn_shared` consumes it in the same call.
+struct Unload {
+    /// Tables keyed by the unloaded shared value.
+    tables: Vec<u32>,
+}
 
 impl World {
     /// Group an entity by the given shared value, preserving its dense and auxiliary data.
@@ -93,45 +104,127 @@ impl World {
         &mut self,
         value: &Shared<T>,
     ) -> usize {
-        let Some(id) = self
-            .registry
-            .find::<Shared<T>>()
-            .map(|id| id.index as usize)
-        else {
+        let Some((id, key)) = self.shared_key(value) else {
             return 0;
         };
-        let Some(pool) = self.shared.get(&id) else {
-            return 0;
-        };
-        let pool = (pool.as_ref() as &dyn Any)
+        if let Some(unload) = self.prove_unload(id, key)
+            && self.detach_closed_graph(&unload.tables)
+        {
+            return self.unload(unload);
+        }
+        let mut batch = Default::default();
+        // Removing edges can migrate sources to new tables in this same partition.
+        let selected: Vec<_> = self
+            .tables
+            .sharing(id, key)
+            .iter()
+            .flat_map(|&index| self.tables.list[index as usize].entities.iter().copied())
+            .collect();
+        self.retire_selected(selected.iter().copied())
+            .publish(self, &mut batch);
+        self.dispatch(batch);
+        selected.len()
+    }
+
+    /// Find the descriptor and interned key of a shared value without interning it.
+    fn shared_key<T: Clone + Eq + Hash + Send + Sync + 'static>(
+        &self,
+        value: &Shared<T>,
+    ) -> Option<(usize, usize)> {
+        let id = self.registry.find::<Shared<T>>()?.index as usize;
+        let pool = (self.shared.get(&id)?.as_ref() as &dyn Any)
             .downcast_ref::<Pool<T>>()
             .unwrap();
-        let Some(key) = pool.find(value) else {
-            return 0;
-        };
-        let uncomplicated = self.journal.is_none()
-            && self.hooks.is_empty()
-            && self.names.is_empty()
-            && self.observers.is_empty()
-            && self.removed.is_empty()
-            && self.external.edges.is_empty()
-            && self.auxiliary.values().all(|s| !s.occupied());
-        let matching = self.tables.sharing(id, key).to_vec();
-        if !uncomplicated || !self.detach_closed_graph(&matching) {
-            let mut batch = Default::default();
-            // Removing edges can migrate sources to new tables in this same partition.
-            let selected: Vec<_> = matching
-                .iter()
-                .flat_map(|&index| self.tables.list[index as usize].entities.iter().copied())
-                .collect();
-            self.retire_selected(selected.iter().copied())
-                .publish(self, &mut batch);
-            self.dispatch(batch);
-            return selected.len();
+        Some((id, pool.find(value)?))
+    }
+
+    /// Prove that the rows keyed by this value can retire in bulk: no edit is open, no row has
+    /// an undo pin, name, external edge or auxiliary membership, and no dense column has a
+    /// removal hook, log or observer. Changes nothing.
+    fn prove_unload(&self, id: usize, key: usize) -> Option<Unload> {
+        if self.editing() {
+            return None;
         }
+        let tables = self.tables.sharing(id, key).to_vec();
+        let mut selected = vec![false; self.tables.list.len()];
+        let mut rows = 0;
+        for &index in &tables {
+            let table = &self.tables.list[index as usize];
+            selected[index as usize] = true;
+            rows += table.entities.len();
+            if !table.entities.is_empty()
+                && table.shape.dense.iter().any(|&c| {
+                    self.hooks.contains_key(&c)
+                        || self.removed.contains_key(&c)
+                        || self.observers.subscribed(c, On::Remove)
+                })
+            {
+                return None;
+            }
+        }
+        let names = self.names.owners().map(|e| e.index);
+        let external = self.external.edges.keys().map(|e| e.index);
+        if self.reaches(&selected, rows, &tables, names, |e| self.name(e).is_some())
+            || self.reaches(&selected, rows, &tables, external, |e| {
+                self.external.edges.contains_key(&e)
+            })
+            || self.pins().is_some_and(|pins| {
+                let owners = pins.keys().map(|e| e.index);
+                self.reaches(&selected, rows, &tables, owners, |e| pins.contains_key(&e))
+            })
+        {
+            return None;
+        }
+        for store in self.auxiliary.values().filter(|s| s.occupied()) {
+            let reached = match store.sparse_slots() {
+                Some(slots) => self.reaches(&selected, rows, &tables, slots.iter().copied(), |e| {
+                    store.row(e).is_some()
+                }),
+                // A toggle store has no member list; its bit vector spans every slot.
+                None => tables.iter().any(|&index| {
+                    self.tables.list[index as usize]
+                        .entities
+                        .iter()
+                        .any(|&e| store.row(e).is_some())
+                }),
+            };
+            if reached {
+                return None;
+            }
+        }
+        Some(Unload { tables })
+    }
+
+    /// Whether any owner of a per-row feature is a selected row. Walks whichever is shorter:
+    /// the owners by slot, or the selected rows testing `holds`.
+    fn reaches(
+        &self,
+        selected: &[bool],
+        rows: usize,
+        tables: &[u32],
+        mut owners: impl ExactSizeIterator<Item = u32>,
+        holds: impl Fn(Entity) -> bool,
+    ) -> bool {
+        if owners.len() <= rows {
+            return owners.any(|slot| {
+                self.slots
+                    .get(slot)
+                    .is_some_and(|live| selected[live.location.table as usize])
+            });
+        }
+        tables.iter().any(|&index| {
+            self.tables.list[index as usize]
+                .entities
+                .iter()
+                .any(|&e| holds(e))
+        })
+    }
+
+    /// Clear the proven tables in bulk and return the number of rows destroyed.
+    fn unload(&mut self, unload: Unload) -> usize {
         let mut count = 0;
         let mut retired = Vec::new();
-        for index in matching {
+        for index in unload.tables {
             let index = index as usize;
             let table = &mut self.tables.list[index];
             table.rows_changed();

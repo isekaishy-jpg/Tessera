@@ -265,7 +265,11 @@ For frame-budgeted preparation, use `main.prepare_merge(side, Some(Partition(id)
 is visited once for reservation and once for remapping. The final exclusive call validates
 the destination and publishes the rows, graph and names before dispatching observers.
 Dropping the preparation cancels its reservations. `despawn_shared(&Shared(Partition(id)))`
-unloads the section and applies ordinary relationship cleanup across its boundary.
+unloads the section and applies ordinary relationship cleanup across its boundary. The section
+unloads in bulk when no edit is open, its rows have no name, external edge, undo pin, sparse or
+toggle membership, its dense columns have no removal hook, log or `On::Remove` observer, the
+world registers only exclusive, non-prefab relations, and every edge touching the section
+stays inside it.
 
 Insert a clone of the same `Assets<A>` resource into worlds using `Handle<A>` or
 `WeakHandle<A>`. Enroll the handle as a persisted component or use it within a reflected type.

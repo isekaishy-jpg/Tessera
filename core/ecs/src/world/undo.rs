@@ -179,6 +179,10 @@ impl World {
     pub(super) fn editing(&self) -> bool {
         self.journal.as_ref().is_some_and(|j| j.active.is_some())
     }
+    /// Incarnations retained by undo steps, or `None` without a journal.
+    pub(super) fn pins(&self) -> Option<&FxHashMap<Entity, usize>> {
+        Some(&self.journal.as_ref()?.pins)
+    }
     /// Save the transaction length before a fallible, single-row reflection grant.
     pub(super) fn edit_checkpoint(&self) -> Option<usize> {
         Some(self.journal.as_ref()?.active.as_ref()?.rows.len())

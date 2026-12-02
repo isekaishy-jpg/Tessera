@@ -3,7 +3,7 @@
 mod deferred;
 use std::collections::HashMap;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 use tessera_ecs::*;
@@ -319,6 +319,204 @@ fn translated_map_keys_that_collide_fail_the_merge_and_leave_main_unchanged() {
     drop(merge);
     assert_eq!((main.len(), main.counters()), before);
     assert!(main.contains(target));
+}
+
+/// Rows in the unloaded zone, valued `0..ZONE`.
+const ZONE: u32 = 8;
+
+/// Dense value carried by every zone row.
+#[derive(Clone, Component)]
+struct Cargo(u32);
+
+/// Spawn the zone keyed by `Partition(9)` and return its rows.
+fn spawn_zone(w: &mut World) -> Vec<Entity> {
+    let rows = w.spawn_batch((0..ZONE).map(|i| (Cargo(i),))).unwrap();
+    for &e in &rows {
+        w.set_shared(e, Shared(Partition(9))).unwrap();
+    }
+    rows
+}
+
+/// A scene holding one row whose `ChildOf` parent stays outside it, and the parent's scene.
+fn external_scenes() -> (Vec<u8>, Vec<u8>) {
+    let mut origin = World::new();
+    let outside = origin.spawn_empty();
+    let member = origin.spawn_empty();
+    origin.relate::<ChildOf>(member, outside).unwrap();
+    let member = origin.save_scene(&[member]).unwrap();
+    (member, origin.save_scene(&[outside]).unwrap())
+}
+
+/// Load options that keep an unresolved parent as an external edge.
+fn keep_external() -> LoadOptions {
+    LoadOptions {
+        keep_external: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn zone_unload_leaves_unrelated_features_intact() {
+    #[derive(Clone, Component)]
+    struct Post(u32);
+    let (member, outside) = external_scenes();
+    let mut w = World::new();
+    w.persist::<Focus>().unwrap();
+    w.persist::<Visible>().unwrap();
+    let resident = w.load_with(&member, keep_external()).unwrap()[0];
+    let zone = spawn_zone(&mut w);
+    w.set_name(resident, "resident").unwrap();
+    w.insert(resident, Focus(resident)).unwrap();
+    w.insert(resident, Visible).unwrap();
+    w.insert(resident, Post(1)).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let hooked = calls.clone();
+    w.on_remove::<Post>(move |_, _| {
+        hooked.fetch_add(1, Ordering::Relaxed);
+    });
+    let observed = calls.clone();
+    w.observe::<Post>(On::Remove, move |_, _| {
+        observed.fetch_add(1, Ordering::Relaxed);
+    });
+    w.track_removed::<Post>();
+    w.begin_undo().unwrap();
+    w.get_mut::<Post>(resident).unwrap().0 = 2;
+    assert_eq!(w.end_undo().unwrap(), 1);
+    assert_eq!(w.despawn_shared(&Shared(Partition(9))), ZONE as usize);
+    assert!(zone.iter().all(|&e| !w.contains(e)));
+    assert_eq!(w.len(), 1);
+    assert_eq!(w.name(resident), Some("resident"));
+    assert_eq!(w.get::<Focus>(resident).unwrap().0, resident);
+    assert!(w.get::<Visible>(resident).is_some());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert!(w.removed::<Post>().is_empty());
+    assert!(w.undo().unwrap());
+    assert_eq!(w.get::<Post>(resident).unwrap().0, 1);
+    let mut main = World::new();
+    main.persist::<Focus>().unwrap();
+    main.persist::<Visible>().unwrap();
+    let parent = main.load(&outside).unwrap()[0];
+    let merged = main.merge(w).unwrap();
+    assert_eq!(main.target::<ChildOf>(merged[0]), Some(parent));
+}
+
+/// What sends a zone unload to per-row retirement: an obligation on zone rows or their
+/// columns, or an edit open across the unload.
+#[derive(Clone, Copy, Debug)]
+enum Obligation {
+    Hook,
+    Log,
+    Observer,
+    Name,
+    External,
+    Sparse,
+    Toggle,
+    OpenEdit,
+    Pin,
+}
+
+#[test]
+fn zone_unload_keeps_each_obligation_result() {
+    use Obligation::*;
+    for obligation in [
+        Hook, Log, Observer, Name, External, Sparse, Toggle, OpenEdit, Pin,
+    ] {
+        let (member, outside) = external_scenes();
+        let mut w = World::new();
+        w.persist::<Focus>().unwrap();
+        w.persist::<Visible>().unwrap();
+        let zone = spawn_zone(&mut w);
+        let first = zone[0];
+        let values = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut unloaded = ZONE as usize;
+        match obligation {
+            Hook => {
+                let log = values.clone();
+                w.on_remove::<Cargo>(move |_, cargo| log.lock().unwrap().push(cargo.0));
+            }
+            Log => w.track_removed::<Cargo>(),
+            Observer => {
+                let log = events.clone();
+                w.observe::<Cargo>(On::Remove, move |w, e| {
+                    assert!(!w.contains(e));
+                    log.lock().unwrap().push(e);
+                });
+            }
+            Name => w.set_name(first, "zone").unwrap(),
+            External => {
+                let row = w.load_with(&member, keep_external()).unwrap()[0];
+                w.set_shared(row, Shared(Partition(9))).unwrap();
+                unloaded += 1;
+            }
+            Sparse => {
+                w.insert(first, Focus(first)).unwrap();
+            }
+            Toggle => {
+                w.insert(first, Visible).unwrap();
+            }
+            OpenEdit => w.begin_undo().unwrap(),
+            Pin => {
+                w.begin_undo().unwrap();
+                w.get_mut::<Cargo>(first).unwrap().0 = 100;
+                assert_eq!(w.end_undo().unwrap(), 1);
+            }
+        }
+        assert_eq!(
+            w.despawn_shared(&Shared(Partition(9))),
+            unloaded,
+            "{obligation:?}"
+        );
+        assert!(zone.iter().all(|&e| !w.contains(e)), "{obligation:?}");
+        match obligation {
+            Hook => {
+                let mut values = values.lock().unwrap().clone();
+                values.sort_unstable();
+                assert_eq!(values, (0..ZONE).collect::<Vec<_>>());
+            }
+            Log | Observer => {
+                let mut removed = if matches!(obligation, Log) {
+                    w.removed::<Cargo>().to_vec()
+                } else {
+                    events.lock().unwrap().clone()
+                };
+                removed.sort_unstable_by_key(|e| zone.iter().position(|z| z == e));
+                assert_eq!(removed, zone, "{obligation:?}");
+            }
+            Name => {
+                assert!(w.lookup_path("zone").is_none());
+                let other = w.spawn_empty();
+                w.set_name(other, "zone").unwrap();
+            }
+            External => {
+                let mut main = World::new();
+                main.persist::<Focus>().unwrap();
+                main.persist::<Visible>().unwrap();
+                let parent = main.load(&outside).unwrap()[0];
+                assert!(main.merge(w).unwrap().is_empty());
+                assert!(main.related_to::<ChildOf>(parent).is_empty());
+            }
+            Sparse | Toggle => {
+                for _ in 0..ZONE {
+                    let fresh = w.spawn_empty();
+                    assert!(w.get::<Focus>(fresh).is_none(), "{obligation:?}");
+                    assert!(w.get::<Visible>(fresh).is_none(), "{obligation:?}");
+                }
+            }
+            OpenEdit => {
+                assert_eq!(w.end_undo().unwrap(), ZONE as usize);
+                assert!(w.undo().unwrap());
+                for (i, &e) in zone.iter().enumerate() {
+                    assert_eq!(w.get::<Cargo>(e).unwrap().0, i as u32);
+                }
+            }
+            Pin => {
+                assert!(w.undo().unwrap());
+                assert!(w.contains(first));
+                assert_eq!(w.get::<Cargo>(first).unwrap().0, 0);
+            }
+        }
+    }
 }
 
 #[test]

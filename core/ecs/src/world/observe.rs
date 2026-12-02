@@ -61,6 +61,12 @@ impl Observers {
         self.kinds & (1 << kind as u8) != 0
     }
 
+    /// Whether this descriptor has subscribers for this operation.
+    #[inline]
+    pub(super) fn subscribed(&self, id: usize, kind: On) -> bool {
+        self.watches(kind) && self.handlers.contains_key(&(id, kind))
+    }
+
     /// Snapshot subscriptions into a clone without copying pending source-world work.
     pub(super) fn snapshot(&self) -> Self {
         Self {
@@ -73,7 +79,7 @@ impl Observers {
     /// Append a subscribed event, preserving publication order.
     #[inline]
     pub(super) fn stage(&self, batch: &mut Batch, id: usize, kind: On, e: Entity) {
-        if self.watches(kind) && self.handlers.contains_key(&(id, kind)) {
+        if self.subscribed(id, kind) {
             batch.push((id, kind, e));
         }
     }

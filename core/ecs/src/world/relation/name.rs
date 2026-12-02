@@ -29,6 +29,10 @@ impl Names {
             .iter()
             .map(|(&e, (parent, name))| (e, *parent, name))
     }
+    /// The named entities.
+    pub(in crate::world) fn owners(&self) -> impl ExactSizeIterator<Item = Entity> {
+        self.by_entity.keys().copied()
+    }
     /// Rebuild independent indices in a world with remapped handles.
     pub(super) fn snapshot(&self, map: impl Fn(Entity) -> Entity) -> Self {
         let mut out = Self::default();
