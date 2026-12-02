@@ -1,0 +1,9 @@
+error[E0451]: fields `version` and `extensions` of struct `DeviceCapabilities` are private
+ --> tests/compile_fail/device_capabilities_are_private.rs:8:9
+  |
+7 |     let _ = DeviceCapabilities {
+  |             ------------------ in this type
+8 |         version: ApiVersion::V1_3,
+  |         ^^^^^^^ private field
+9 |         extensions: Vec::new(),
+  |         ^^^^^^^^^^ private field

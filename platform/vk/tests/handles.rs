@@ -9,7 +9,7 @@
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_char, c_void};
 use core::{mem, ptr};
-use tessera_vk::{Instance, InstanceTable, vk};
+use tessera_vk::{ApiVersion, Instance, InstanceCapabilities, InstanceTable, vk};
 
 /// What every mock dispatchable object starts with: a tag the mocks read back.
 #[repr(C)]
@@ -75,6 +75,16 @@ unsafe extern "system" fn create_device(
     // SAFETY: the runtime passes a live output.
     unsafe { *out = vk::Device::from_raw(device.cast()) };
     vk::Result::SUCCESS
+}
+
+/// `vkGetPhysicalDeviceProperties` reporting Vulkan 1.3; the physical device is never
+/// dereferenced.
+unsafe extern "system" fn physical_device_properties(
+    _: vk::PhysicalDevice,
+    out: *mut vk::PhysicalDeviceProperties,
+) {
+    // SAFETY: the wrapper passes a live output.
+    unsafe { (*out).api_version = vk::API_VERSION_1_3 };
 }
 
 /// `vkGetDeviceProcAddr`: reads the device's tag on every lookup and knows the commands below.
@@ -211,9 +221,10 @@ fn dispatchable_handles_carry_their_pointers_through_the_bindings() {
         InstanceTable {
             create_device: Some(create_device),
             get_device_proc_addr: Some(device_proc_addr),
+            get_physical_device_properties: Some(physical_device_properties),
             ..Default::default()
         },
-        tessera_vk::Capabilities::new(vk::API_VERSION_1_3, &[]),
+        InstanceCapabilities::new(ApiVersion::V1_3, &[]),
     );
     // SAFETY: the mocks dereference only the pointers they create, while the device lives.
     let device = unsafe {

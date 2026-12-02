@@ -1,5 +1,6 @@
 //! `Device`: a `VkDevice` and its device, queue and command-buffer commands.
 
+use crate::capabilities::DeviceCapabilities;
 use crate::generated::tables::DeviceTable;
 use crate::instance::Instance;
 use crate::vk;
@@ -18,32 +19,38 @@ pub struct Device {
 }
 
 impl Device {
-    /// Loads the device commands of `device` through `instance`'s `vkGetDeviceProcAddr`.
+    /// Loads the device commands of `device` through `instance`'s `vkGetDeviceProcAddr`, selected
+    /// by `caps` ([`Instance::device_capabilities`]).
     ///
     /// # Safety
     ///
-    /// `device` must be a live device created from `instance` with the given device extensions.
+    /// `device` must be a live device created from `instance` on the physical device and with
+    /// the device extensions `caps` was built from.
     ///
     /// # Panics
     ///
     /// When `instance` has no `vkGetDeviceProcAddr`.
-    pub unsafe fn load(instance: &Instance, device: vk::Device, extensions: &[&CStr]) -> Device {
+    pub unsafe fn load(
+        instance: &Instance,
+        device: vk::Device,
+        caps: &DeviceCapabilities,
+    ) -> Device {
         let get = crate::loaded(instance.table().get_device_proc_addr, "vkGetDeviceProcAddr");
-        let caps = instance.capabilities().with_device(extensions);
         // SAFETY: the caller guarantees `device` was created from `instance`, whose
         // `vkGetDeviceProcAddr` is `get`.
-        unsafe { Device::load_with(get, device, &caps) }
+        unsafe { Device::load_with(get, device, caps) }
     }
 
     /// Loads the device commands of `device` through `get`.
     ///
     /// # Safety
     ///
-    /// `get` is the `vkGetDeviceProcAddr` of the instance that created the live `device`.
+    /// `get` is the `vkGetDeviceProcAddr` of the instance that created the live `device`, and
+    /// `caps` describes `device`.
     pub(crate) unsafe fn load_with(
         get: vk::PfnGetDeviceProcAddr,
         device: vk::Device,
-        caps: &crate::Capabilities,
+        caps: &DeviceCapabilities,
     ) -> Device {
         let load = |name: &CStr| {
             // SAFETY: `get` is the instance's `vkGetDeviceProcAddr`, `device` is live and `name`

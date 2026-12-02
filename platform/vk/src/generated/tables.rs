@@ -764,12 +764,12 @@ impl InstanceTable {
     /// The capabilities must describe this object. For permitted names, `get` follows
     /// the corresponding Vulkan instance or device lookup contract.
     pub unsafe fn load_for(
-        caps: &crate::Capabilities,
+        caps: &crate::InstanceCapabilities,
         mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>,
     ) -> Self {
         let eligible = |name: &CStr| match name.to_bytes() {
             b"vkGetPhysicalDevicePresentRectanglesKHR" => {
-                caps.version >= API_VERSION_1_1 || caps.enabled(c"VK_KHR_surface")
+                caps.version >= crate::ApiVersion::V1_1 || caps.enabled(c"VK_KHR_surface")
             }
             b"vkAcquireDrmDisplayEXT" | b"vkGetDrmDisplayEXT" => {
                 caps.enabled(c"VK_EXT_acquire_drm_display")
@@ -844,7 +844,9 @@ impl InstanceTable {
             | b"vkCreateDevice"
             | b"vkEnumerateDeviceLayerProperties"
             | b"vkEnumerateDeviceExtensionProperties"
-            | b"vkGetPhysicalDeviceSparseImageFormatProperties" => caps.version >= API_VERSION_1_0,
+            | b"vkGetPhysicalDeviceSparseImageFormatProperties" => {
+                caps.version >= crate::ApiVersion::V1_0
+            }
             b"vkGetPhysicalDeviceFeatures2"
             | b"vkGetPhysicalDeviceProperties2"
             | b"vkGetPhysicalDeviceFormatProperties2"
@@ -855,8 +857,8 @@ impl InstanceTable {
             | b"vkGetPhysicalDeviceExternalBufferProperties"
             | b"vkGetPhysicalDeviceExternalSemaphoreProperties"
             | b"vkGetPhysicalDeviceExternalFenceProperties"
-            | b"vkEnumeratePhysicalDeviceGroups" => caps.version >= API_VERSION_1_1,
-            b"vkGetPhysicalDeviceToolProperties" => caps.version >= API_VERSION_1_3,
+            | b"vkEnumeratePhysicalDeviceGroups" => caps.version >= crate::ApiVersion::V1_1,
+            b"vkGetPhysicalDeviceToolProperties" => caps.version >= crate::ApiVersion::V1_3,
             b"vkAcquireWinrtDisplayNV"
             | b"vkGetWinrtDisplayNV"
             | b"vkGetPhysicalDeviceMultisamplePropertiesEXT"
@@ -4685,22 +4687,23 @@ impl DeviceTable {
     /// The capabilities must describe this object. For permitted names, `get` follows
     /// the corresponding Vulkan instance or device lookup contract.
     pub unsafe fn load_for(
-        caps: &crate::Capabilities,
+        caps: &crate::DeviceCapabilities,
         mut get: impl FnMut(&CStr) -> Option<PfnVoidFunction>,
     ) -> Self {
         let eligible = |name: &CStr| match name.to_bytes() {
             b"vkCmdSetTessellationDomainOriginEXT" => {
                 (caps.enabled(c"VK_EXT_extended_dynamic_state3")
-                    && (caps.enabled(c"VK_KHR_maintenance2") || caps.version >= API_VERSION_1_1))
+                    && (caps.enabled(c"VK_KHR_maintenance2")
+                        || caps.version >= crate::ApiVersion::V1_1))
                     || caps.enabled(c"VK_EXT_shader_object")
             }
             b"vkCmdSetLineRasterizationModeEXT" | b"vkCmdSetLineStippleEnableEXT" => {
                 (caps.enabled(c"VK_EXT_extended_dynamic_state3")
-                    && (caps.version >= API_VERSION_1_4
+                    && (caps.version >= crate::ApiVersion::V1_4
                         || caps.enabled(c"VK_KHR_line_rasterization")
                         || caps.enabled(c"VK_EXT_line_rasterization")))
                     || (caps.enabled(c"VK_EXT_shader_object")
-                        && (caps.version >= API_VERSION_1_4
+                        && (caps.version >= crate::ApiVersion::V1_4
                             || caps.enabled(c"VK_KHR_line_rasterization")
                             || caps.enabled(c"VK_EXT_line_rasterization")))
             }
@@ -4798,23 +4801,24 @@ impl DeviceTable {
             }
             b"vkCmdPushDescriptorSetWithTemplateKHR" => {
                 (caps.enabled(c"VK_KHR_push_descriptor")
-                    && (caps.version >= API_VERSION_1_1
+                    && (caps.version >= crate::ApiVersion::V1_1
                         || caps.enabled(c"VK_KHR_descriptor_update_template")))
                     || (caps.enabled(c"VK_KHR_descriptor_update_template")
                         && caps.enabled(c"VK_KHR_push_descriptor"))
             }
             b"vkGetDeviceGroupPresentCapabilitiesKHR"
             | b"vkGetDeviceGroupSurfacePresentModesKHR" => {
-                (caps.enabled(c"VK_KHR_swapchain") && caps.version >= API_VERSION_1_1)
+                (caps.enabled(c"VK_KHR_swapchain") && caps.version >= crate::ApiVersion::V1_1)
                     || (caps.enabled(c"VK_KHR_device_group") && caps.enabled(c"VK_KHR_surface"))
             }
             b"vkAcquireNextImage2KHR" => {
-                (caps.enabled(c"VK_KHR_swapchain") && caps.version >= API_VERSION_1_1)
+                (caps.enabled(c"VK_KHR_swapchain") && caps.version >= crate::ApiVersion::V1_1)
                     || (caps.enabled(c"VK_KHR_device_group") && caps.enabled(c"VK_KHR_swapchain"))
             }
             b"vkCmdWriteBufferMarker2AMD" => {
                 caps.enabled(c"VK_AMD_buffer_marker")
-                    && (caps.version >= API_VERSION_1_3 || caps.enabled(c"VK_KHR_synchronization2"))
+                    && (caps.version >= crate::ApiVersion::V1_3
+                        || caps.enabled(c"VK_KHR_synchronization2"))
             }
             b"vkGetTensorOpaqueCaptureDescriptorDataARM"
             | b"vkGetTensorViewOpaqueCaptureDescriptorDataARM" => {
@@ -4823,7 +4827,7 @@ impl DeviceTable {
             b"vkCmdBeginCustomResolveEXT" => {
                 caps.enabled(c"VK_EXT_custom_resolve")
                     && (caps.enabled(c"VK_KHR_dynamic_rendering")
-                        || caps.version >= API_VERSION_1_3)
+                        || caps.version >= crate::ApiVersion::V1_3)
             }
             b"vkGetAccelerationStructureOpaqueCaptureDescriptorDataEXT" => {
                 caps.enabled(c"VK_EXT_descriptor_buffer")
@@ -4875,7 +4879,8 @@ impl DeviceTable {
             }
             b"vkGetDeviceGroupSurfacePresentModes2EXT" => {
                 caps.enabled(c"VK_EXT_full_screen_exclusive")
-                    && (caps.enabled(c"VK_KHR_device_group") || caps.version >= API_VERSION_1_1)
+                    && (caps.enabled(c"VK_KHR_device_group")
+                        || caps.version >= crate::ApiVersion::V1_1)
             }
             b"vkGetImageSubresourceLayout2EXT" => {
                 caps.enabled(c"VK_EXT_host_image_copy")
@@ -4883,7 +4888,7 @@ impl DeviceTable {
             }
             b"vkCmdDrawMeshTasksIndirectCountEXT" => {
                 caps.enabled(c"VK_EXT_mesh_shader")
-                    && (caps.version >= API_VERSION_1_2
+                    && (caps.version >= crate::ApiVersion::V1_2
                         || caps.enabled(c"VK_KHR_draw_indirect_count")
                         || caps.enabled(c"VK_AMD_draw_indirect_count"))
             }
@@ -4894,13 +4899,13 @@ impl DeviceTable {
             b"vkCmdDrawMeshTasksIndirectCount2EXT" => {
                 caps.enabled(c"VK_KHR_device_address_commands")
                     && ((caps.enabled(c"VK_KHR_draw_indirect_count")
-                        || caps.version >= API_VERSION_1_2)
+                        || caps.version >= crate::ApiVersion::V1_2)
                         && caps.enabled(c"VK_EXT_mesh_shader"))
             }
             b"vkCmdDrawIndirectCount2KHR" | b"vkCmdDrawIndexedIndirectCount2KHR" => {
                 caps.enabled(c"VK_KHR_device_address_commands")
                     && (caps.enabled(c"VK_KHR_draw_indirect_count")
-                        || caps.version >= API_VERSION_1_2)
+                        || caps.version >= crate::ApiVersion::V1_2)
             }
             b"vkCmdWriteMarkerToMemoryAMD" => {
                 caps.enabled(c"VK_KHR_device_address_commands")
@@ -4938,11 +4943,12 @@ impl DeviceTable {
             }
             b"vkGetQueueCheckpointData2NV" => {
                 caps.enabled(c"VK_NV_device_diagnostic_checkpoints")
-                    && (caps.version >= API_VERSION_1_3 || caps.enabled(c"VK_KHR_synchronization2"))
+                    && (caps.version >= crate::ApiVersion::V1_3
+                        || caps.enabled(c"VK_KHR_synchronization2"))
             }
             b"vkCmdDrawMeshTasksIndirectCountNV" => {
                 caps.enabled(c"VK_NV_mesh_shader")
-                    && (caps.version >= API_VERSION_1_2
+                    && (caps.version >= crate::ApiVersion::V1_2
                         || caps.enabled(c"VK_KHR_draw_indirect_count")
                         || caps.enabled(c"VK_AMD_draw_indirect_count"))
             }
@@ -5523,7 +5529,7 @@ impl DeviceTable {
             | b"vkCmdBeginRenderPass"
             | b"vkCmdNextSubpass"
             | b"vkCmdEndRenderPass"
-            | b"vkCmdExecuteCommands" => caps.version >= API_VERSION_1_0,
+            | b"vkCmdExecuteCommands" => caps.version >= crate::ApiVersion::V1_0,
             b"vkTrimCommandPool"
             | b"vkGetDeviceGroupPeerMemoryFeatures"
             | b"vkBindBufferMemory2"
@@ -5539,7 +5545,7 @@ impl DeviceTable {
             | b"vkCreateSamplerYcbcrConversion"
             | b"vkDestroySamplerYcbcrConversion"
             | b"vkGetDeviceQueue2"
-            | b"vkGetDescriptorSetLayoutSupport" => caps.version >= API_VERSION_1_1,
+            | b"vkGetDescriptorSetLayoutSupport" => caps.version >= crate::ApiVersion::V1_1,
             b"vkResetQueryPool"
             | b"vkCreateRenderPass2"
             | b"vkCmdBeginRenderPass2"
@@ -5552,7 +5558,7 @@ impl DeviceTable {
             | b"vkCmdDrawIndexedIndirectCount"
             | b"vkGetBufferOpaqueCaptureAddress"
             | b"vkGetBufferDeviceAddress"
-            | b"vkGetDeviceMemoryOpaqueCaptureAddress" => caps.version >= API_VERSION_1_2,
+            | b"vkGetDeviceMemoryOpaqueCaptureAddress" => caps.version >= crate::ApiVersion::V1_2,
             b"vkGetDeviceBufferMemoryRequirements"
             | b"vkGetDeviceImageMemoryRequirements"
             | b"vkGetDeviceImageSparseMemoryRequirements"
@@ -5588,7 +5594,7 @@ impl DeviceTable {
             | b"vkQueueSubmit2"
             | b"vkCmdWriteTimestamp2"
             | b"vkCmdBeginRendering"
-            | b"vkCmdEndRendering" => caps.version >= API_VERSION_1_3,
+            | b"vkCmdEndRendering" => caps.version >= crate::ApiVersion::V1_3,
             b"vkGetRenderingAreaGranularity"
             | b"vkCmdPushDescriptorSet"
             | b"vkCmdPushDescriptorSetWithTemplate"
@@ -5607,7 +5613,7 @@ impl DeviceTable {
             | b"vkCmdPushDescriptorSet2"
             | b"vkCmdPushDescriptorSetWithTemplate2"
             | b"vkCmdSetRenderingAttachmentLocations"
-            | b"vkCmdSetRenderingInputAttachmentIndices" => caps.version >= API_VERSION_1_4,
+            | b"vkCmdSetRenderingInputAttachmentIndices" => caps.version >= crate::ApiVersion::V1_4,
 
             _ => false,
         };

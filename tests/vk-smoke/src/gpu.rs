@@ -4,7 +4,7 @@
 use crate::failure::{Context, Outcome, fail};
 use crate::owned::{OwnedDevice, OwnedInstance};
 use crate::text;
-use tessera_vk::{fixed_str, vk};
+use tessera_vk::{ApiVersion, fixed_str, vk};
 
 /// A physical device of an instance, with what the smoke test needs of it. It is built by
 /// [`pick`], which checks every requirement, or by the vouching [`Gpu::new`].
@@ -134,7 +134,7 @@ fn qualify(instance: &OwnedInstance, physical: vk::PhysicalDevice) -> Outcome<Gp
     // SAFETY: `physical` was enumerated from the live `instance`.
     let properties = unsafe { instance.get_physical_device_properties(physical) };
     let name = fixed_str(&properties.device_name);
-    if properties.api_version < vk::API_VERSION_1_4 {
+    if !ApiVersion::new(properties.api_version).is_ok_and(|v| v >= ApiVersion::V1_4) {
         return fail(format!("{name}: Vulkan below 1.4"));
     }
     // SAFETY: as above.

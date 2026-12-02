@@ -191,9 +191,8 @@ fn messenger_info(collector: &Collector) -> vk::DebugUtilsMessengerCreateInfoEXT
 impl Session {
     /// Loads the system's Vulkan library and creates the instance (Vulkan 1.4) with the validation
     /// layer and a messenger, requesting synchronization validation (`validate_sync` through
-    /// `VK_EXT_layer_settings`, verified by [`Session::probe`]). A
-    /// messenger is also chained into the create info, so instance creation and destruction are
-    /// counted too.
+    /// `VK_EXT_layer_settings`, verified by [`Session::probe`]). A messenger is also chained into
+    /// the create info, so instance creation and destruction are counted too.
     ///
     /// # Safety
     ///

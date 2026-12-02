@@ -5,6 +5,8 @@
 //! - [`Entry`], [`Instance`], [`Device`]: loaded dispatch objects; every command is an
 //!   `unsafe fn` on the one its first parameter belongs to.
 //! - [`EntryTable`], [`InstanceTable`], [`DeviceTable`]: the raw function tables.
+//! - [`ApiVersion`], [`InstanceCapabilities`], [`DeviceCapabilities`]: the checked versions and
+//!   enabled extensions that select callable command spellings; [`CapabilityError`].
 //! - [`system_library`], [`Library`]: load and verify a named Windows system module, then keep
 //!   it loaded. [`Entry::load`] uses this policy for `vulkan-1.dll`.
 //! - [`fixed_str`]: the text in a fixed-size `char` array (`vk::LayerProperties::layer_name`).
@@ -36,7 +38,7 @@ mod text;
 pub mod vk;
 
 pub use bytes::{AlignedBytes, Plain};
-pub use capabilities::Capabilities;
+pub use capabilities::{ApiVersion, CapabilityError, DeviceCapabilities, InstanceCapabilities};
 pub use device::Device;
 pub use entry::Entry;
 pub use generated::tables::{DeviceTable, EntryTable, InstanceTable};

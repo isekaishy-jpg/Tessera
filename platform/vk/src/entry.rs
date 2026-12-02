@@ -1,5 +1,6 @@
 //! `Entry`: the global commands (`vkCreateInstance`, the instance enumerations).
 
+use crate::capabilities::{ApiVersion, InstanceCapabilities, raw_names};
 use crate::generated::tables::EntryTable;
 use crate::instance::Instance;
 use crate::result::{self, LoadError, Result};
@@ -84,6 +85,11 @@ impl Entry {
     ///
     /// When `vkCreateInstance` or `vkGetInstanceProcAddr` is not loaded, before anything is
     /// created.
+    ///
+    /// # Errors
+    ///
+    /// The driver's error, or `ERROR_INCOMPATIBLE_DRIVER` without calling it when
+    /// `VkApplicationInfo::apiVersion` is not a Vulkan version ([`ApiVersion::new`]).
     pub unsafe fn create_instance(
         &self,
         create_info: &vk::InstanceCreateInfo<'_>,
@@ -94,16 +100,17 @@ impl Entry {
         // holds.
         let get = crate::loaded(self.table.get_instance_proc_addr, "vkGetInstanceProcAddr");
         // SAFETY: the caller provides a valid instance creation structure and optional app info.
-        let version =
+        let raw =
             unsafe { create_info.p_application_info.as_ref() }.map_or(0, |app| app.api_version);
-        let mut caps = crate::Capabilities::new(version, &[]);
+        let version = ApiVersion::new(raw).map_err(|_| vk::Result::ERROR_INCOMPATIBLE_DRIVER)?;
         // SAFETY: valid instance creation supplies the counted extension names.
-        unsafe {
-            caps.include_raw(
+        let names = unsafe {
+            raw_names(
                 create_info.pp_enabled_extension_names,
                 create_info.enabled_extension_count,
             )
         };
+        let caps = InstanceCapabilities::new(version, &names);
         let mut instance = vk::Instance::null();
         // SAFETY: the caller upholds the valid usage; every pointer comes from a live reference
         // or local.

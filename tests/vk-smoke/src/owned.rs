@@ -367,9 +367,10 @@ impl OwnedInstance {
     ///
     /// # Safety
     ///
-    /// The instance must satisfy [Self::new] and use this collector for its callback data.
+    /// The instance must satisfy [`OwnedInstance::new`] and use this collector for its callback
+    /// data.
     pub(crate) unsafe fn with_validation(instance: Instance, collector: Arc<Collector>) -> Self {
-        // SAFETY: the caller supplies the same ownership and dispatch guarantees as new.
+        // SAFETY: the caller supplies the same ownership and dispatch guarantees as `new`.
         let mut owner = unsafe { Self::new(instance) };
         owner.validation = Some(ManuallyDrop::new(collector));
         owner

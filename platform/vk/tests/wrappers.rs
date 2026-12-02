@@ -1,5 +1,6 @@
 //! The command wrappers' shape rules and protocol forms, and the runtime's create commands, on
-//! mock function tables built with `from_parts`: each mock records what it received in
+//! mock function tables, built with `from_parts` or loaded through mock resolvers (`Device::load`
+//! here, `Entry::from_proc_addr` in `dispatch`): each mock records what it received in
 //! thread-local state (tests run in parallel threads), and the tests assert on the records. A mock
 //! never asserts: a panic cannot unwind out of an `extern "system"` function, so it would abort
 //! every test in the binary.
@@ -20,6 +21,17 @@ thread_local! {
     static SEEN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     /// Records a consuming mock still holds, oldest first.
     static RECORDS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// The `apiVersion` the physical-device properties mock reports.
+    static DEVICE_VERSION: Cell<u32> = const { Cell::new(vk::API_VERSION_1_4) };
+}
+
+/// `vkGetPhysicalDeviceProperties` reporting [`DEVICE_VERSION`].
+unsafe extern "system" fn physical_device_properties(
+    _: vk::PhysicalDevice,
+    out: *mut vk::PhysicalDeviceProperties,
+) {
+    // SAFETY: the wrapper passes a live output.
+    unsafe { (*out).api_version = DEVICE_VERSION.with(Cell::get) };
 }
 
 /// Calls the current mock received.
@@ -520,16 +532,18 @@ fn device_commands_load_through_the_instance_with_alias_fallback() {
         vk::Instance::from_raw(token(1)),
         InstanceTable {
             get_device_proc_addr: Some(device_proc_addr),
+            get_physical_device_properties: Some(physical_device_properties),
             ..Default::default()
         },
     );
-    // SAFETY: the mock returns a function only for the alias name.
+    let gpu = vk::PhysicalDevice::from_raw(token(3));
+    // SAFETY: the properties mock writes only its output; the proc-address mock returns a
+    // function only for the alias name.
     let d = unsafe {
-        Device::load(
-            &instance,
-            vk::Device::from_raw(token(2)),
-            &[c"VK_KHR_draw_indirect_count"],
-        )
+        let caps = instance
+            .device_capabilities(gpu, &[c"VK_KHR_draw_indirect_count"])
+            .unwrap();
+        Device::load(&instance, vk::Device::from_raw(token(2)), &caps)
     };
     assert!(
         d.table().cmd_draw_indirect_count.is_some(),
@@ -591,7 +605,29 @@ fn a_missing_loader_panics_before_anything_is_created() {
         )
     }));
     assert!(created.is_err(), "no vkGetDeviceProcAddr: a panic");
-    assert_eq!(calls(), 0, "neither object was created");
+    let instance = Instance::from_parts(
+        vk::Instance::from_raw(token(1)),
+        InstanceTable {
+            create_device: Some(create_device),
+            get_device_proc_addr: Some(device_proc_addr),
+            ..Default::default()
+        },
+    );
+    // SAFETY: as above.
+    let created = panic::catch_unwind(AssertUnwindSafe(|| unsafe {
+        instance.create_device(
+            vk::PhysicalDevice::from_raw(token(2)),
+            &vk::DeviceCreateInfo::default(),
+            None,
+        )
+    }));
+    let message = created.err().and_then(|e| e.downcast::<String>().ok());
+    assert_eq!(
+        message.as_deref().map(String::as_str),
+        Some("vkGetPhysicalDeviceProperties is not loaded"),
+        "no vkGetPhysicalDeviceProperties: a panic naming it"
+    );
+    assert_eq!(calls(), 0, "no object was created");
 }
 
 #[test]
