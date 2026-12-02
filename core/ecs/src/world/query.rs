@@ -90,6 +90,21 @@ pub struct QueryAccess {
     required: SmallVec<[usize; 4]>,
     /// Types excluded by every branch of the query.
     excluded: SmallVec<[usize; 4]>,
+    /// Dense value terms by increasing descriptor: what a table binding borrows.
+    dense: SmallVec<[(usize, Mode); 8]>,
+    /// Whether any value or membership term lives in sparse or toggle storage.
+    aux: bool,
+}
+
+/// How a table binding borrows one dense descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Mode {
+    /// Shared, from the bound table only.
+    Read,
+    /// Shared, from the bound table or, for graph traversal, from any table of the family.
+    Across,
+    /// Exclusive, with change tracking. Validation keeps it the only term of its descriptor.
+    Write,
 }
 
 impl QueryAccess {
@@ -105,6 +120,25 @@ impl QueryAccess {
             stamps: Default::default(),
             required: Default::default(),
             excluded: Default::default(),
+            dense: Default::default(),
+            aux: false,
+        }
+    }
+
+    /// Record how a dense term is bound, keeping the widest mode of a repeated descriptor.
+    fn project(&mut self, id: usize, mode: Mode) {
+        match self.dense.binary_search_by_key(&id, |&(key, _)| key) {
+            Ok(at) => self.dense[at].1 = self.dense[at].1.max(mode),
+            Err(at) => self.dense.insert(at, (id, mode)),
+        }
+    }
+
+    /// Record a term of storage policy `T::STORAGE`: dense terms join the projection.
+    fn bind_term<T: Component>(&mut self, id: usize, mode: Mode) {
+        if T::STORAGE == crate::Storage::Dense {
+            self.project(id, mode);
+        } else {
+            self.aux = true;
         }
     }
 
@@ -187,6 +221,7 @@ impl QueryAccess {
         if !self.across.contains(&id) {
             self.across.push(id);
         }
+        self.bind_term::<T>(id, Mode::Across);
         Ok(id)
     }
 
@@ -210,6 +245,7 @@ impl QueryAccess {
         } else if !self.reads.contains(&id) {
             self.reads.push(id);
         }
+        self.bind_term::<T>(id, if write { Mode::Write } else { Mode::Read });
         if required && !self.required.contains(&id) {
             self.required.push(id);
         }

@@ -1,3 +1,5 @@
+//! Change observation across schedules, state entries, world moves and undo.
+
 use super::*;
 
 #[test]
@@ -123,6 +125,7 @@ fn structural_query_tracks_incoming_rows_and_restored_live_owners() {
     let incoming = source.move_to(&mut dest, &[last]).unwrap()[0];
     check(&mut dest, &[(incoming, 33)]);
 }
+
 #[test]
 fn a_moved_world_discards_unfinished_dispatch_before_its_next_operation() {
     let mut world = World::new();

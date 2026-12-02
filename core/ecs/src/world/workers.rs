@@ -1,4 +1,4 @@
-//! Scoped jobs share a schedule-owned pool. The calling thread runs its own group.
+//! Scoped jobs share a world-owned pool. The calling thread runs its own group.
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::thread;
 
 #[cfg(test)]
-#[path = "../../../tests/boundaries/workers.rs"]
+#[path = "../../tests/boundaries/workers.rs"]
 mod tests;
 
 /// Jobs are submitted only by join, which waits for their borrowed work to finish.
@@ -17,18 +17,18 @@ struct Job {
     finished: mpsc::SyncSender<thread::Result<()>>,
 }
 
-/// A schedule grows its pool only when a submitted branch needs another worker.
+/// The pool grows only when a submitted branch needs another worker.
 #[derive(Default)]
 struct State {
     /// Jobs published by joins that still own the borrowed inputs.
     jobs: VecDeque<Job>,
-    /// Handles are taken and joined at schedule shutdown.
+    /// Handles are taken and joined when the pool is dropped.
     threads: Vec<thread::JoinHandle<()>>,
-    /// Set only when the schedule has no outstanding invocations.
+    /// Set only when the pool has no outstanding invocations.
     closed: bool,
 }
 
-/// Schedule-owned work and the workers waiting for it.
+/// Pool-owned work and the workers waiting for it.
 #[derive(Default)]
 struct Queue {
     /// Protects job publication and thread creation together.
@@ -62,10 +62,10 @@ impl Queue {
     }
 }
 
-/// Idle threads belong to the schedule and are joined when it releases the pool.
+/// Idle threads belong to one world and are joined when its last handle to the pool drops.
 #[derive(Default)]
-pub(super) struct Pool {
-    /// Shared only with this schedule's workers.
+pub(in crate::world) struct Pool {
+    /// Shared only with this pool's workers.
     queue: Arc<Queue>,
 }
 
@@ -136,30 +136,30 @@ impl Drop for Pool {
 /// Minimum row count per scheduled row worker.
 pub(in crate::world) const ROWS_PER_WORKER: usize = 65_536;
 
-/// The part of the frame's worker budget available to a batch or query.
+/// The part of an admitted worker budget available to a batch, system or query.
 #[derive(Clone, Copy)]
 pub(in crate::world) struct Workers<'a> {
     /// Includes the caller.
     pub(in crate::world) limit: usize,
-    /// Maximum useful threads in this frame, including the caller.
+    /// Maximum useful threads for this admission, including the caller.
     capacity: usize,
     /// Allocated only when a batch or row traversal actually splits.
     pool: &'a OnceLock<Pool>,
 }
 
 impl<'a> Workers<'a> {
-    /// Even an unlimited caller cannot use more workers than its systems and rows admit.
-    pub(super) fn frame(
-        pool: &'a mut OnceLock<Pool>,
-        limit: usize,
-        systems: usize,
-        rows: usize,
-    ) -> Self {
-        let capacity = limit.min(
-            systems
-                .max(1)
-                .saturating_mul(rows.div_ceil(ROWS_PER_WORKER).max(1)),
-        );
+    /// A batch admits one worker per `ROWS_PER_WORKER` rows of each system's weight, at least
+    /// one per system, and never more than the cap or fewer than the caller.
+    pub(in crate::world) fn admit(pool: &'a OnceLock<Pool>, cap: usize, weights: &[usize]) -> Self {
+        let wanted = weights.iter().fold(0usize, |sum, &rows| {
+            sum.saturating_add(rows.div_ceil(ROWS_PER_WORKER).max(1))
+        });
+        Self::all(pool, cap.min(wanted))
+    }
+
+    /// A standalone query may split across the whole cap, including the caller.
+    pub(in crate::world) fn all(pool: &'a OnceLock<Pool>, cap: usize) -> Self {
+        let capacity = cap.max(1);
         Self {
             limit: capacity,
             capacity,
@@ -182,7 +182,7 @@ impl<'a> Workers<'a> {
     }
 
     /// Run each nonempty group once. The caller retains the first, reservation-ordered group.
-    pub(super) fn groups<T: Send>(self, jobs: &mut [T], run: &(impl Fn(&mut T) + Sync)) {
+    pub(in crate::world) fn groups<T: Send>(self, jobs: &mut [T], run: &(impl Fn(&mut T) + Sync)) {
         if jobs.len() <= 1 {
             jobs.iter_mut().for_each(run);
             return;

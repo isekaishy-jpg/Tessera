@@ -1,11 +1,11 @@
-//! Check borrowed worker completion, panic propagation, reuse and shutdown.
+//! Check borrowed worker completion, panic propagation, reuse, shutdown and admission.
 
 use super::*;
 
 #[test]
-fn both_panic_paths_join_and_the_schedule_can_reuse_the_worker() {
-    let mut pool = OnceLock::new();
-    let budget = Workers::frame(&mut pool, 2, 2, 0);
+fn both_panic_paths_join_and_the_pool_can_reuse_the_worker() {
+    let pool = OnceLock::new();
+    let budget = Workers::admit(&pool, 2, &[0, 0]);
     let mut caller = 0;
     let mut remote = 0;
     let mut first = None;
@@ -37,12 +37,12 @@ fn both_panic_paths_join_and_the_schedule_can_reuse_the_worker() {
         },
     );
     assert_eq!((caller, remote), (2, 3));
-    let budget = Workers::frame(&mut pool, 4, 4, 0);
+    let budget = Workers::admit(&pool, 4, &[0; 4]);
     let mut groups = [0; 4];
     budget.groups(&mut groups, &|group| *group += 1);
     assert_eq!(groups, [1; 4]);
-    let mut large = OnceLock::new();
-    let budget = Workers::frame(&mut large, usize::MAX, 32_000, 2_000_000);
+    let large = OnceLock::new();
+    let budget = Workers::all(&large, usize::MAX);
     budget.join(|| {}, || {});
     assert_eq!(
         large
@@ -56,4 +56,17 @@ fn both_panic_paths_join_and_the_schedule_can_reuse_the_worker() {
             .len(),
         1
     );
+}
+
+#[test]
+fn admission_counts_each_weight_within_the_cap_and_keeps_the_caller() {
+    let pool = OnceLock::new();
+    let limit = |cap, weights: &[usize]| Workers::admit(&pool, cap, weights).limit;
+    assert_eq!(limit(6, &[1_000_000]), 6);
+    assert_eq!(limit(4, &[100_000]), 2);
+    assert_eq!(limit(6, &[10, 10]), 2);
+    assert_eq!(limit(6, &[]), 1);
+    assert_eq!(limit(1, &[1_000_000, 1_000_000]), 1);
+    assert_eq!(Workers::all(&pool, 0).limit, 1);
+    assert!(pool.get().is_none(), "admission alone starts no thread");
 }

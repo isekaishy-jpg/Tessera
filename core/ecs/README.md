@@ -44,12 +44,13 @@ borrow, an optional read, `Has<T>`, a shared value, table data, or a tuple of up
 foreign and stale handles. `each_slices` supplies contiguous matching ranges for dense terms.
 Taking a mutable slice stamps every row in its range. A dense `SliceRef` or `SliceMut` reports
 its `component()` and an opaque `origin()` naming its table rows. Terms of one callback share an
-origin. Only queries issue these slices. `par_each` splits disjoint row chunks and
-joins the workers before returning. Mutable sparse queries can split work whether the planner
-scans table rows or starts with sparse membership. Each worker owns its values and change
-stamps. A standalone `QueryState` visits mutable `Toggle` values serially because it uses
-one representative. The scheduler can run systems with disjoint mutable toggle grants in
-parallel. The tag occupies zero data bytes and each granted entity owns its change stamp.
+origin. Only queries issue these slices. `par_each` splits disjoint row chunks on the
+world's worker threads and joins them before returning. Repeated calls reuse those threads.
+Mutable sparse queries can split work whether the planner scans table rows or starts with
+sparse membership. Each worker owns its values and change stamps. A standalone `QueryState`
+visits mutable `Toggle` values serially because it uses one representative. The scheduler can
+run systems with disjoint mutable toggle grants in parallel. The tag occupies zero data bytes
+and each granted entity owns its change stamp.
 Use `world.lookup::<T>()` for repeated component reads under a shared world borrow.
 
 Use `With<T>`, `Without<T>`, `Changed<T>`, `Added<T>` and `Enabled<T>` as filters.
@@ -95,9 +96,12 @@ original machine may retry. A replacement machine of the same state type may abo
 `run` advances the world tick and delivers events, then executes compatible functions in batches.
 A batch that observes `Changed` or `Added` advances the tick again before its commands publish.
 The reader sees later writes on its next successful run. Events still rotate once per outer frame.
-Use `set_workers` to cap parallelism and `set_work` to estimate work beyond the first query.
-Each schedule starts background workers on demand and reuses them across frames. Changing
-the worker cap or dropping the schedule joins its background threads.
+Use `set_workers` to cap the threads a batch uses, the calling thread included, and `set_work`
+to estimate work beyond the first query. A system's weight is the larger of the rows its first
+query selects and its `set_work` estimate. Each batch admits one thread per 65,536 rows of each
+system's weight, at least one per system, within the cap. The world owns the worker threads.
+They start on demand and are reused across schedules, frames and standalone `par_each` calls.
+Lowering the cap leaves extra threads idle. Dropping the world joins them.
 `run_sequential` uses the same publication boundaries on one thread. A command-created handle
 can be referenced immediately and becomes live during playback. Commands apply in system order
 after the batch. An interruption drops pending payloads. Earlier published mutations persist.
@@ -118,11 +122,15 @@ many-target source the old-value hook receives the complete list. Surviving neig
 the final replacement or removal of their own forward components.
 
 `set_profiling(true)` records each system's last and mean execution time and the time spent
-applying deferred outputs. Run `cargo bench -p tessera-ecs --bench schedule` for the 24-system
-partitioned frame, 10,000 observed insertions, and two 600-frame gameplay simulations. The
-partitioned benchmark uses row-parallel matrix and bounds updates. The optional `-- --serial-rows`
-keeps these loops on each system's thread. Each game frame checks entity count and extracted
-state against an independent sequential run.
+applying deferred outputs. `SystemTiming::workers` is the threads lent to the system's last
+measured run: its share of the batch's admission, or 1 for an exclusive function.
+
+Run `cargo bench -p tessera-ecs --bench schedule` for the 24-system partitioned frame, 10,000
+observed insertions, and two 600-frame gameplay simulations. The partitioned benchmark uses
+row-parallel matrix and bounds updates. The optional `-- --serial-rows` keeps these loops on
+each system's thread. Each game frame checks entity count and extracted state against an
+independent sequential run. The `seeding` mode prints the threads admitted to its first
+frame's query as `seeding.first_workers`.
 
 | Scheduled workload | Median on the reference Windows machine | Limit |
 | --- | ---: | ---: |

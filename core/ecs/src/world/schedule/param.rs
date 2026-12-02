@@ -99,7 +99,7 @@ pub(super) struct Inputs<'w> {
     /// Selections transferred exactly once to each query parameter in declaration order.
     selections: Vec<Option<Rows>>,
     /// Workers admitted to parallel row iteration within this function.
-    workers: super::Workers<'w>,
+    workers: crate::world::workers::Workers<'w>,
     /// Allocation directory pinned by the enclosing batch.
     directory: &'w Directory<'w>,
     /// Origin for additional entity reservations.

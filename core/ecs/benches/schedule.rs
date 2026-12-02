@@ -214,6 +214,7 @@ fn kernel(x: f32) -> f32 {
 fn seeding() {
     let mut first = Vec::new();
     let mut warm = Vec::new();
+    let mut admitted = Vec::new();
     for _ in 0..5 {
         let mut world = World::new();
         let mut schedule = Schedule::new();
@@ -249,6 +250,7 @@ fn seeding() {
             let elapsed = work.last.as_secs_f64() * 1000.0;
             if frame == 0 {
                 first.push(elapsed);
+                admitted.push(work.workers);
             } else {
                 warm.push(elapsed);
             }
@@ -268,6 +270,8 @@ fn seeding() {
     }
     timing::observe("seeding.query_first", first, "ms");
     timing::observe("seeding.query_warm", warm, "ms");
+    // Threads admitted to the first frame's query from the rows seeded before it.
+    println!("seeding.first_workers {admitted:?}");
 }
 
 fn main() {

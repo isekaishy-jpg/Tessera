@@ -385,3 +385,183 @@ fn unwinding_query_preserves_partial_writes_and_its_previous_observation_window(
     q.each(&mut w, |p| retry.push(p.0)).unwrap();
     assert_eq!(retry, [10]);
 }
+
+#[test]
+fn repeated_standalone_par_each_reuses_the_world_workers() {
+    // Miri runs the same calls on fewer rows; its single reported CPU never splits.
+    let (count, calls) = if cfg!(miri) { (4096, 3) } else { (100_000, 20) };
+    let mut w = World::new();
+    w.spawn_batch((0..count).map(|i| (Position(i), Speed(1))))
+        .unwrap();
+    let mut q = QueryState::<(&mut Position, &Speed)>::new(&mut w).unwrap();
+    let threads = std::sync::Mutex::new(std::collections::HashSet::new());
+    thread_local!(static SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    for _ in 0..calls {
+        q.par_each(&mut w, |(mut p, s)| {
+            p.0 += s.0;
+            if !SEEN.replace(true) {
+                threads.lock().unwrap().insert(std::thread::current().id());
+            }
+        })
+        .unwrap();
+    }
+    // Threads started per call would each add a new identity.
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    assert!(threads.lock().unwrap().len() <= available);
+    let mut sum = 0i64;
+    q.each(&mut w, |(p, _)| sum += i64::from(p.0)).unwrap();
+    let count = i64::from(count);
+    assert_eq!(sum, count * (count - 1) / 2 + count * i64::from(calls));
+}
+
+#[derive(Clone)]
+struct Mass(i32);
+impl Component for Mass {}
+
+/// Rows per table: enough for a standalone split outside Miri.
+fn table_rows() -> i32 {
+    if cfg!(miri) { 64 } else { 3000 }
+}
+
+/// Apply one position update through `each`, `par_each` and a scheduled `par_each`, each on a
+/// freshly built world, and compare every position with the expectation built beside it.
+macro_rules! check_update {
+    ($build:expr, $data:ty, $update:expr) => {
+        for form in ["each", "par_each", "scheduled"] {
+            let (mut w, rows, expected): (World, Vec<Entity>, Vec<i32>) = $build;
+            match form {
+                "each" => QueryState::<$data>::new(&mut w)
+                    .unwrap()
+                    .each(&mut w, $update)
+                    .unwrap(),
+                "par_each" => QueryState::<$data>::new(&mut w)
+                    .unwrap()
+                    .par_each(&mut w, $update)
+                    .unwrap(),
+                _ => {
+                    let mut s = Schedule::new();
+                    s.add(&mut w, "update", |mut q: Query<'_, $data>| {
+                        q.par_each($update)
+                    })
+                    .unwrap();
+                    s.run(&mut w).unwrap();
+                }
+            }
+            let actual: Vec<i32> = rows
+                .iter()
+                .map(|&e| w.get::<Position>(e).unwrap().0)
+                .collect();
+            assert_eq!(actual, expected, "{form}");
+        }
+    };
+}
+
+#[test]
+fn bindings_with_several_writes_or_shared_terms_match_a_serial_update() {
+    let n = table_rows();
+    check_update!(
+        {
+            let mut w = World::new();
+            let mut rows = w
+                .spawn_batch((0..n).map(|i| (Position(i), Speed(i % 5))))
+                .unwrap();
+            rows.extend(
+                w.spawn_batch((0..n).map(|i| (Position(-i), Speed(3), Mass(2))))
+                    .unwrap(),
+            );
+            let expected = (0..n)
+                .map(|i| i + i % 5)
+                .chain((0..n).map(|i| 6 - i))
+                .collect();
+            (w, rows, expected)
+        },
+        (&mut Position, &mut Speed, Option<&Mass>),
+        |(mut p, mut s, m)| {
+            p.0 += s.0 * m.map_or(1, |m| m.0);
+            s.0 += 1;
+        }
+    );
+    // Even leaves name a middle row, whose Speed is the nearest; odd leaves name a root; every
+    // seventh has no parent and is skipped. Middle rows read their root, not their own Speed.
+    check_update!(
+        {
+            let mut w = World::new();
+            let roots: Vec<_> = (1..=4).map(|i| w.spawn((Speed(i),)).unwrap()).collect();
+            let mut rows = w.spawn_batch((0..n).map(|i| (Position(i),))).unwrap();
+            let middle = w
+                .spawn_batch((0..n).map(|i| (Position(i), Speed(100))))
+                .unwrap();
+            let mut expected = Vec::new();
+            for (at, &leaf) in rows.iter().enumerate() {
+                let i = at as i32;
+                expected.push(if i % 7 == 0 {
+                    i
+                } else if i % 2 == 0 {
+                    w.relate::<ChildOf>(leaf, middle[at]).unwrap();
+                    i + 100
+                } else {
+                    w.relate::<ChildOf>(leaf, roots[at % 4]).unwrap();
+                    i + i % 4 + 1
+                });
+            }
+            for (at, &e) in middle.iter().enumerate() {
+                w.relate::<ChildOf>(e, roots[at % 4]).unwrap();
+                expected.push(at as i32 + at as i32 % 4 + 1);
+            }
+            rows.extend(middle);
+            (w, rows, expected)
+        },
+        (&mut Position, Up<ChildOf, Speed>),
+        |(mut p, s)| p.0 += s.0
+    );
+    check_update!(
+        {
+            let mut w = World::new();
+            let rows = w.spawn_batch((0..n).map(|i| (Position(i),))).unwrap();
+            for (i, &e) in rows.iter().enumerate() {
+                if i % 3 == 0 {
+                    w.insert(e, Effect(i as i32)).unwrap();
+                }
+                if i % 4 == 0 {
+                    w.insert(e, Glow).unwrap();
+                }
+            }
+            let expected = (0..n)
+                .map(|i| i + if i % 3 == 0 { i } else { 0 } + i32::from(i % 4 == 0))
+                .collect();
+            (w, rows, expected)
+        },
+        (&mut Position, Option<&Effect>, Has<Glow>),
+        |(mut p, e, glow)| p.0 += e.map_or(0, |e| e.0) + i32::from(glow)
+    );
+}
+
+#[test]
+fn inherited_dense_and_sparse_values_bind_beside_a_write() {
+    let n = table_rows();
+    check_update!(
+        {
+            let mut w = World::new();
+            let base = w.spawn_prefab((Speed(3), Effect(4))).unwrap();
+            let mut rows = Vec::new();
+            let mut expected = Vec::new();
+            for i in 0..n {
+                let e = w.instantiate(base).unwrap();
+                w.insert(e, Position(i)).unwrap();
+                let speed = if i % 5 == 0 { 10 } else { 3 };
+                let effect = if i % 6 == 0 { 20 } else { 4 };
+                if speed != 3 {
+                    w.insert(e, Speed(speed)).unwrap();
+                }
+                if effect != 4 {
+                    w.insert(e, Effect(effect)).unwrap();
+                }
+                rows.push(e);
+                expected.push(i + speed + effect);
+            }
+            (w, rows, expected)
+        },
+        (&mut Position, Inherit<Speed>, Inherit<Effect>),
+        |(mut p, s, e)| p.0 += s.0 + e.0
+    );
+}

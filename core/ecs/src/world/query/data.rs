@@ -385,6 +385,10 @@ impl<T: Component> QueryData for Has<T> {
         if !a.has.contains(&id) {
             a.has.push(id);
         }
+        // Dense membership is read from the table shape; only a store needs a lease.
+        if T::STORAGE != Storage::Dense {
+            a.aux = true;
+        }
         Ok(id)
     }
     fn matches(_: &usize, _: &[usize], _: &[(usize, usize)]) -> bool {

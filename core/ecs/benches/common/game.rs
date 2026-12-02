@@ -28,8 +28,8 @@ components!(
 /// Seconds advanced per simulation frame.
 const DT: f32 = 1.0 / 60.0;
 
-#[derive(Clone)]
 /// Projectile with a finite lifetime and a generational target.
+#[derive(Clone)]
 struct Shot {
     /// Seconds before delivery.
     remaining: f32,
@@ -37,22 +37,22 @@ struct Shot {
     victim: Entity,
 }
 impl Component for Shot {}
-#[derive(Clone)]
 /// Remaining burn duration on an affected actor.
+#[derive(Clone)]
 struct Fire(f32);
 impl Component for Fire {
     const STORAGE: Storage = Storage::Sparse;
 }
-#[derive(Clone)]
 /// Frequently toggled gameplay tag.
+#[derive(Clone)]
 struct Stun;
 impl Component for Stun {
     const STORAGE: Storage = Storage::Toggle;
 }
 /// Damage delivered to a particular actor on the next frame.
 struct Hit(Entity);
-#[derive(Default, PartialEq, Debug)]
 /// Cumulative render extraction compared after every frame.
+#[derive(Default, PartialEq, Debug)]
 struct Extract {
     /// Number of transform rows extracted.
     count: usize,

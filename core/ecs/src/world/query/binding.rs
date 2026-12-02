@@ -2,7 +2,7 @@
 
 use super::execution::Rows;
 use super::slice::Place;
-use super::{QueryAccess, World};
+use super::{Mode, QueryAccess, World};
 use crate::auxiliary::{Auxiliary, Membership};
 use crate::column::Changes;
 use crate::family::Entry;
@@ -67,70 +67,52 @@ impl<'w, 'r> Bindings<'w, 'r> {
         let table = &mut world.tables.list[index];
         let mut leases = SmallVec::new();
         let values = &mut world.tables.values;
-        if access.writes.is_empty() {
-            for &id in &access.reads {
-                if table.position(id).is_some() {
-                    leases.push((id, Some(Lease::Read(values.entry(id)))));
-                } else if access.across.contains(&id)
-                    && let Some(entry) = values.existing(id)
-                {
-                    leases.push((id, Some(Lease::Remote(entry))));
-                }
-            }
-        } else if let [id] = access.writes[..]
-            && access.reads.len() <= 1
-            && access.across.is_empty()
-        {
-            let read = access
-                .reads
-                .first()
-                .copied()
-                .filter(|&r| table.position(r).is_some());
-            if let Some(pos) = table.position(id) {
-                let write = if let Some(r) = read {
-                    let (a, b) = values.pair_mut(id, r);
-                    leases.push((r, Some(Lease::Read(b))));
-                    a
-                } else {
-                    values.entry_mut(id)
-                };
-                table.uniform_spawn = None;
+        // A dense term binds where the table owns its column; a traversal read also binds an
+        // installed family the table lacks, for values at targets in other tables.
+        let bound = access.dense.iter().filter_map(|&(id, mode)| {
+            let owned = table.position(id).is_some();
+            (owned || mode == Mode::Across && values.existing(id).is_some())
+                .then_some((id, mode, owned))
+        });
+        if access.dense.iter().all(|&(_, mode)| mode != Mode::Write) {
+            for (id, _, owned) in bound {
+                let family = values.entry(id);
                 leases.push((
                     id,
-                    Some(Lease::Write(write, &mut table.columns[pos].changes)),
+                    Some(if owned {
+                        Lease::Read(family)
+                    } else {
+                        Lease::Remote(family)
+                    }),
                 ));
-            } else if let Some(r) = read {
-                leases.push((r, Some(Lease::Read(values.entry(r)))));
             }
         } else {
-            let mut columns = table
-                .shape
-                .dense
-                .iter()
-                .copied()
-                .zip(&mut table.columns)
-                .peekable();
-            for (id, family) in values.iter_mut() {
-                if columns.peek().is_none_or(|(key, _)| *key != id) {
-                    if access.across.contains(&id) {
-                        leases.push((id, Some(Lease::Remote(family))));
+            let bound: SmallVec<[(usize, Mode, bool); 8]> = bound.collect();
+            let ids: SmallVec<[usize; 8]> = bound.iter().map(|&(id, ..)| id).collect();
+            // Both walks ascend: projection ids are sorted and columns follow the shape.
+            let mut columns = table.shape.dense.iter().zip(&mut table.columns);
+            for ((id, mode, owned), family) in bound.into_iter().zip(values.disjoint_mut(&ids)) {
+                let lease = match (owned, mode) {
+                    (false, _) => Lease::Remote(family),
+                    (true, Mode::Write) => {
+                        let (_, column) = columns
+                            .find(|&(&key, _)| key == id)
+                            .expect("an owned descriptor has a column");
+                        table.uniform_spawn = None;
+                        Lease::Write(family, &mut column.changes)
                     }
-                    continue;
-                }
-                let (_, col) = columns.next().unwrap();
-                if access.writes.contains(&id) {
-                    table.uniform_spawn = None;
-                    leases.push((id, Some(Lease::Write(family, &mut col.changes))));
-                } else if access.reads.contains(&id) {
-                    leases.push((id, Some(Lease::Read(family))));
-                }
+                    (true, Mode::Read | Mode::Across) => Lease::Read(family),
+                };
+                leases.push((id, Some(lease)));
             }
         }
-        for (&id, store) in &mut world.auxiliary {
-            if access.writes.contains(&id) {
-                leases.push((id, Some(Lease::WriteAux(store))));
-            } else if access.reads.contains(&id) || access.has.contains(&id) {
-                leases.push((id, Some(Lease::ReadAux(store))));
+        if access.aux {
+            for (&id, store) in &mut world.auxiliary {
+                if access.writes.contains(&id) {
+                    leases.push((id, Some(Lease::WriteAux(store))));
+                } else if access.reads.contains(&id) || access.has.contains(&id) {
+                    leases.push((id, Some(Lease::ReadAux(store))));
+                }
             }
         }
         let rows = table.entities.as_slice();

@@ -236,10 +236,7 @@ impl DynamicSpawner<'_> {
 
     /// Discard staged component values, preserving the grouping and allocated storage.
     pub fn clear(&mut self) {
-        while let Some(id) = self.active.pop() {
-            if id < 64 {
-                self.mask &= !(1 << id);
-            }
+        for id in self.active.drain(..) {
             self.slots[id].as_mut().unwrap().reset();
         }
         self.mask = 0;

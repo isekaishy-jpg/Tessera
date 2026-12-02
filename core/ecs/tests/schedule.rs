@@ -315,8 +315,8 @@ fn scheduled_segments_name_their_own_rows() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     let mut s = Schedule::new();
-    // One system over more than 65 536 live entities is admitted two workers, so its grant is
-    // cut into 16 384-row segments.
+    // One system selecting more than 65 536 rows is admitted two workers, so its grant is cut
+    // into 16 384-row segments.
     s.set_workers(std::num::NonZeroUsize::new(2).unwrap());
     s.add(&mut w, "segments", move |mut q: Query<'_, &Value>| {
         q.each_slices(|values| {
@@ -338,6 +338,77 @@ fn scheduled_segments_name_their_own_rows() {
             origin.ends_with(&format!("start: {start}, end: {end} }}")),
             "{origin}"
         );
+    }
+}
+
+#[test]
+// Under Miri, boundaries/workers.rs and the standalone_and_scheduled_splits test cover admission.
+#[cfg(not(miri))]
+fn batches_admit_workers_from_rows_seeded_earlier_in_the_frame() {
+    let mut w = World::new();
+    let mut s = Schedule::new();
+    s.set_workers(std::num::NonZeroUsize::new(4).unwrap());
+    s.set_profiling(true);
+    // 70 000 rows weigh two 65 536-row workers, under the cap of four.
+    s.add_exclusive("seed", |w| {
+        w.spawn_batch((0..70_000).map(|i| (Value(i),))).unwrap();
+    })
+    .unwrap();
+    s.add(&mut w, "update", |mut q: Query<'_, &mut Value>| {
+        q.par_each(|mut v| v.0 += 1);
+    })
+    .unwrap();
+    s.after("update", "seed").unwrap();
+    s.run(&mut w).unwrap();
+    let workers: Vec<_> = s
+        .timings()
+        .iter()
+        .map(|t| (t.name.as_str(), t.workers))
+        .collect();
+    assert_eq!(workers, [("seed", 1), ("update", 2)]);
+    let mut sum = 0i64;
+    QueryState::<&Value>::new(&mut w)
+        .unwrap()
+        .each(&mut w, |v| sum += i64::from(v.0))
+        .unwrap();
+    assert_eq!(sum, 70_000 * 69_999 / 2 + 70_000);
+}
+
+#[test]
+fn standalone_and_scheduled_splits_share_workers_across_frames_and_caps() {
+    // Miri splits fewer rows; the declared work admits two workers to each batch either way.
+    let count = if cfg!(miri) { 4096 } else { 70_000 };
+    let mut w = World::new();
+    let rows = w.spawn_batch((0..count).map(|i| (Value(i),))).unwrap();
+    let mut s = Schedule::new();
+    s.add(&mut w, "before", |mut q: Query<'_, &mut Value>| {
+        q.par_each(|mut v| v.0 += 1);
+    })
+    .unwrap();
+    // A standalone split between two parallel batches runs on the same world pool.
+    s.add_exclusive("standalone", |w| {
+        QueryState::<&mut Value>::new(w)
+            .unwrap()
+            .par_each(w, |mut v| v.0 *= 2)
+            .unwrap();
+    })
+    .unwrap();
+    s.add(&mut w, "after", |mut q: Query<'_, &mut Value>| {
+        q.par_each(|mut v| v.0 -= 3);
+    })
+    .unwrap();
+    s.after("standalone", "before").unwrap();
+    s.after("after", "standalone").unwrap();
+    s.set_work("before", 100_000).unwrap();
+    s.set_work("after", 100_000).unwrap();
+    let frame = |v: i32| (v + 1) * 2 - 3;
+    let mut expected: Vec<i32> = (0..count).collect();
+    for cap in [4, 2, 2] {
+        s.set_workers(std::num::NonZeroUsize::new(cap).unwrap());
+        s.run(&mut w).unwrap();
+        expected.iter_mut().for_each(|v| *v = frame(*v));
+        let actual: Vec<i32> = rows.iter().map(|&e| w.get::<Value>(e).unwrap().0).collect();
+        assert_eq!(actual, expected, "cap {cap}");
     }
 }
 

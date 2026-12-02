@@ -3,6 +3,7 @@
 use super::binding::Bindings;
 use super::filter::Match;
 use super::*;
+use crate::world::workers::Workers;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
@@ -95,15 +96,16 @@ fn each_row<D: QueryData>(
     });
 }
 
-/// Split only independently borrowable views. Scoped workers leave no detached pool threads.
+/// Split only independently borrowable views. Both halves join on the world's pool before
+/// returning, and each keeps its share of the budget.
 fn parallel<D: QueryData, V: for<'r> Fn(D::Item<'r>) + Sync>(
     view: D::View<'_>,
     entities: &[Entity],
     rows: Rows,
-    workers: usize,
+    budget: Workers<'_>,
     visit: &V,
 ) {
-    if workers <= 1 || entities.len() < PARALLEL_ROWS || !D::divisible(&view) {
+    if budget.limit <= 1 || entities.len() < PARALLEL_ROWS || !D::divisible(&view) {
         each_row::<D>(view, entities, rows, visit);
         return;
     }
@@ -111,10 +113,19 @@ fn parallel<D: QueryData, V: for<'r> Fn(D::Item<'r>) + Sync>(
     let (a, b) = D::split(view, mid);
     let (left, right) = entities.split_at(mid);
     let (selected_a, selected_b) = rows.split(mid);
-    std::thread::scope(|scope| {
-        scope.spawn(move || parallel::<D, V>(a, left, selected_a, workers / 2, visit));
-        parallel::<D, V>(b, right, selected_b, workers - workers / 2, visit);
-    });
+    let lent = budget.limit / 2;
+    budget.join(
+        || {
+            parallel::<D, V>(
+                b,
+                right,
+                selected_b,
+                budget.share(budget.limit - lent),
+                visit,
+            )
+        },
+        move || parallel::<D, V>(a, left, selected_a, budget.share(lent), visit),
+    );
 }
 
 impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
@@ -413,15 +424,18 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
         self.par_each_with_workers(w, workers, visit)
     }
 
-    /// Dispatch with a known worker budget, including on single-core test hosts.
+    /// Dispatch with a known worker budget, including on single-core test hosts. The world's
+    /// pool runs the splits, so repeated calls reuse its threads.
     pub(super) fn par_each_with_workers(
         &mut self,
         w: &mut World,
         workers: usize,
         visit: impl for<'r> Fn(D::Item<'r>) + Sync,
     ) -> Result<(), QueryError> {
+        let pool = std::sync::Arc::clone(&w.workers);
+        let budget = Workers::all(&pool, workers);
         self.visit_tables::<false>(w, workers, |view, entities, rows| {
-            parallel::<D, _>(view, entities, rows, workers, &visit)
+            parallel::<D, _>(view, entities, rows, budget, &visit)
         })
     }
 

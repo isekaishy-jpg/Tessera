@@ -43,6 +43,7 @@ mod writer;
 pub use writer::{ComponentKey, DynamicSpawner};
 mod transfer;
 mod undo;
+mod workers;
 use crate::auxiliary::Auxiliary;
 use crate::table::{Location, Tables};
 pub use bundle::{Bundle, DynamicBundle};
@@ -133,6 +134,9 @@ pub struct World {
     names: relation::Names,
     /// Resolved archetypes for direct prefab instantiation.
     prefabs: relation::prefab::Prefabs,
+    /// Background threads shared by this world's schedules and standalone queries. Callers
+    /// clone the handle before borrowing the world, so a running split never borrows it.
+    workers: std::sync::Arc<std::sync::OnceLock<workers::Pool>>,
 }
 
 impl Default for World {
@@ -175,6 +179,7 @@ impl World {
             graph: Default::default(),
             names: Default::default(),
             prefabs: Default::default(),
+            workers: Default::default(),
         }
     }
 

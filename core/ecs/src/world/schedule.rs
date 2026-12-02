@@ -11,7 +11,6 @@ mod control;
 pub(super) mod events;
 mod graph;
 mod param;
-mod workers;
 pub use commands::Commands;
 pub use control::{FixedStep, RunFlags, State, StateMachine, StepCount, in_state};
 pub use events::Signals;
@@ -20,7 +19,6 @@ pub use param::{
     EventReader, EventWriter, FrameAlloc, IntoSystem, Local, RemovedComponents, Res, ResMut,
     WorldRef,
 };
-pub(in crate::world) use workers::{ROWS_PER_WORKER, Workers};
 
 /// Registration, ordering, parameter acquisition or publication failed.
 #[derive(Debug, Eq, PartialEq)]
@@ -86,15 +84,19 @@ pub struct SystemTiming {
     pub last: Duration,
     /// Arithmetic mean of measured invocations.
     pub mean: Duration,
+    /// Threads lent to the last measured invocation, the calling thread included: its share of
+    /// the batch's admitted workers, and 1 for an exclusive system. 0 before the first.
+    pub workers: usize,
     /// Sum of measured time before rounding the reported mean.
     total: Duration,
 }
 
 impl SystemTiming {
     /// Update the running mean without retaining individual samples.
-    fn observe(&mut self, elapsed: Duration) {
+    fn observe(&mut self, (elapsed, workers): (Duration, usize)) {
         self.runs = self.runs.saturating_add(1);
         self.last = elapsed;
+        self.workers = workers;
         self.total = self.total.saturating_add(elapsed);
         self.mean = Duration::from_secs_f64(self.total.as_secs_f64() / self.runs as f64);
     }
@@ -143,8 +145,6 @@ pub struct Schedule {
     work: Vec<usize>,
     /// Worker cap resolved once per schedule.
     workers: Option<std::num::NonZeroUsize>,
-    /// Background workers reused across this schedule's parallel invocations.
-    pool: std::sync::OnceLock<workers::Pool>,
     /// Explicit memberships used for inherited predicates.
     parents: std::collections::HashMap<String, Vec<String>>,
     /// System and set predicates in registration order.
@@ -215,11 +215,9 @@ impl Schedule {
         Ok(())
     }
 
-    /// Set the maximum threads used by a batch, counting the calling thread.
+    /// Set the maximum threads used by a batch, counting the calling thread. The world keeps
+    /// threads started under an earlier, higher cap idle.
     pub fn set_workers(&mut self, limit: std::num::NonZeroUsize) {
-        if self.workers != Some(limit) {
-            self.pool.take();
-        }
         self.workers = Some(limit);
     }
 
@@ -399,7 +397,7 @@ impl Schedule {
         if self.profile {
             self.apply_time = Duration::ZERO;
         }
-        let workers = if parallel {
+        let cap = if parallel {
             self.workers
                 .get_or_insert_with(|| {
                     std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
@@ -408,7 +406,9 @@ impl Schedule {
         } else {
             1
         };
-        let workers = Workers::frame(&mut self.pool, workers, self.systems.len(), world.len());
+        // Each batch admits workers from its own selections. The handle outlives a world that an
+        // exclusive system replaces, until this frame returns.
+        let pool = std::sync::Arc::clone(&world.workers);
         let batches = self.batches.as_ref().unwrap();
         if batches.len() > 1
             && self.rules.is_empty()
@@ -422,7 +422,8 @@ impl Schedule {
                 batches,
                 &self.work,
                 world,
-                workers,
+                &pool,
+                cap,
                 self.profile.then_some(self.timings.as_mut_slice()),
             );
         }
@@ -449,7 +450,7 @@ impl Schedule {
                     return Err(ScheduleError::ForeignWorld);
                 }
                 if let Some(start) = start {
-                    self.timings[active[0]].observe(start.elapsed());
+                    self.timings[active[0]].observe((start.elapsed(), 1));
                 }
                 continue;
             }
@@ -466,7 +467,7 @@ impl Schedule {
             let estimates: Vec<_> = active.iter().map(|&i| self.work[i]).collect();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let times =
-                    param::run_batch(&mut systems, world, workers, &estimates, self.profile)?;
+                    param::run_batch(&mut systems, world, &pool, cap, &estimates, self.profile)?;
                 // The readers sampled the old tick. Later writes, including this batch's
                 // deferred commands, belong to their next successful observation.
                 if systems

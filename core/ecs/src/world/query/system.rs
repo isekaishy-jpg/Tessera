@@ -7,7 +7,7 @@ use crate::auxiliary::{AuxBuffer, Auxiliary};
 use crate::column::BufferPtr;
 use crate::shared::{Data, Interned};
 use crate::table::{Shape, Tables};
-use crate::world::schedule::{ROWS_PER_WORKER, Workers};
+use crate::world::workers::{ROWS_PER_WORKER, Workers};
 use crate::{Component, Entity, Tick, World};
 use crate::{Shared, TableData};
 use rustc_hash::FxHashMap;
@@ -17,6 +17,9 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::ops::Range;
+
+/// Rows per segment of a grant that may split across workers, so a split can balance its halves.
+const SEGMENT_ROWS: usize = ROWS_PER_WORKER / 4;
 
 /// Only rows already admitted by both the data projection and its filter.
 #[derive(Clone, Default)]
@@ -378,7 +381,7 @@ impl<'w> Directory<'w> {
                 bind(0..table.entities.len(), Some(points));
             } else {
                 let width = if workers.limit > 1 {
-                    16_384
+                    SEGMENT_ROWS
                 } else {
                     usize::MAX
                 };

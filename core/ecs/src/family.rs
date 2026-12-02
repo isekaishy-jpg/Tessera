@@ -2,6 +2,7 @@
 
 use crate::column::Values;
 use crate::registry::{DIRECT_SLOTS, type_bucket};
+use smallvec::SmallVec;
 use std::any::{Any, TypeId};
 
 /// All archetype columns for one component, type-erased at the directory boundary.
@@ -123,12 +124,23 @@ impl Families {
         let [first, second] = self.entries.get_disjoint_mut([a, b]).unwrap();
         (first.as_mut().unwrap(), second.as_mut().unwrap())
     }
-    /// Borrow distinct families once while binding a table query.
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut Entry)> {
-        self.entries
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(id, entry)| Some((id, entry.as_mut()?)))
+    /// Borrow installed families at strictly increasing descriptors in one ascending pass over
+    /// the entries. A repeated, decreasing or uninstalled descriptor panics.
+    pub(crate) fn disjoint_mut(&mut self, ids: &[usize]) -> SmallVec<[&mut Entry; 8]> {
+        let mut borrowed = SmallVec::new();
+        let mut rest = self.entries.as_mut_slice();
+        let mut next = 0;
+        for &id in ids {
+            let skip = id
+                .checked_sub(next)
+                .expect("descriptors are strictly increasing");
+            let (_, tail) = std::mem::take(&mut rest).split_at_mut(skip);
+            let (entry, tail) = tail.split_first_mut().expect("installed family");
+            borrowed.push(entry.as_mut().expect("installed family"));
+            rest = tail;
+            next = id + 1;
+        }
+        borrowed
     }
     /// Borrow the tagged family for a dense query component.
     pub(crate) fn existing(&self, id: usize) -> Option<&Entry> {
@@ -139,11 +151,6 @@ impl Families {
     #[inline]
     pub(crate) fn entry(&self, id: usize) -> &Entry {
         self.entries[id].as_ref().unwrap()
-    }
-    /// Exclusively borrow the tagged family for a writable query component.
-    #[inline]
-    pub(crate) fn entry_mut(&mut self, id: usize) -> &mut Entry {
-        self.entries[id].as_mut().unwrap()
     }
     /// Install one family's typed storage.
     pub(crate) fn register(&mut self, id: usize, make: fn() -> Box<dyn Family>) {

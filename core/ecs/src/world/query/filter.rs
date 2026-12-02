@@ -199,7 +199,7 @@ member!(Enabled, false, true);
 
 /// Generate row-tick predicates, including opt-in addition tracking.
 macro_rules! stamp {
-    ($ty:ident,$added:expr,$get:ident) => {
+    ($ty:ident,$added:expr) => {
         impl<T: Component> sealed::Filter for $ty<T> {}
         impl<T: Component> QueryFilter for $ty<T> {
             type Plan = usize;
@@ -277,8 +277,8 @@ macro_rules! stamp {
         }
     };
 }
-stamp!(Changed, false, changed_tick);
-stamp!(Added, true, added_tick);
+stamp!(Changed, false);
+stamp!(Added, true);
 
 /// Compose filters and ensure OR branches never become individually required sparse drivers.
 macro_rules! filters {

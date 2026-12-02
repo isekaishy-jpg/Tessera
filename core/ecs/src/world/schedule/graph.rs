@@ -64,7 +64,7 @@ impl Graph {
             .ok_or_else(|| ScheduleError::Unknown(name.into()))
     }
 
-    /// Add a directed edge once.
+    /// Check that a system or set with this name has been declared.
     pub(super) fn validate(&self, name: &str) -> Result<(), ScheduleError> {
         self.span(name).map(drop)
     }
