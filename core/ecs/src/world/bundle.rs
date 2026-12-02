@@ -525,7 +525,7 @@ impl World {
             super::On::Set
         } else {
             let to = self.tables.edge(from.table, key, self.tick);
-            let (at, swapped, _) = self.tables.migrate(e, from, to, self.tick);
+            let (at, swapped) = self.tables.migrate(e, from, to, self.tick);
             self.repair(swapped, from);
             self.repair(Some(e), at);
             self.push_bytes(e, to, key, value);

@@ -283,9 +283,11 @@ impl World {
         self.touch(entity);
         let mut detached = toggles.unwrap_or_else(|| self.toggle_removals(entity));
         self.detach_auxiliary(entity, &mut detached);
-        let (swapped, dense) = self.tables.detach(live.location);
+        let hooks = &self.hooks;
+        let swapped =
+            self.tables
+                .detach(live.location, |id| hooks.contains_key(&id), &mut detached);
         self.repair(swapped, live.location);
-        detached.extend(dense.into_iter().map(|(id, value)| (id, Some(value))));
         self.retire(entity);
         self.tables.counters.despawns += 1;
         self.release_entity(entity);

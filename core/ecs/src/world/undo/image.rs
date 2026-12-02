@@ -313,9 +313,11 @@ pub(super) fn apply(w: &mut World, step: Step, inverse: &Step, toggles: Vec<Deta
             continue;
         };
         w.detach_auxiliary(*e, &mut removed);
-        let (swapped, dense) = w.tables.detach(at);
+        let hooks = &w.hooks;
+        let swapped = w
+            .tables
+            .detach(at, |id| hooks.contains_key(&id), &mut removed);
         w.repair(swapped, at);
-        removed.extend(dense.into_iter().map(|(id, v)| (id, Some(v))));
         removed.sort_unstable_by_key(|(id, _)| *id);
         for (id, old) in removed {
             let event = if wanted.as_ref().is_some_and(|r| r.owns(id)) {

@@ -533,14 +533,21 @@ impl Auxiliary {
         Some(t.value.clone_at(0))
     }
 
-    /// Remove a sparse value or clear a toggle whose representative was already cloned.
-    pub(crate) fn detach(&mut self, entity: Entity) -> Option<Owned> {
+    /// Remove a sparse member, or clear a toggle whose entry `toggle_removals` already recorded.
+    /// `None` means nothing to record: no membership, or a toggle. A sparse value is kept for
+    /// its removal hook (`keep`) or its destructor, and is otherwise dropped in place.
+    pub(crate) fn detach(&mut self, entity: Entity, keep: bool) -> Option<Option<Owned>> {
         let row = self.row(entity)?;
         match self {
             Self::Sparse(s) => {
                 s.remove_slot(row);
                 s.changes.take(row);
-                Some(s.values.take(row))
+                if keep || s.values.needs_drop() {
+                    Some(Some(s.values.take(row)))
+                } else {
+                    s.values.discard(row);
+                    Some(None)
+                }
             }
             Self::Toggle(t) => {
                 t.bits[row / 64] &= !(1 << (row % 64));

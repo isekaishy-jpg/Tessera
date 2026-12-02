@@ -24,7 +24,7 @@ impl World {
             return Ok(());
         }
         self.touch(entity);
-        let (at, swapped, _) = self.tables.migrate(entity, from, to, self.tick);
+        let (at, swapped) = self.tables.migrate(entity, from, to, self.tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
         Ok(())

@@ -6,11 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# wg's full gate runs every other test target under Miri; `compile_fail` spawns the compiler,
-# which Miri cannot run.
+# wg's full gate runs every other test target under Miri. `compile_fail` spawns the compiler,
+# which Miri cannot run. `allocation` installs a counting global allocator over `System`, whose
+# Windows `dealloc` reads an over-aligned block's header outside the pointer's borrow tag, which
+# Stacked Borrows rejects. It counts allocations; the paths it drives run under Miri elsewhere.
 [package.metadata.miri]
 lib = true
-skip = ["compile_fail"]
+skip = ["compile_fail", "allocation"]
 
 [lints]
 workspace = true

@@ -674,3 +674,62 @@ fn aligned_values_and_zst_destructors_survive_growth_and_trim() {
     drop(w);
     assert_eq!(DROPS.load(Ordering::Relaxed), 48);
 }
+
+#[test]
+fn despawn_hooks_see_dropless_values_and_run_before_destructors() {
+    type Log = Arc<std::sync::Mutex<Vec<String>>>;
+    struct Noisy(Log);
+    impl Clone for Noisy {
+        fn clone(&self) -> Self {
+            Self(self.0.clone())
+        }
+    }
+    impl Drop for Noisy {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("noisy dropped".into());
+        }
+    }
+    impl Component for Noisy {}
+    let log = Log::default();
+    let mut w = World::new();
+    let sink = log.clone();
+    w.on_remove::<Position>(move |_, p| sink.lock().unwrap().push(format!("position {}", p.0)));
+    let sink = log.clone();
+    w.on_remove::<Effect>(move |_, e| sink.lock().unwrap().push(format!("effect {}", e.0)));
+    let sink = log.clone();
+    w.on_remove::<Noisy>(move |_, _| sink.lock().unwrap().push("noisy hook".into()));
+    let e = w
+        .spawn((Position(2), Effect(3), Noisy(log.clone())))
+        .unwrap();
+    assert!(w.despawn(e));
+    let log = log.lock().unwrap();
+    let at = |entry: &str| log.iter().position(|seen| seen == entry);
+    assert!(at("position 2").is_some(), "{log:?}");
+    assert!(at("effect 3").is_some(), "{log:?}");
+    assert!(
+        at("noisy hook").unwrap() < at("noisy dropped").unwrap(),
+        "{log:?}"
+    );
+    assert_eq!(log.len(), 4, "{log:?}");
+}
+
+#[test]
+fn retired_dropless_values_still_reach_logs_and_observers() {
+    let mut w = World::new();
+    w.track_removed::<Position>();
+    w.track_removed::<Effect>();
+    let seen = Arc::new(AtomicUsize::new(0));
+    let count = seen.clone();
+    w.observe::<Position>(On::Remove, move |_, _| {
+        count.fetch_add(1, Ordering::Relaxed);
+    });
+    let count = seen.clone();
+    w.observe::<Effect>(On::Remove, move |_, _| {
+        count.fetch_add(1, Ordering::Relaxed);
+    });
+    let e = w.spawn((Position(1), Effect(2))).unwrap();
+    assert!(w.despawn(e));
+    assert_eq!(w.removed::<Position>(), &[e]);
+    assert_eq!(w.removed::<Effect>(), &[e]);
+    assert_eq!(seen.load(Ordering::Relaxed), 2);
+}

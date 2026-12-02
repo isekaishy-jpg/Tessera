@@ -107,6 +107,8 @@ pub(crate) trait Values: Any + Send + Sync {
     fn detach_all(&mut self) -> Box<dyn Values>;
     /// Detach one element without running its destructor.
     fn take(&mut self, row: usize) -> Owned;
+    /// Swap-remove one element and drop it in place, without boxing it.
+    fn discard(&mut self, row: usize);
     /// Reserve space for additional rows.
     fn reserve_rows(&mut self, count: usize);
     /// Release surplus capacity.
@@ -162,6 +164,9 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
     }
     fn take(&mut self, row: usize) -> Owned {
         Box::new(self.swap_remove(row))
+    }
+    fn discard(&mut self, row: usize) {
+        self.swap_remove(row);
     }
     fn append_to(&mut self, other: &mut dyn Values) {
         let target = (other as &mut dyn Any).downcast_mut::<Vec<T>>().unwrap();

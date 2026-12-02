@@ -16,6 +16,9 @@ shared keys.
 membership changes or `Toggle` for a packed zero-sized tag without a destructor. A mutable
 dereference of `Mut<T>` marks the row changed. Call `track_added` or `track_removed` to enroll a
 type. Removal callbacks receive the old value after row and identity indices have been repaired.
+Typed `remove` returns the value without boxing it. Retirement drops a value that has no
+destructor and no removal hook in place, without boxing it. Removal logs and observers still see
+the entity.
 
 `clone_world` clones component values, table data and shared values using their Rust clone
 implementations. Register snapshot-enabled resources with `insert_clone_resource`. A resource

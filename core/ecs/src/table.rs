@@ -265,15 +265,15 @@ impl Tables {
         }
     }
 
-    /// Move the common columns. A single-column removal returns the detached value.
-    /// The caller supplies a newly added column before exposing the row to public code.
-    pub(crate) fn migrate(
+    /// Move the columns shared with `to` and drop the stamps of the column `to` lacks. That
+    /// column's value stays at `from.row` for the caller, which receives its descriptor.
+    fn relocate(
         &mut self,
         entity: Entity,
         from: Location,
         to: u32,
         now: Tick,
-    ) -> (Location, Option<Entity>, Option<Owned>) {
+    ) -> (Location, Option<Entity>, Option<usize>) {
         let [src, dst] = self
             .list
             .get_disjoint_mut([from.table as usize, to as usize])
@@ -281,7 +281,7 @@ impl Tables {
         let row = from.row as usize;
         dst.uniform_spawn = None;
         let len = dst.entities.len();
-        let mut removed = None;
+        let mut dropped = None;
         for (&id, col) in src.shape.dense.iter().zip(&mut src.columns) {
             let stamps = col.changes.take(row);
             if let Some(pos) = dst.position(id) {
@@ -291,41 +291,69 @@ impl Tables {
                     .move_row(from.table as usize, to as usize, row);
                 dest.changes.push(len, stamps.0, stamps.1, now);
             } else {
-                debug_assert!(removed.is_none());
-                removed = Some(
-                    self.values
-                        .get_mut(id)
-                        .column_mut(from.table as usize)
-                        .take(row),
-                );
+                debug_assert!(dropped.is_none());
+                dropped = Some(id);
             }
         }
         let swapped = src.remove_owner(row);
         self.counters.moves += 1;
-        (dst.append(entity, to), swapped, removed)
+        (dst.append(entity, to), swapped, dropped)
     }
 
-    /// Detach all values for destruction without calling user hooks or destructors.
-    pub(crate) fn detach(&mut self, at: Location) -> (Option<Entity>, Vec<(usize, Owned)>) {
+    /// Move a row to a table holding all of its columns. The caller supplies any column the
+    /// destination adds before exposing the row to public code.
+    pub(crate) fn migrate(
+        &mut self,
+        entity: Entity,
+        from: Location,
+        to: u32,
+        now: Tick,
+    ) -> (Location, Option<Entity>) {
+        let (at, swapped, dropped) = self.relocate(entity, from, to, now);
+        assert!(dropped.is_none(), "a migration keeps every column");
+        (at, swapped)
+    }
+
+    /// Move a row to a table lacking one of its columns and return that column's value as `T`.
+    pub(crate) fn take<T: 'static>(
+        &mut self,
+        entity: Entity,
+        from: Location,
+        to: u32,
+        now: Tick,
+    ) -> (Location, Option<Entity>, T) {
+        let (at, swapped, dropped) = self.relocate(entity, from, to, now);
+        let id = dropped.expect("the destination lacks one column");
+        let value = self
+            .values
+            .typed_mut::<T>(id, from.table as usize)
+            .swap_remove(from.row as usize);
+        (at, swapped, value)
+    }
+
+    /// Detach a row for destruction and record each dense descriptor in `out`. A value is kept
+    /// for its removal hook (`keep`) or its destructor. Any other value has no destructor and
+    /// is dropped in place. Kept values are neither passed to hooks nor dropped here.
+    pub(crate) fn detach(
+        &mut self,
+        at: Location,
+        keep: impl Fn(usize) -> bool,
+        out: &mut Vec<(usize, Option<Owned>)>,
+    ) -> Option<Entity> {
         let table = &mut self.list[at.table as usize];
         let row = at.row as usize;
-        let values = table
-            .shape
-            .dense
-            .iter()
-            .zip(&mut table.columns)
-            .map(|(&id, col)| {
-                col.changes.take(row);
-                (
-                    id,
-                    self.values
-                        .get_mut(id)
-                        .column_mut(at.table as usize)
-                        .take(row),
-                )
-            })
-            .collect();
-        (table.remove_owner(row), values)
+        for (&id, col) in table.shape.dense.iter().zip(&mut table.columns) {
+            col.changes.take(row);
+            let values = self.values.get_mut(id).column_mut(at.table as usize);
+            let value = if keep(id) || values.needs_drop() {
+                Some(values.take(row))
+            } else {
+                values.discard(row);
+                None
+            };
+            out.push((id, value));
+        }
+        table.remove_owner(row)
     }
 
     /// Release unused row capacity while keeping stable table and column indices.

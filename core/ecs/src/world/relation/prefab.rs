@@ -111,7 +111,7 @@ impl World {
         };
         shape.shared.remove(pos);
         let to = self.tables.resolve(shape, self.tick);
-        let (at, swapped, _) = self.tables.migrate(e, from, to, self.tick);
+        let (at, swapped) = self.tables.migrate(e, from, to, self.tick);
         self.repair(swapped, from);
         self.repair(Some(e), at);
     }

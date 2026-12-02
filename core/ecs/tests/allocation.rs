@@ -1,0 +1,152 @@
+//! Extraction allocates per operation, not per extracted value.
+//!
+//! Each case runs twice, the second run extracting more values than the first, and counts the
+//! allocations on the test thread. Boxing each value would add at least one allocation per extra
+//! value; amortized growth of tables and logs adds a few. The threshold sits between the two.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use tessera_ecs::*;
+
+/// Counts allocations and reallocations made on the current thread while counting is on.
+struct Counting;
+
+thread_local! {
+    /// `Some(count)` while counting. A const initializer keeps the slot itself from allocating.
+    static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Count one allocation if this thread is counting.
+fn note() {
+    // `try_with` ignores calls made while thread-local storage is torn down.
+    let _ = COUNT.try_with(|count| {
+        if let Some(n) = count.get() {
+            count.set(Some(n + 1));
+        }
+    });
+}
+
+// SAFETY: every call forwards to `System` unchanged; counting touches no allocator state.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note();
+        // SAFETY: the caller upholds `alloc`'s contract, which `System` shares.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note();
+        // SAFETY: as for `alloc`.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        note();
+        // SAFETY: as for `alloc`; `ptr` came from this allocator, which is `System`.
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: as for `realloc`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// Allocations `run` makes on this thread.
+fn allocations(run: impl FnOnce()) -> usize {
+    COUNT.with(|count| count.set(Some(0)));
+    run();
+    COUNT.with(|count| count.take()).unwrap()
+}
+
+/// Rows per case.
+const N: usize = 256;
+
+#[derive(Clone, Copy)]
+struct Weight(u32);
+impl Component for Weight {}
+#[derive(Clone, Copy)]
+struct Mass(u32);
+impl Component for Mass {}
+#[derive(Clone, Copy)]
+struct Speed(u32);
+impl Component for Speed {}
+#[derive(Clone, Copy)]
+struct Score(u32);
+impl Component for Score {
+    const STORAGE: Storage = Storage::Sparse;
+}
+enum Follows {}
+impl Relation for Follows {
+    const EXCLUSIVE: bool = true;
+}
+
+/// Allocations of typed removal over `rows` rows.
+fn typed_removal(rows: usize) -> usize {
+    let mut w = World::new();
+    let all = w
+        .spawn_batch((0..rows as u32).map(|i| (Weight(i), Mass(i))))
+        .unwrap();
+    allocations(|| {
+        for (i, &e) in (0..).zip(&all) {
+            assert_eq!(w.remove::<Weight>(e).map(|v| v.0), Some(i));
+        }
+    })
+}
+
+/// Allocations of despawning `N` rows with one sparse and one dense value, or three when `wide`.
+fn despawn(wide: bool) -> usize {
+    let mut w = World::new();
+    let all = if wide {
+        w.spawn_batch((0..N as u32).map(|i| (Weight(i), Mass(i), Speed(i), Score(i))))
+    } else {
+        w.spawn_batch((0..N as u32).map(|i| (Weight(i), Score(i))))
+    }
+    .unwrap();
+    // Every extra column holds a value the despawn has to retire.
+    for (i, &e) in (0..).zip(&all) {
+        assert_eq!(w.get::<Score>(e).map(|s| s.0), Some(i));
+        if wide {
+            assert_eq!(w.get::<Mass>(e).map(|m| m.0), Some(i));
+            assert_eq!(w.get::<Speed>(e).map(|s| s.0), Some(i));
+        }
+    }
+    allocations(|| {
+        for &e in &all {
+            assert!(w.despawn(e));
+        }
+    })
+}
+
+/// Allocations of despawning one target that `sources` sources follow.
+fn target_cleanup(sources: usize) -> usize {
+    let mut w = World::new();
+    let target = w.spawn_empty();
+    for i in 0..sources as u32 {
+        let source = w.spawn((Weight(i),)).unwrap();
+        w.relate::<Follows>(source, target).unwrap();
+    }
+    allocations(|| assert!(w.despawn(target)))
+}
+
+#[test]
+fn extraction_allocates_per_operation_not_per_value() {
+    // (case, allocations with fewer values, with more values, extra values extracted)
+    let cases = [
+        ("typed removal", typed_removal(N), typed_removal(2 * N), N),
+        ("despawn", despawn(false), despawn(true), 2 * N),
+        (
+            "target cleanup",
+            target_cleanup(N),
+            target_cleanup(2 * N),
+            N,
+        ),
+    ];
+    for (case, fewer, more, values) in cases {
+        let extra = more.saturating_sub(fewer);
+        assert!(
+            extra < N / 4,
+            "{case}: {fewer} then {more} allocations ({extra} extra for {values} extra values)"
+        );
+    }
+}

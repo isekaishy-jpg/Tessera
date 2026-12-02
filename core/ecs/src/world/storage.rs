@@ -59,11 +59,13 @@ impl World {
     }
 
     /// Detach auxiliary values after all potentially panicking toggle clones have finished.
+    /// Only a hooked or drop-bearing sparse value is kept.
     pub(super) fn detach_auxiliary(&mut self, entity: Entity, values: &mut super::Detached) {
+        let hooks = &self.hooks;
         values.extend(
             self.auxiliary
                 .iter_mut()
-                .filter_map(|(&id, s)| Some((id, Some(s.detach(entity)?)))),
+                .filter_map(|(&id, s)| Some((id, s.detach(entity, hooks.contains_key(&id))?))),
         );
     }
 
@@ -164,8 +166,7 @@ impl World {
             return Ok((id, old));
         }
         let dest = self.tables.edge(from.table, id, self.tick);
-        let (at, swapped, removed) = self.tables.migrate(entity, from, dest, self.tick);
-        debug_assert!(removed.is_none());
+        let (at, swapped) = self.tables.migrate(entity, from, dest, self.tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
         let table = &mut self.tables.list[dest as usize];
@@ -260,16 +261,13 @@ impl World {
             let value = self.auxiliary.get_mut(&id)?.remove::<T>(entity)?;
             return Some((id, value));
         }
-        let value = {
-            self.tables.list[from.table as usize].position(id)?;
-            self.touch(entity);
-            let to = self.tables.edge(from.table, id, self.tick);
-            let (at, swapped, removed) = self.tables.migrate(entity, from, to, self.tick);
-            self.repair(swapped, from);
-            self.repair(Some(entity), at);
-            removed.unwrap()
-        };
-        Some((id, *value.downcast::<T>().unwrap()))
+        self.tables.list[from.table as usize].position(id)?;
+        self.touch(entity);
+        let to = self.tables.edge(from.table, id, self.tick);
+        let (at, swapped, value) = self.tables.take::<T>(entity, from, to, self.tick);
+        self.repair(swapped, from);
+        self.repair(Some(entity), at);
+        Some((id, value))
     }
 
     /// Start recording future additions of this component in this world.
