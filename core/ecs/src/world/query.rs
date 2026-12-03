@@ -1,8 +1,7 @@
 //! Query descriptors, validated access and world-bound table plans.
 
 use super::World;
-use crate::entity::WorldId;
-use crate::{Component, ComponentId, Entity, Storage, StorageError, Tick};
+use crate::{Component, ComponentId, Entity, Storage, StorageError, Tick, WorldId};
 use smallvec::SmallVec;
 use std::fmt;
 use std::marker::PhantomData;

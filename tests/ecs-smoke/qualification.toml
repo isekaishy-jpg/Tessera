@@ -88,7 +88,7 @@ gates = ["field_handles", "units_save", "units_load", "editor_save", "editor_loa
 observed = []
 
 [[target]]
-package = "tessera-ecs"
+package = "tessera-world-streaming"
 bench = "streaming"
 gates = ["worker_load_50k", "merge_50k", "unload_50k", "fresh_instance_1k", "lod_bucket_update"]
 observed = []
@@ -105,7 +105,7 @@ gates = [
 observed = []
 
 [[target]]
-package = "tessera-luau"
+package = "tessera-script-api"
 bench = "script"
 gates = ["native.each", "native.list", "native.packed", "native.columns"]
 observed = [

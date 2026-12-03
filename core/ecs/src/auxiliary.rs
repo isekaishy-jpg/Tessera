@@ -94,7 +94,7 @@ pub(crate) enum Membership<'w> {
 impl Membership<'_> {
     /// Return the value position and the independently tracked stamp position.
     pub(crate) fn positions(self, entity: Entity) -> Option<(usize, usize)> {
-        let slot = entity.index as usize;
+        let slot = entity.index() as usize;
         match self {
             Self::Sparse(indices, len) => {
                 let row = Sparse::position(indices, len, slot)?;
@@ -199,7 +199,7 @@ impl Auxiliary {
         };
         let mut positions: Vec<_> = candidates
             .filter_map(|row| {
-                let slot = entities[row].index as usize;
+                let slot = entities[row].index() as usize;
                 Some((
                     Sparse::position(&store.indices, store.slots.len(), slot)?,
                     row,
@@ -350,14 +350,14 @@ impl Auxiliary {
     /// Transfer membership and values between independently registered auxiliary stores.
     pub(crate) fn transfer(&mut self, old: Entity, target: &mut Self, new: Entity, now: Tick) {
         let Some(row) = self.row(old) else { return };
-        let index = new.index as usize;
+        let index = new.index() as usize;
         match (self, target) {
             (Self::Sparse(src), Self::Sparse(dst)) => {
                 let len = dst.slots.len();
                 src.values.transfer(row, dst.values.as_mut());
                 src.changes.take(row);
                 src.remove_slot(row);
-                dst.push_slot(new.index);
+                dst.push_slot(new.index());
                 dst.changes.push(len, now, now, now);
             }
             (Self::Toggle(src), Self::Toggle(dst)) => {
@@ -440,7 +440,7 @@ impl Auxiliary {
 
     /// Find the tracking row if this live entity has a value.
     pub(crate) fn row(&self, entity: Entity) -> Option<usize> {
-        let index = entity.index as usize;
+        let index = entity.index() as usize;
         match self {
             Self::Sparse(s) => Sparse::position(&s.indices, s.slots.len(), index),
             Self::Toggle(t) => {
@@ -492,7 +492,7 @@ impl Auxiliary {
 
     /// Add or replace, returning the old value after indices are consistent.
     pub(crate) fn insert<T: 'static>(&mut self, entity: Entity, value: T, now: Tick) -> Option<T> {
-        let index = entity.index as usize;
+        let index = entity.index() as usize;
         match self {
             Self::Sparse(s) => {
                 let len = s.slots.len();
@@ -506,7 +506,7 @@ impl Auxiliary {
                 }
                 values.push(value);
                 s.changes.push(len, now, now, now);
-                s.push_slot(entity.index);
+                s.push_slot(entity.index());
             }
             Self::Toggle(t) => {
                 if t.bits.len() <= index / WORD_BITS {
@@ -546,13 +546,13 @@ impl Auxiliary {
 
     /// Restore one captured auxiliary value onto a known-absent membership.
     pub(crate) fn restore(&mut self, entity: Entity, value: Owned, now: Tick, added: Tick) {
-        let index = entity.index as usize;
+        let index = entity.index() as usize;
         match self {
             Self::Sparse(s) => {
                 let len = s.slots.len();
                 s.values.push_owned(value);
                 s.changes.push(len, now, added, now);
-                s.push_slot(entity.index);
+                s.push_slot(entity.index());
             }
             Self::Toggle(t) => {
                 if t.bits.len() <= index / WORD_BITS {

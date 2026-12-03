@@ -16,18 +16,18 @@ impl World {
     /// Find a live row in this world.
     #[inline]
     pub(super) fn live(&self, entity: Entity) -> Option<Live> {
-        if entity.world != self.id {
+        if entity.world() != self.id {
             return None;
         }
-        let slot = self.slots.get(entity.index)?;
-        (slot.generation == entity.generation).then_some(slot)
+        let slot = self.slots.get(entity.index())?;
+        (slot.generation == entity.generation()).then_some(slot)
     }
 
     /// Install or repair a known-live entity's location.
     pub(super) fn repair(&mut self, entity: Option<Entity>, location: Location) {
         if let Some(e) = entity {
             self.slots.set(e, location);
-            self.graph.moved(e.index);
+            self.graph.moved(e.index());
         }
     }
 
@@ -347,11 +347,7 @@ impl World {
                 .member_slots()
                 .filter_map(|slot| {
                     let live = self.slots.get(slot)?;
-                    let e = Entity {
-                        world: self.id,
-                        index: slot,
-                        generation: live.generation,
-                    };
+                    let e = Entity::new(self.id, slot, live.generation);
                     let row = store.row(e)?;
                     let at = live.location;
                     let written = store.changes().written.at(row);

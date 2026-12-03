@@ -26,7 +26,7 @@ impl Incoming {
         self.positions.remove(&target);
         if dense {
             self.dense
-                .get_mut(target.index as usize)
+                .get_mut(target.index() as usize)
                 .map(std::mem::take)
                 .unwrap_or_default()
         } else {
@@ -64,7 +64,7 @@ impl Incoming {
             );
         }
         if dense {
-            let at = target.index as usize;
+            let at = target.index() as usize;
             if self.dense.len() <= at {
                 self.dense.resize_with(at + 1, Vec::new);
             }
@@ -78,7 +78,7 @@ impl Incoming {
     /// Borrow sources for an already validated live target.
     pub(super) fn get(&self, dense: bool, target: Entity) -> &[Entity] {
         if dense {
-            self.dense.get(target.index as usize)
+            self.dense.get(target.index() as usize)
         } else {
             self.sparse.get(&target)
         }
@@ -88,7 +88,7 @@ impl Incoming {
     /// Add an edge already checked for uniqueness on its forward side.
     pub(super) fn insert(&mut self, dense: bool, target: Entity, source: Entity) {
         let sources = if dense {
-            let at = target.index as usize;
+            let at = target.index() as usize;
             if self.dense.len() <= at {
                 self.dense.resize_with(at + 1, Vec::new);
             }
@@ -111,7 +111,7 @@ impl Incoming {
     /// Remove an existing edge, repairing the displaced position.
     pub(super) fn remove(&mut self, dense: bool, target: Entity, source: Entity) {
         let sources = if dense {
-            &mut self.dense[target.index as usize]
+            &mut self.dense[target.index() as usize]
         } else {
             self.sparse
                 .get_mut(&target)

@@ -5,11 +5,7 @@ use super::*;
 #[test]
 fn outliers_preserve_full_generation_and_table_domain_during_relocation() {
     let mut slots = Slots::default();
-    let mut e = Entity {
-        world: WorldId::new(),
-        index: 12,
-        generation: 0,
-    };
+    let mut e = Entity::new(WorldId::issue(), 12, 0);
     for (generation, table) in [
         (0, 1),
         (PACKED_GENERATIONS - 1, TABLE_MASK),
@@ -18,7 +14,7 @@ fn outliers_preserve_full_generation_and_table_domain_during_relocation() {
         (2, TABLE_MASK + 1),
         (2, 1),
     ] {
-        e.generation = generation;
+        e = Entity::new(e.world(), e.index(), generation);
         slots.set(
             e,
             Location {
@@ -26,13 +22,13 @@ fn outliers_preserve_full_generation_and_table_domain_during_relocation() {
                 row: u32::MAX,
             },
         );
-        let found = slots.get(e.index).unwrap();
+        let found = slots.get(e.index()).unwrap();
         assert_eq!(found.generation, generation);
         assert_eq!(found.location.table, table);
         assert_eq!(found.location.row, u32::MAX);
-        assert!(slots.get(e.index - 1).is_none());
+        assert!(slots.get(e.index() - 1).is_none());
     }
-    slots.remove(e.index);
-    assert!(slots.get(e.index).is_none());
+    slots.remove(e.index());
+    assert!(slots.get(e.index()).is_none());
     assert!(slots.extended.is_empty());
 }

@@ -2,10 +2,10 @@
 
 use super::World;
 use super::snapshot::Remapper;
-use crate::entity::{Reservations, WorldId};
+use crate::entity::Reservations;
 use crate::reflect::{ReflectError, Result, error};
 use crate::shared::PreparedKeys;
-use crate::{Entity, Partition, Uid};
+use crate::{Entity, Partition, Uid, WorldId};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -34,7 +34,7 @@ impl Translation {
         dest: &World,
         external: &FxHashMap<Entity, Uid>,
     ) -> Result<Entity> {
-        if e.world == self.source {
+        if e.world() == self.source {
             return self.local(e).ok_or_else(|| error("stale scene reference"));
         }
         if let Some(&old) = self.arrived.get(&e) {
@@ -60,17 +60,17 @@ impl Translation {
     /// Return the final handle only for the captured incarnation.
     #[inline]
     fn local(&self, e: Entity) -> Option<Entity> {
-        match self.slots.get(e.index as usize) {
+        match self.slots.get(e.index() as usize) {
             Some(slot) => slot
                 .as_ref()
-                .and_then(|&(generation, new)| (generation == e.generation).then_some(new)),
+                .and_then(|&(generation, new)| (generation == e.generation()).then_some(new)),
             None => self.outliers.get(&e).copied(),
         }
     }
 
     /// All nonlocal values were pinned during validation.
     fn checked(&self, e: Entity) -> Entity {
-        if e.world == self.source {
+        if e.world() == self.source {
             self.local(e).expect("validated local reference")
         } else if let Some(&old) = self.arrived.get(&e) {
             self.local(old).expect("validated local endpoint")
@@ -229,8 +229,8 @@ impl Merge {
                 self.tickets.append(dest.pool.reserve_many(dest.id, count));
                 let issued = &self.tickets.entities()[first..];
                 for (&e, &new) in table.entities[self.row..end].iter().zip(issued) {
-                    if let Some(slot) = self.translation.slots.get_mut(e.index as usize) {
-                        *slot = Some((e.generation, new));
+                    if let Some(slot) = self.translation.slots.get_mut(e.index() as usize) {
+                        *slot = Some((e.generation(), new));
                     } else {
                         self.translation.outliers.insert(e, new);
                     }
@@ -292,7 +292,7 @@ impl Merge {
     /// Validate external and shared references, scoped names, UIDs and live destination schemas.
     fn preflight(&self, dest: &World, tables: &BTreeSet<u32>) -> Result<PreparedKeys> {
         for &e in &self.owners {
-            let uid = self.source.uids[e.index as usize].unwrap();
+            let uid = self.source.uids[e.index() as usize].unwrap();
             if dest.resolve(uid).is_some() {
                 return Err(error(format!("duplicate destination UID {}", uid.get())));
             }

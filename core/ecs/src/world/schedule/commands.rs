@@ -1,8 +1,8 @@
 //! Typed, ordered deferred commands with cancelable entity reservations.
 
 use super::{ScheduleError, World};
-use crate::entity::{Allocator, WorldId};
-use crate::{Bundle, Component, Entity, Reservation, StorageError};
+use crate::entity::Allocator;
+use crate::{Bundle, Component, Entity, Reservation, StorageError, WorldId};
 use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;

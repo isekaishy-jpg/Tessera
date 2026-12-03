@@ -844,11 +844,11 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     /// Borrow one matching live entity, including sparse terms and all filters.
     #[inline]
     pub fn get(&mut self, entity: Entity) -> Option<D::Item<'_>> {
-        if entity.world != self.ids.id {
+        if entity.world() != self.ids.id {
             return None;
         }
-        let slot = self.ids.slots.get(entity.index)?;
-        if slot.generation != entity.generation {
+        let slot = self.ids.slots.get(entity.index())?;
+        if slot.generation != entity.generation() {
             return None;
         }
         self.get_at(entity, slot.location)

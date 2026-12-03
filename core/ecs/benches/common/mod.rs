@@ -2,10 +2,6 @@
 
 use tessera_ecs::{Component, Entity, Partition, Shared, World};
 
-pub(super) mod timing;
-
-pub(super) use timing::{ms, report};
-
 /// Number of entities in a measured cell.
 pub(super) const CELL: usize = 10_000;
 

@@ -197,8 +197,8 @@ impl World {
     pub(in crate::world) fn copy_graph(&self, copy: &mut Self) {
         let id = copy.id;
         let map = |e: Entity| {
-            if e.world == self.id {
-                Entity { world: id, ..e }
+            if e.world() == self.id {
+                Entity::new(id, e.index(), e.generation())
             } else {
                 e
             }

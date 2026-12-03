@@ -35,11 +35,14 @@ fn redo_branch() -> (World, [Entity; 3], Arc<AtomicBool>) {
 /// Every discarded dead slot becomes reusable exactly once at its successor generation.
 fn check_recycled(world: &mut World, owners: &[Entity]) {
     let mut got: Vec<_> = owners.iter().map(|_| world.spawn_empty()).collect();
-    got.sort_by_key(|e| e.index);
+    got.sort_by_key(|e| e.index());
     let mut expected = owners.to_vec();
-    expected.sort_by_key(|e| e.index);
+    expected.sort_by_key(|e| e.index());
     for (new, old) in got.into_iter().zip(expected) {
-        assert_eq!((new.index, new.generation), (old.index, old.generation + 1));
+        assert_eq!(
+            (new.index(), new.generation()),
+            (old.index(), old.generation() + 1)
+        );
     }
 }
 

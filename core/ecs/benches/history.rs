@@ -2,13 +2,10 @@
 
 use std::process::ExitCode;
 use std::time::Instant;
+use tessera_bench::{ms, report};
 use tessera_ecs::{
     ChildOf, Component, Entity, History, Query, QueryState, Schedule, Shared, World,
 };
-use timing::{ms, report};
-
-#[path = "common/timing.rs"]
-mod timing;
 
 /// The original two simulation columns carry three axes each.
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
@@ -46,9 +43,9 @@ fn rollback() -> bool {
             })
             .unwrap();
         let begin = Instant::now();
-        let report = history.restore(&mut w, 3).unwrap();
+        let restored = history.restore(&mut w, 3).unwrap();
         restores.push(ms(begin));
-        assert_eq!((report.written, report.skipped), (2 * N, 0));
+        assert_eq!((restored.written, restored.skipped), (2 * N, 0));
         let mut cost = 0.;
         for frame in 8..16 {
             update

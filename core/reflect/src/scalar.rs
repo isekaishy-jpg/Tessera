@@ -1,0 +1,227 @@
+//! Safe conversions between Rust scalars and logical wire values.
+
+use super::{
+    Decoder, Encoder, Kind, NativeField, PathStep, Reflect, Result, SchemaBuilder, Value, error,
+};
+use crate::Entity;
+use tessera_math::{Quat, Vec3};
+
+/// Project, assign and default a copyable scalar.
+macro_rules! scalar_access {
+    ($kind:ident) => {
+        #[inline]
+        fn native_field(path: &[PathStep]) -> Option<NativeField> {
+            path.is_empty().then_some(NativeField {
+                offset: 0,
+                size: size_of::<Self>(),
+            })
+        }
+
+        fn describe(_: &mut SchemaBuilder) -> Kind {
+            Kind::$kind
+        }
+
+        #[inline]
+        fn missing() -> Result<Self> {
+            Ok(Self::default())
+        }
+
+        #[inline]
+        fn leaf(&self) -> Option<Value<'_>> {
+            Some(Value::$kind(*self))
+        }
+
+        #[inline]
+        fn assign(&mut self, value: Value<'_>) -> bool {
+            if let Value::$kind(v) = value {
+                *self = v;
+                true
+            } else {
+                false
+            }
+        }
+    };
+}
+
+/// Fixed-width integers and IEEE floats use their standardized byte conversions.
+macro_rules! number {
+    ($ty:ty, $kind:ident) => {
+        impl Reflect for $ty {
+            scalar_access!($kind);
+
+            #[inline]
+            fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+                out.raw(&self.to_le_bytes());
+                Ok(())
+            }
+
+            #[inline]
+            fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
+                Ok(Self::from_le_bytes(
+                    input.take(size_of::<Self>())?.try_into().unwrap(),
+                ))
+            }
+        }
+    };
+}
+
+number!(u32, U32);
+number!(i32, I32);
+number!(u64, U64);
+number!(f32, F32);
+number!(f64, F64);
+
+impl Reflect for bool {
+    scalar_access!(Bool);
+
+    #[inline]
+    fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+        out.raw(&[u8::from(*self)]);
+        Ok(())
+    }
+
+    #[inline]
+    fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
+        match input.take(1)?[0] {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(error("invalid boolean")),
+        }
+    }
+}
+
+impl Reflect for String {
+    fn describe(_: &mut SchemaBuilder) -> Kind {
+        Kind::String
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+        out.count(self.len())?;
+        out.raw(self.as_bytes());
+        Ok(())
+    }
+
+    #[inline]
+    fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
+        Ok(input.string()?.to_owned())
+    }
+
+    #[inline]
+    fn missing() -> Result<Self> {
+        Ok(String::new())
+    }
+
+    #[inline]
+    fn leaf(&self) -> Option<Value<'_>> {
+        Some(Value::String(self))
+    }
+
+    #[inline]
+    fn assign(&mut self, v: Value<'_>) -> bool {
+        if let Value::String(text) = v {
+            self.clear();
+            self.push_str(text);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Reflect for Entity {
+    fn describe(_: &mut SchemaBuilder) -> Kind {
+        Kind::Entity
+    }
+
+    #[inline]
+    fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+        let id = (out.ids)(*self).ok_or_else(|| error("unresolved entity reference"))?;
+        out.raw(&id.to_le_bytes());
+        Ok(())
+    }
+
+    #[inline]
+    fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
+        input.entity()
+    }
+
+    #[inline]
+    fn leaf(&self) -> Option<Value<'_>> {
+        Some(Value::Entity(*self))
+    }
+
+    #[inline]
+    fn assign(&mut self, v: Value<'_>) -> bool {
+        if let Value::Entity(e) = v {
+            *self = e;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
+        *self = map(*self);
+        Ok(())
+    }
+}
+
+/// Fixed float vectors retain their distinct logical type when saved.
+macro_rules! vector {
+    ($ty:ident, $n:literal) => {
+        impl Reflect for $ty {
+            #[inline]
+            fn native_field(path: &[PathStep]) -> Option<NativeField> {
+                path.is_empty().then_some(NativeField {
+                    offset: 0,
+                    size: size_of::<Self>(),
+                })
+            }
+
+            fn describe(_: &mut SchemaBuilder) -> Kind {
+                Kind::$ty
+            }
+
+            #[inline]
+            fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+                for v in self.0 {
+                    out.raw(&v.to_le_bytes());
+                }
+                Ok(())
+            }
+
+            #[inline]
+            fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
+                let bytes = input.take(4 * $n)?;
+                Ok(Self(std::array::from_fn(|i| {
+                    f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+                })))
+            }
+
+            #[inline]
+            fn missing() -> Result<Self> {
+                Ok(Self::default())
+            }
+
+            #[inline]
+            fn leaf(&self) -> Option<Value<'_>> {
+                Some(Value::$ty(self.0))
+            }
+
+            #[inline]
+            fn assign(&mut self, value: Value<'_>) -> bool {
+                if let Value::$ty(v) = value {
+                    self.0 = v;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    };
+}
+
+vector!(Vec3, 3);
+vector!(Quat, 4);

@@ -1,0 +1,19 @@
+[package]
+name = "tessera-world-streaming"
+version = "0.1.0"
+description = "Simulation tiers for streamed Tessera worlds and the scene streaming workloads."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bench]]
+name = "streaming"
+harness = false
+
+[dev-dependencies]
+tessera-asset.workspace = true
+tessera-bench.workspace = true
+tessera-ecs.workspace = true
+
+[lints]
+workspace = true

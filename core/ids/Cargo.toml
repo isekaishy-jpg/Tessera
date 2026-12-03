@@ -1,0 +1,10 @@
+[package]
+name = "tessera-ids"
+version = "0.1.0"
+description = "Entity handles, world tags and stable identities shared by Tessera crates."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

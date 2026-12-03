@@ -208,9 +208,7 @@ impl World {
             marker: PhantomData,
         };
         self.push_value(e, table, id, edge);
-        if self.observers.watches(On::Add) {
-            self.observers.stage(batch, id, On::Add, e);
-        }
+        self.observers.stage(batch, id, On::Add, e);
     }
 
     /// Collect direct and inherited children. A nearer named child shadows the same base name.

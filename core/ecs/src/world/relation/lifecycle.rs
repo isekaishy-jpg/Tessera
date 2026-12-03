@@ -226,7 +226,7 @@ impl World {
         for (k, source) in survivors {
             let kind = &mut self.graph.kinds[k];
             if let Some(order) = &mut kind.order {
-                order.dirty.push(source.index);
+                order.dirty.push(source.index());
             }
             (kind.ops.strip_retired)(self, source, &retiring, &mut retired.edges);
         }

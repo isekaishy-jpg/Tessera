@@ -8,11 +8,14 @@ Alpha. The first engine crate is `platform/vk` (`tessera-vk`): Vulkan bindings g
 pinned Vulkan SDK (see `platform/vk/README.md`).
 
 The [ECS](core/ecs/README.md) supports scheduling, streamed scenes, prefabs, persistence and
-editor undo. The [Luau bridge](platform/luau/README.md) runs scripts against selected entities.
-The [headless ECS smoke test](tests/ecs-smoke/README.md) exercises them together.
+editor undo, over the schemas and codecs of [reflection](core/reflect/README.md).
+[Asset handles](scene/asset/README.md) and [streaming tiers](scene/world-streaming/README.md)
+build on it. The [script API](scene/script-api/README.md) runs [Luau](platform/luau/README.md)
+modules against selected entities. The [headless ECS smoke test](tests/ecs-smoke/README.md)
+exercises them together.
 
-`core/ecs` owns portable world data and its persistence format. `platform/luau` owns the VM
-and the host interface that grants access to selected world data.
+`core/ecs` owns portable world data and its persistence format. `platform/luau` owns the VM,
+and `scene/script-api` the host interface that grants access to selected world data.
 
 ## Layout
 

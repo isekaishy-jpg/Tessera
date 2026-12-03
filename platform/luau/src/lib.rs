@@ -1,28 +1,24 @@
-//! Sandboxed Luau modules operating on explicitly selected Tessera entities and columns.
+//! Sandboxed Luau modules: one VM per module, a read-only standard library, a heap limit and a
+//! wall-clock deadline on every host invocation. The host API over Tessera worlds is
+//! `tessera-script-api`.
 
 use mlua::chunk::ChunkMode;
+use mlua::ffi;
 use mlua::{Function, Lua, LuaOptions, Table};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::ffi::c_int;
 use std::time::Duration;
-use tessera_ecs::{Entity, World};
 
-mod access;
-mod bulk;
 mod deadline;
 mod environment;
-mod kernel;
-mod records;
-mod scene;
-mod values;
 
-pub use bulk::{Column, Detached, Field, PackedField};
-pub use kernel::Kernel;
+pub use mlua;
 pub use mlua::{Error, Result};
-pub use scene::Scene;
 
 /// Longest module source, in bytes. A smaller heap limit lowers it to the heap limit.
 pub const MAX_SOURCE_BYTES: usize = 1 << 20;
+
+/// Largest integer through which every integer is exact in a Luau number (an `f64`).
+pub const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
 
 /// Default VM heap limit, in bytes.
 const DEFAULT_MEMORY_BYTES: usize = 64 << 20;
@@ -72,22 +68,37 @@ impl Default for ScriptLimits {
     }
 }
 
+/// Invoke a function once per number of a validated range under the host's protected call.
+///
+/// # Safety
+/// The private caller supplies a function, first number and count in argument slots 1–3.
+/// Every number of the range fits exactly in a Luau number.
+unsafe extern "C-unwind" fn call_numbers(state: *mut ffi::lua_State) -> c_int {
+    // SAFETY: the VM owns this call frame. Each call consumes the two temporary slots.
+    // Only numbers and the state pointer remain live if a guest or host callback raises.
+    unsafe {
+        let mut number = ffi::lua_tonumber(state, 2);
+        let end = number + ffi::lua_tonumber(state, 3);
+        while number < end {
+            ffi::lua_pushvalue(state, 1);
+            ffi::lua_pushnumber(state, number);
+            ffi::lua_call(state, 1, 0);
+            number += 1.0;
+        }
+    }
+    0
+}
+
 /// One isolated module, with reusable state between its invocations.
 pub struct Script {
     /// Private VM and its read-only standard library.
     lua: Lua,
     /// Named entry points returned by module evaluation.
     module: Table,
-    /// Per-VM identity used to reject foreign scenes.
-    identity: Rc<()>,
-    /// First number still available to a newly created scene.
-    next: Cell<u64>,
-    /// Timer shared by the module and kernel invocation paths.
+    /// Timer shared by every invocation path.
     watchdog: deadline::Watchdog,
     /// Budget restored on entry to the host API.
     limits: ScriptLimits,
-    /// Optional exact kernel frames across all kernels using this VM.
-    frames: RefCell<kernel::Frames>,
 }
 
 impl Script {
@@ -120,7 +131,7 @@ impl Script {
             watchdog.check()?;
             let entry = lua
                 .load(&bytecode)
-                .set_name("scene module")
+                .set_name("module")
                 .set_mode(ChunkMode::Binary)
                 .into_function()?;
             watchdog.check()?;
@@ -129,35 +140,43 @@ impl Script {
         Ok(Self {
             lua,
             module,
-            identity: Rc::new(()),
-            next: Cell::new(1),
             watchdog,
             limits,
-            frames: RefCell::default(),
         })
     }
 
-    /// Grant a fixed, ordered selection of live owners in one world.
-    pub fn scene(&self, world: &World, entities: &[Entity]) -> Result<Scene> {
-        Scene::new(self, world, entities)
-    }
-
-    /// Call a module's factory with the scoped API and pass the entire row list to its callback.
-    pub fn call(&self, name: &str, world: &mut World, scene: &mut Scene) -> Result<()> {
-        self.watchdog.run(self.limits.timeout, || {
-            scene.invoke(self, name, world, false)
-        })
-    }
-
-    /// Prepare a callback once and invoke it for every granted row in order.
-    pub fn each(&self, name: &str, world: &mut World, scene: &mut Scene) -> Result<()> {
-        self.watchdog.run(self.limits.timeout, || {
-            scene.invoke(self, name, world, true)
-        })
+    /// The module's VM, for creating host values and reading its app data.
+    pub fn vm(&self) -> &Lua {
+        &self.lua
     }
 
     /// Look up a module entry without invoking a metamethod.
-    fn entry(&self, name: &str) -> Result<Function> {
+    pub fn entry(&self, name: &str) -> Result<Function> {
         self.module.raw_get(name)
+    }
+
+    /// The heap and deadline limits the module runs under.
+    pub fn limits(&self) -> ScriptLimits {
+        self.limits
+    }
+
+    /// Run one complete host invocation under the deadline. Nested runs keep the earlier one.
+    pub fn run<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.watchdog.run(self.limits.timeout, action)
+    }
+
+    /// Call `function` with each number from `first` through `first + count - 1`, in order,
+    /// stopping at the first error. Every number must be at most [`MAX_EXACT_INTEGER`]. The
+    /// calls form one host invocation, or join the enclosing [`Script::run`].
+    pub fn call_range(&self, function: &Function, first: u64, count: u64) -> Result<()> {
+        if first
+            .checked_add(count)
+            .is_none_or(|end| end > MAX_EXACT_INTEGER + 1)
+        {
+            return Err(Error::runtime("call range exceeds exact Luau numbers"));
+        }
+        // SAFETY: this function stays host-private and receives only the validated range.
+        let driver = unsafe { self.lua.create_c_function(call_numbers)? };
+        self.run(|| driver.call((function, first as f64, count as f64)))
     }
 }

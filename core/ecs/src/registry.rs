@@ -1,6 +1,6 @@
 //! Type and runtime component descriptions for a single world.
 
-use crate::entity::WorldId;
+use crate::WorldId;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::alloc::Layout;
 use std::any::{TypeId, type_name};

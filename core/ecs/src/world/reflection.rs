@@ -6,14 +6,14 @@ use super::persist::{Codec, Role};
 use super::snapshot::remap;
 use crate::auxiliary::Auxiliary;
 use crate::reflect::{
-    ByteLayout, FieldRead, FieldWrite, NativeField, PathStep, Result, RuntimeSchema,
-    VariantAliases, error,
+    ByteLayout, DecodeContext, FieldPath, FieldRead, FieldWrite, NativeField, PathStep, Result,
+    RuntimeSchema, VariantAliases, error,
 };
 use crate::table::{Location, factory};
 use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Storage, Value};
 use rustc_hash::FxHashMap;
 use std::alloc::Layout;
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
@@ -37,8 +37,8 @@ enum Access {
     /// Borrow a Rust component as its logical fields, or edit a validated path through the
     /// component's tracked mutable borrow.
     Typed(FieldRead, FieldWrite),
-    /// Compiled layout of a byte-backed component.
-    Bytes(Arc<ByteLayout>),
+    /// Compiled layout of a byte-backed component and its storage policy.
+    Bytes(Arc<ByteLayout>, Storage),
 }
 
 /// Component descriptors keyed both by local ID and stable names.
@@ -179,31 +179,37 @@ impl World {
         if storage == Storage::Toggle {
             return Err(error("runtime records require dense or sparse storage"));
         }
-        let layout = Arc::new(ByteLayout::new(schema, storage == Storage::Sparse)?);
-        self.check_dynamic(name, &layout)?;
-        Ok(self.install_dynamic(name, layout))
+        let layout = Arc::new(ByteLayout::new(schema)?);
+        self.check_dynamic(name, &layout, storage)?;
+        Ok(self.install_dynamic(name, layout, storage))
     }
 
     /// Reject incompatible names, layouts or existing values before registering a runtime schema.
-    pub(super) fn check_dynamic(&self, name: &str, layout: &ByteLayout) -> Result<()> {
+    pub(super) fn check_dynamic(
+        &self,
+        name: &str,
+        layout: &ByteLayout,
+        storage: Storage,
+    ) -> Result<()> {
         if name.trim().is_empty() {
             return Err(error("empty runtime name"));
         }
         if let Some(id) = self.reflected_component(name) {
             if self
                 .byte_layout(id)
-                .is_some_and(|b| b.spec == layout.spec && b.sparse == layout.sparse)
+                .is_some_and(|(b, s)| b.spec() == layout.spec() && s == storage)
             {
                 return Ok(());
             }
             return Err(error("conflicting runtime schema"));
         }
         if let Some(id) = self.registry.dynamic(name) {
-            if layout.sparse {
+            if storage == Storage::Sparse {
                 return Err(error("existing opaque descriptor has dense storage"));
             }
             let current = self.registry.get(id).unwrap().layout();
-            if (current.size(), current.align()) != (layout.spec.size, layout.spec.align) {
+            let spec = layout.spec();
+            if (current.size(), current.align()) != (spec.size, spec.align) {
                 return Err(error("conflicting runtime layout"));
             }
             if let Some(columns) = self.tables.values.typed::<Box<[u8]>>(id.index as usize) {
@@ -216,13 +222,18 @@ impl World {
     }
 
     /// Install a prevalidated runtime declaration and its column factory.
-    pub(super) fn install_dynamic(&mut self, name: &str, layout: Arc<ByteLayout>) -> ComponentId {
+    pub(super) fn install_dynamic(
+        &mut self,
+        name: &str,
+        layout: Arc<ByteLayout>,
+        storage: Storage,
+    ) -> ComponentId {
         if let Some(id) = self.reflected_component(name) {
             return id;
         }
-        let native = Layout::from_size_align(layout.spec.size, layout.spec.align).unwrap();
+        let native = Layout::from_size_align(layout.spec().size, layout.spec().align).unwrap();
         let id = self.register_dynamic(name, native).unwrap();
-        if layout.sparse {
+        if storage == Storage::Sparse {
             self.auxiliary
                 .entry(id.index as usize)
                 .or_insert_with(Auxiliary::sparse::<Box<[u8]>>);
@@ -237,9 +248,9 @@ impl World {
             id.index as usize,
             Descriptor {
                 name: name.to_owned(),
-                schema: Arc::new(layout.schema.clone()),
+                schema: Arc::new(layout.schema().clone()),
                 aliases: Default::default(),
-                access: Access::Bytes(layout),
+                access: Access::Bytes(layout, storage),
             },
         );
         self.single_transfer = None;
@@ -247,13 +258,13 @@ impl World {
         id
     }
 
-    /// Resolve an installed runtime layout.
-    pub(super) fn byte_layout(&self, id: ComponentId) -> Option<&Arc<ByteLayout>> {
+    /// Resolve an installed runtime layout and its storage policy.
+    pub(super) fn byte_layout(&self, id: ComponentId) -> Option<(&Arc<ByteLayout>, Storage)> {
         if id.world != self.id {
             return None;
         }
         match &self.reflection.components.get(&(id.index as usize))?.access {
-            Access::Bytes(layout) => Some(layout),
+            Access::Bytes(layout, storage) => Some((layout, *storage)),
             _ => None,
         }
     }
@@ -282,8 +293,8 @@ impl World {
             index: index as u32,
         };
         if let Some(desc) = self.reflection.components.get(&index) {
-            if let Access::Bytes(layout) = &desc.access {
-                return dest.check_dynamic(&desc.name, layout);
+            if let Access::Bytes(layout, storage) = &desc.access {
+                return dest.check_dynamic(&desc.name, layout, *storage);
             }
             if let Some(id) = dest.reflected_component(&desc.name)
                 && dest.registry.get(id).unwrap().rust_type() != info.rust_type()
@@ -291,12 +302,12 @@ impl World {
                 return Err(error("conflicting reflected component name"));
             }
         } else if info.rust_type().is_none()
-            && let Some(layout) = dest
+            && let Some((layout, storage)) = dest
                 .registry
                 .dynamic(info.name())
                 .and_then(|id| dest.byte_layout(id))
         {
-            if layout.sparse {
+            if storage == Storage::Sparse {
                 return Err(error(
                     "opaque dense source conflicts with sparse declaration",
                 ));
@@ -356,7 +367,7 @@ impl World {
             .components
             .get(&(id.index as usize))
             .ok_or_else(|| error("component has no field schema"))?;
-        let (steps, node) = descriptor.schema.path(path)?;
+        let path = FieldPath::new(descriptor.schema.clone(), path)?;
         Ok(FieldHandle {
             reader: match descriptor.access {
                 Access::Typed(read, _) => Some(read),
@@ -366,11 +377,11 @@ impl World {
                 Access::Typed(_, write) => Some(write),
                 _ => None,
             },
-            byte: self.byte_layout(id).and_then(|layout| layout.field(&steps)),
+            byte: self
+                .byte_layout(id)
+                .and_then(|(layout, _)| layout.field(path.steps())),
             component: id,
-            schema: descriptor.schema.clone(),
-            steps,
-            node,
+            path,
         })
     }
 
@@ -383,7 +394,7 @@ impl World {
             return None;
         }
         self.field_descriptor(handle)?;
-        let leaf = T::native_field(&handle.steps)?;
+        let leaf = T::native_field(handle.path.steps())?;
         (leaf.offset.checked_add(leaf.size)? <= size_of::<T>()).then_some(leaf)
     }
 
@@ -395,7 +406,7 @@ impl World {
         self.reflection
             .components
             .get(&(handle.component.index as usize))
-            .filter(|d| Arc::ptr_eq(&d.schema, &handle.schema))
+            .filter(|d| Arc::ptr_eq(&d.schema, handle.path.schema()))
     }
 
     /// Read a checked leaf. Missing rows, inactive variants and invalid indices yield None.
@@ -406,7 +417,8 @@ impl World {
         }
         if let Some(read) = handle.reader {
             let at = self.live(e)?.location;
-            return read(self, e, at, handle.component.index as usize, &handle.steps);
+            let steps = handle.path.steps();
+            return read(self, e, at, handle.component.index as usize, steps);
         }
         handle.byte?.read(self.get_bytes(e, handle.component)?)
     }
@@ -427,7 +439,7 @@ impl World {
                 self,
                 e,
                 handle.component.index as usize,
-                &handle.steps,
+                handle.path.steps(),
                 value,
             )
         } else {
@@ -452,5 +464,12 @@ impl World {
             self.reject_grant(e, checkpoint);
             Err(error("unavailable or incompatible field"))
         }
+    }
+}
+
+/// Typed codecs such as asset handles read the destination world's resources while decoding.
+impl DecodeContext for World {
+    fn resource(&self, ty: TypeId) -> Option<&dyn Any> {
+        Some(self.resources.get(&ty)?.as_ref() as &dyn Any)
     }
 }

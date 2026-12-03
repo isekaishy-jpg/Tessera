@@ -114,7 +114,7 @@ fn stage<T: Clone + Eq + Hash + Reflect>(
     input: &mut Decoder<'_, '_>,
 ) -> Result<Box<dyn Pending>> {
     let count = input.count()?;
-    if count == 0 || count > records || records > n || records > input.bytes.len() / 8 {
+    if count == 0 || count > records || records > n || records > input.remaining().len() / 8 {
         return Err(error("invalid shared dictionary size"));
     }
     let dictionary = (0..count)

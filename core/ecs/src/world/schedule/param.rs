@@ -3,11 +3,11 @@
 use super::commands::{CommandQueue, CommandWriter, Commands};
 use super::events::Events;
 use super::{ScheduleError, World};
-use crate::entity::{Allocator, WorldId};
+use crate::entity::Allocator;
 use crate::world::query::Query;
 use crate::world::query::system::{Demand, Directory, Selection};
 use crate::world::workers::Workers;
-use crate::{Component, Entity, QueryAccess, QueryData, QueryFilter, QueryState, Tick};
+use crate::{Component, Entity, QueryAccess, QueryData, QueryFilter, QueryState, Tick, WorldId};
 use bumpalo::Bump;
 use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId, type_name};

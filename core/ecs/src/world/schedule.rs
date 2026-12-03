@@ -1,8 +1,7 @@
 //! Deterministic batches, conditions, system state and deferred publication.
 
 use super::World;
-use crate::entity::WorldId;
-use crate::{QueryError, StorageError};
+use crate::{QueryError, StorageError, WorldId};
 use graph::Graph;
 use std::collections::{HashMap, HashSet};
 use std::fmt;

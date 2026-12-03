@@ -2,9 +2,8 @@
 
 use super::graph::RelationCodec;
 use super::{Cursor, count};
-use crate::entity::WorldId;
 use crate::reflect::{Result, error};
-use crate::{Entity, Relation, Uid, World};
+use crate::{Entity, Relation, Uid, World, WorldId};
 use rustc_hash::FxHashMap;
 use std::any::TypeId;
 use std::collections::BTreeMap;
@@ -122,7 +121,7 @@ impl Endpoints {
         let mut tokens = FxHashMap::default();
         let mut namespace = None;
         for raw in bytes.chunks_exact(8) {
-            let uid = Uid::from_saved(u64::from_le_bytes(raw.try_into().unwrap()))
+            let uid = Uid::new(u64::from_le_bytes(raw.try_into().unwrap()))
                 .ok_or_else(|| error("zero external UID"))?;
             if uids.last().is_some_and(|last| *last >= uid) || local.binary_search(&uid).is_ok() {
                 return Err(error("overlapping or unordered external UID"));
@@ -132,11 +131,8 @@ impl Endpoints {
             } else if keep && let Some(token) = world.external.canonical(uid) {
                 token
             } else if keep {
-                let e = Entity {
-                    world: *namespace.get_or_insert_with(WorldId::new),
-                    index: handles.len() as u32,
-                    generation: 0,
-                };
+                let tag = *namespace.get_or_insert_with(WorldId::issue);
+                let e = Entity::new(tag, handles.len() as u32, 0);
                 tokens.insert(e, uid);
                 e
             } else {
@@ -155,7 +151,7 @@ impl Endpoints {
 
 impl World {
     /// Save selected live entities in UID order. External references keep their origin's UID.
-    /// Scene files exclude world resources. Asset handles persist by path.
+    /// Scene files exclude world resources.
     pub fn save_scene(&self, entities: &[Entity]) -> Result<Vec<u8>> {
         let mut rows = Vec::with_capacity(entities.len());
         for &e in entities {

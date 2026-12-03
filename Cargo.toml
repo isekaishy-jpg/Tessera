@@ -1,6 +1,6 @@
 [workspace]
 # One glob per layer that holds crates; add a layer's glob with its first crate (README.md, Layout).
-members = ["core/*", "platform/*", "tests/*"]
+members = ["core/*", "platform/*", "scene/*", "tests/*"]
 # Pinned third-party sources are their own workspace, never members (README.md, Layout).
 exclude = ["thirdparty"]
 resolver = "3"
@@ -12,12 +12,20 @@ publish = false
 
 # Every internal crate, once; dependents write `<package>.workspace = true`.
 [workspace.dependencies]
+tessera-asset = { path = "scene/asset" }
+tessera-bench = { path = "core/bench" }
 tessera-ecs = { path = "core/ecs" }
-tessera-ecs-derive = { path = "core/ecs-derive" }
+tessera-ecs-macros = { path = "core/ecs-macros" }
 tessera-ecs-smoke = { path = "tests/ecs-smoke" }
-tessera-luau = { path = "platform/luau" }
+tessera-ids = { path = "core/ids" }
+tessera-luau = { path = "platform/luau", default-features = false }
+tessera-math = { path = "core/math" }
+tessera-reflect = { path = "core/reflect" }
+tessera-reflect-macros = { path = "core/reflect-macros" }
+tessera-script-api = { path = "scene/script-api" }
 tessera-vk = { path = "platform/vk" }
 tessera-vk-smoke = { path = "tests/vk-smoke" }
+tessera-world-streaming = { path = "scene/world-streaming" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -45,9 +53,21 @@ excluded = ["thirdparty"]
 # Third-party crates: one owner each, used by others through it, unless listed in `shared`.
 # Dev-dependencies and `outside` crates are free.
 owner-kinds = ["normal", "build"]
-owners = { mlua = "platform/luau" }
-shared = ["bytemuck", "rustc-hash"]
+owners = { bytemuck = "core/math", mlua = "platform/luau" }
+shared = [
+    "proc-macro-crate",
+    "proc-macro2",
+    "quote",
+    "rustc-hash",
+    "serde",
+    "serde_json",
+    "smallvec",
+    "syn",
+]
 
 # Proc-macro crates run only inside the compiler: build them once, unoptimized, in release too.
-[profile.release.package.tessera-ecs-derive]
+[profile.release.package.tessera-ecs-macros]
+opt-level = 0
+
+[profile.release.package.tessera-reflect-macros]
 opt-level = 0

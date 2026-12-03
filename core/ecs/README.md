@@ -186,8 +186,9 @@ Derive `Component` and `Reflect` on a cloneable component. Use `#[component(refl
 register its fields on first insertion, or call `world.reflect::<T>()` explicitly. Select a
 storage policy with `#[component(storage = "sparse")]` or `"toggle"`. A stable wire name such
 as `#[reflect(name = "game.Actor")]` survives Rust module renames. The same attribute on a
-field or variant preserves its name across source edits. A generic field such as `Handle<A>`
-can implement reflection even when its asset type `A` has no reflected schema.
+field or variant preserves its name across source edits. The `Reflect` derive, schemas and
+codecs come from [`tessera-reflect`](../reflect/README.md); `tessera_ecs::reflect` re-exports
+them beside the ECS's own `RegisterComponent` and `FieldHandle`.
 
 Implicit field and enum variant names omit Rust's `r#` escape. Explicit
 `#[reflect(name = "...")]` strings are used verbatim. Older saved schemas with an implicit
@@ -223,9 +224,9 @@ to attach or replace a validated record. World files carry the schema and its st
 Fields have explicit offsets, little-endian scalars and checked boolean values. Saves zero padding.
 
 `World::native_field::<T>(&handle)` returns the actual offset and width of a fixed native leaf.
-`FieldHandle::kind()` reports its logical type. The optional `plain-data` feature gives `Vec3`
-and `Quat` plain-byte representations for typed buffer consumers such as the
-[Luau scripting bridge](../../platform/luau/README.md).
+`FieldHandle::kind()` reports its logical type. `Vec3` and `Quat` come from
+[`tessera-math`](../math/README.md) and are always plain data, so typed buffer consumers such
+as the [script API](../../scene/script-api/README.md) can carry them.
 
 `save()` returns bytes in UID order. `load(&bytes)` merges them into the destination and returns
 the new handles in file order. The loader stages typed values and checks the complete graph
@@ -274,19 +275,10 @@ toggle membership, its dense columns have no removal hook, log or `On::Remove` o
 world registers only exclusive, non-prefab relations, and every edge touching the section
 stays inside it.
 
-Insert a clone of the same `Assets<A>` resource into worlds using `Handle<A>` or
-`WeakHandle<A>`. Enroll the handle as a persisted component or use it within a reflected type.
-`assets.get(path)` acquires a strong handle and `handle.replace(value)` installs a payload.
-Saving stores the path. Weak handles can find a reloaded slot and keep its path while unloaded.
-
-`LodPolicy::new(&[1, 4, 16], &[(9., 11.), (29., 31.)])` defines three simulation tiers.
-Use `tier(previous, distance)` to select a shared tier, then `due(tier, frame)` inside a
-shared-value table slice query to update each eligible table.
-
-Run `cargo bench -p tessera-ecs --bench streaming` for worker load, main-thread publication,
-section unload, scene instancing and simulation cadence. The 50k scene contains 1,000 roots,
-49,000 NPCs with owned routes, typed mesh handles and eight shared material values.
-The benchmark checks all 200,000 resident positions and partitions after unload.
+Typed asset handles that save by path are in [`tessera-asset`](../../scene/asset/README.md).
+Simulation tiers and the streaming benchmark (worker load, main-thread publication, section
+unload, scene instancing and simulation cadence) are in
+[`tessera-world-streaming`](../../scene/world-streaming/README.md).
 
 ## Rollback, editor undo and statistics
 
@@ -342,4 +334,5 @@ The fixture creates 100 cells of 10,000 entities with five independently optiona
 Memory is the process working-set delta after spawn, including returned handles. Random access
 uses freshly sampled live handles each round. The clone measurement uses the populated world
 before any churn. The transfer measurement moves 10,000 string-owning units one at a time.
-The 50,000-row unload measures storage teardown. The streaming fixture measures full-scene unload.
+The 50,000-row unload measures storage teardown. The `tessera-world-streaming` `streaming`
+fixture measures full-scene unload.

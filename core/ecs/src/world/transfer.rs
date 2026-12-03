@@ -3,11 +3,10 @@
 use super::World;
 use super::persist::scene::DeferredEdge;
 use super::relation::GraphMove;
-use crate::entity::WorldId;
 use crate::reflect;
 use crate::shared::PreparedKeys;
 use crate::table::{Location, Shape};
-use crate::{Entity, Partition, Shared, StorageError};
+use crate::{Entity, Partition, Shared, StorageError, WorldId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use staging::Staged;
 use std::collections::BTreeSet;
@@ -75,7 +74,7 @@ impl World {
                 && dest.reflection.shared.is_empty()
                 && self.auxiliary.values().all(|s| s.row(entity).is_none());
             if reuse {
-                let uid = self.uids[entity.index as usize].unwrap();
+                let uid = self.uids[entity.index() as usize].unwrap();
                 if dest.resolve(uid).is_some() {
                     self.single_transfer = Some(cache);
                     return Err(StorageError::DuplicateUid(uid));
@@ -193,7 +192,7 @@ impl World {
             if !seen.insert(entity) {
                 return Err(StorageError::DuplicateEntity(entity));
             }
-            let uid = self.uids[entity.index as usize].unwrap();
+            let uid = self.uids[entity.index() as usize].unwrap();
             if dest.resolve(uid).is_some() {
                 return Err(StorageError::DuplicateUid(uid));
             }

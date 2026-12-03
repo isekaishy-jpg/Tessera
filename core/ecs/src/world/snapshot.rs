@@ -94,14 +94,14 @@ impl World {
         copy.pool = Allocator::new(Pool::snapshot(id, self.uids.iter().map(Option::is_some)));
         let map = |e: Entity| {
             if self.contains(e) {
-                Entity { world: id, ..e }
+                Entity::new(id, e.index(), e.generation())
             } else {
                 e
             }
         };
         for (index, table) in copy.tables.list.iter_mut().enumerate() {
             for entity in &mut table.entities {
-                entity.world = id;
+                *entity = Entity::new(id, entity.index(), entity.generation());
             }
             for &key in &table.shape.dense {
                 if let Some(remap) = self.remappers.get(&key) {

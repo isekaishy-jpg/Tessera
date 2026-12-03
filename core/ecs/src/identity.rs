@@ -107,7 +107,7 @@ impl Identities {
         }
         let raw = self.cursor;
         self.cursor += 1;
-        Uid::allocated(raw)
+        Uid::new(raw).expect("reserved pages hold nonzero identities")
     }
 
     /// Allocate a page without colliding with an imported identity from any world.

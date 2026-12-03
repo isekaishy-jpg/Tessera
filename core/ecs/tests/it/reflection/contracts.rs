@@ -9,19 +9,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use tessera_ecs::reflect::{Decoder, Encoder, EntityMapper, Kind, Result, SchemaBuilder};
 use tessera_ecs::{
-    Assets, CloneError, Component, Entity, EntityRemapper, Handle, Reflect, ReflectError, Schema,
-    Shared, Value, World,
+    CloneError, Component, Entity, EntityRemapper, Reflect, ReflectError, Schema, Shared, Value,
+    World,
 };
 
 #[derive(Reflect)]
 struct Index<K> {
     selected: K,
     entries: HashMap<K, u32>,
-}
-
-#[derive(Reflect)]
-struct AssetList<A> {
-    meshes: Vec<Handle<A>>,
 }
 
 #[derive(Clone, Reflect)]
@@ -166,15 +161,6 @@ fn wrapper_fields_and_recursive_generic_payloads_determine_schema_bounds() {
     }
 
     Schema::of::<Projected<u32>>().validate().unwrap();
-
-    struct Mesh;
-
-    let meshes = Assets::<Mesh>::default();
-    let list = AssetList {
-        meshes: vec![meshes.get("hero")],
-    };
-    assert_eq!(list.meshes[0].path(), "hero");
-    Schema::of::<AssetList<Mesh>>().validate().unwrap();
     Schema::of::<Index<u32>>().validate().unwrap();
     Schema::of::<Branch<u32>>().validate().unwrap();
 }

@@ -95,7 +95,7 @@ impl Merge {
             for &old in &src.entities {
                 // Rows publish in the order `step` reserved them.
                 let new = tickets.entities()[output.len()];
-                let uid = self.source.uids[old.index as usize].unwrap();
+                let uid = self.source.uids[old.index() as usize].unwrap();
                 dest.activate_uid(new, layout.table, uid);
                 tickets.commit();
                 output.push(new);
@@ -109,11 +109,8 @@ impl Merge {
             members.clear();
             members.extend(src.member_slots());
             for &slot in &members {
-                let old = Entity {
-                    world: self.source.id,
-                    index: slot,
-                    generation: self.source.slots.get(slot).expect("live member").generation,
-                };
+                let generation = self.source.slots.get(slot).expect("live member").generation;
+                let old = Entity::new(self.source.id, slot, generation);
                 src.transfer(old, dst, map(old), dest.tick);
             }
         }

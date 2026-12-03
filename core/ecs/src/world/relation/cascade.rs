@@ -175,7 +175,7 @@ impl Cascade {
             let (entity, depth, parent) = queue[cursor];
             cursor += 1;
             let loc = w.live(entity).unwrap().location;
-            out.add(entity.index, Placement { depth, loc }, parent, true);
+            out.add(entity.index(), Placement { depth, loc }, parent, true);
             queue.extend(
                 w.incoming(Some(k), entity)
                     .iter()
@@ -208,11 +208,7 @@ impl Cascade {
                 }
                 continue;
             };
-            let entity = Entity {
-                world: w.id,
-                index: slot,
-                generation: live.generation,
-            };
+            let entity = Entity::new(w.id, slot, live.generation);
             let (depth, parent) = if let Some(pair) = known {
                 pair
             } else {
@@ -239,7 +235,7 @@ impl Cascade {
                 pending.extend(
                     w.incoming(Some(k), entity)
                         .iter()
-                        .map(|e| (e.index, Some((depth + 1, Some(loc))))),
+                        .map(|e| (e.index(), Some((depth + 1, Some(loc))))),
                 );
             }
             updates.push((slot, Placement { depth, loc }, parent, relocated));

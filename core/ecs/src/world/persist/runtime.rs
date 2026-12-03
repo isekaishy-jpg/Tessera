@@ -3,7 +3,7 @@
 use super::Pending;
 use super::frame::{Cursor, blob, count, schema};
 use crate::reflect::{ByteLayout, Result, RuntimeSchema, error};
-use crate::{ComponentId, Entity, Uid, World};
+use crate::{ComponentId, Entity, Storage, Uid, World};
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -26,14 +26,18 @@ struct RuntimeColumn {
     name: String,
     /// Validated declaration.
     layout: Arc<ByteLayout>,
+    /// Dense or sparse membership, as the file declared it.
+    storage: Storage,
     /// Sorted directory ordinals and owned byte records.
     rows: Vec<(usize, Box<[u8]>)>,
 }
 
 impl Pending for RuntimeColumn {
     fn shapes(&mut self, w: &mut World, shapes: &mut [u32]) {
-        let id = w.install_dynamic(&self.name, self.layout.clone()).index as usize;
-        if !self.layout.sparse {
+        let id = w
+            .install_dynamic(&self.name, self.layout.clone(), self.storage)
+            .index as usize;
+        if self.storage == Storage::Dense {
             for &(i, _) in &self.rows {
                 shapes[i] = w.tables.edge(shapes[i], id, w.tick);
             }
@@ -71,13 +75,13 @@ impl World {
             .collect();
         layouts.sort_unstable_by_key(|item| item.0);
         count(out, layouts.len())?;
-        for (name, id, layout) in layouts {
+        for (name, id, (layout, storage)) in layouts {
             blob(out, name.as_bytes())?;
             schema(
                 out,
                 &RecordSpec {
-                    spec: &layout.spec,
-                    sparse: layout.sparse,
+                    spec: layout.spec(),
+                    sparse: storage == Storage::Sparse,
                 },
             )?;
             let header = out.len();
@@ -111,11 +115,17 @@ impl World {
                 return Err(error("duplicate runtime declaration"));
             }
             let record: RecordSpec<RuntimeSchema> = file.schema()?;
-            let layout = Arc::new(ByteLayout::new(record.spec, record.sparse)?);
-            self.check_dynamic(name, &layout)?;
+            let storage = if record.sparse {
+                Storage::Sparse
+            } else {
+                Storage::Dense
+            };
+            let layout = Arc::new(ByteLayout::new(record.spec)?);
+            self.check_dynamic(name, &layout, storage)?;
+            let size = layout.spec().size;
             let mut rows = Vec::new();
             let records = file.count()?;
-            if records > n || records > file.0.len() / (layout.spec.size + 4) {
+            if records > n || records > file.0.len() / (size + 4) {
                 return Err(error("invalid runtime column count"));
             }
             for _ in 0..records {
@@ -123,13 +133,14 @@ impl World {
                 if row >= n || rows.last().is_some_and(|(i, _)| *i >= row) {
                     return Err(error("invalid runtime owner"));
                 }
-                let bytes = file.take(layout.spec.size)?;
+                let bytes = file.take(size)?;
                 layout.visit(bytes, None)?;
                 rows.push((row, Box::from(bytes)));
             }
             columns.push(Box::new(RuntimeColumn {
                 name: name.to_owned(),
                 layout,
+                storage,
                 rows,
             }));
         }

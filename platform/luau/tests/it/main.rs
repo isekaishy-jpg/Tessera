@@ -1,5 +1,4 @@
 //! `tessera-luau` integration suites that share one test process, one module per suite.
-//! `limits` stays a separate binary: it reruns itself under a supervisor deadline.
 
-mod bulk;
-mod scene;
+mod limits;
+mod script;

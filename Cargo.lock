@@ -458,21 +458,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-asset"
+version = "0.1.0"
+dependencies = [
+ "tessera-ecs",
+ "tessera-reflect",
+]
+
+[[package]]
+name = "tessera-bench"
+version = "0.1.0"
+
+[[package]]
 name = "tessera-ecs"
 version = "0.1.0"
 dependencies = [
  "bumpalo",
- "bytemuck",
  "rustc-hash",
  "serde",
  "serde_json",
  "smallvec",
- "tessera-ecs-derive",
+ "tessera-bench",
+ "tessera-ecs-macros",
+ "tessera-ids",
+ "tessera-math",
+ "tessera-reflect",
  "trybuild",
 ]
 
 [[package]]
-name = "tessera-ecs-derive"
+name = "tessera-ecs-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro-crate",
@@ -488,16 +503,61 @@ dependencies = [
  "tempfile",
  "tessera-ecs",
  "tessera-luau",
+ "tessera-script-api",
 ]
+
+[[package]]
+name = "tessera-ids"
+version = "0.1.0"
 
 [[package]]
 name = "tessera-luau"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
  "mlua",
+]
+
+[[package]]
+name = "tessera-math"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "tessera-reflect"
+version = "0.1.0"
+dependencies = [
  "rustc-hash",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tessera-ids",
+ "tessera-math",
+ "tessera-reflect-macros",
+]
+
+[[package]]
+name = "tessera-reflect-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "tessera-script-api"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "tessera-bench",
  "tessera-ecs",
+ "tessera-ids",
+ "tessera-luau",
+ "tessera-math",
+ "tessera-reflect",
 ]
 
 [[package]]
@@ -515,6 +575,15 @@ dependencies = [
  "tempfile",
  "tessera-vk",
  "trybuild",
+]
+
+[[package]]
+name = "tessera-world-streaming"
+version = "0.1.0"
+dependencies = [
+ "tessera-asset",
+ "tessera-bench",
+ "tessera-ecs",
 ]
 
 [[package]]

@@ -1,0 +1,10 @@
+[package]
+name = "tessera-bench"
+version = "0.1.0"
+description = "Release benchmark medians, limits and the records tools/qualify reads."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

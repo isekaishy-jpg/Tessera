@@ -1,0 +1,13 @@
+[package]
+name = "tessera-math"
+version = "0.1.0"
+description = "Plain-data vector and quaternion types shared by Tessera crates."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+
+[lints]
+workspace = true

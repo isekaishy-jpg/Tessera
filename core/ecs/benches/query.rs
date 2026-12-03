@@ -5,6 +5,7 @@ use frame::*;
 use std::hint::black_box;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
+use tessera_bench::{ms, observe, report};
 use tessera_ecs::{Disabled, Entity, QueryState, World};
 
 mod common;
@@ -155,8 +156,8 @@ fn parallel_update(
         assert_eq!(w.get::<Matrix>(e).unwrap().0, ZERO);
     }
     let warm = times.split_off(1);
-    timing::observe(&format!("{layout}.par_each_first"), times, "ms");
-    timing::observe(&format!("{layout}.par_each_warm"), warm, "ms");
+    observe(&format!("{layout}.par_each_first"), times, "ms");
+    observe(&format!("{layout}.par_each_warm"), warm, "ms");
 }
 
 /// Each layout runs in its own process, using the default optimized bench profile.

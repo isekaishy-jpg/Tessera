@@ -166,7 +166,7 @@ impl World {
         let mut rows = Vec::with_capacity(self.len());
         for table in &self.tables.list {
             for &e in &table.entities {
-                rows.push((self.uids[e.index as usize].unwrap(), e));
+                rows.push((self.uids[e.index() as usize].unwrap(), e));
             }
         }
         rows.sort_unstable_by_key(|row| row.0);
@@ -201,6 +201,7 @@ impl World {
             }
             Some(uid)
         };
+        let ids = |e| resolve(e).map(Uid::get);
         let section_count = bytes.len();
         count(&mut bytes, 0)?;
         let mut sections = 0u32;
@@ -214,15 +215,7 @@ impl World {
             frame::schema(&mut bytes, &*codec.schema)?;
             let header = bytes.len();
             bytes.resize(header + SECTION_HEADER, 0);
-            let records = (codec.save)(
-                self,
-                rows,
-                &mut Encoder {
-                    bytes: &mut bytes,
-                    ids: &resolve,
-                    depth: 0,
-                },
-            )?;
+            let records = (codec.save)(self, rows, &mut Encoder::new(&mut bytes, &ids))?;
             if records == 0 {
                 bytes.truncate(start);
                 continue;
@@ -260,7 +253,7 @@ impl World {
         let directory = file.take(n.checked_mul(8).ok_or_else(|| error("invalid UID count"))?)?;
         let mut uids = Vec::with_capacity(n);
         for raw in directory.chunks_exact(8) {
-            let uid = Uid::from_saved(u64::from_le_bytes(raw.try_into().unwrap()))
+            let uid = Uid::new(u64::from_le_bytes(raw.try_into().unwrap()))
                 .ok_or_else(|| error("invalid zero UID"))?;
             if uids.last().is_some_and(|previous| *previous >= uid)
                 || (!options.fresh_uids && self.resolve(uid).is_some())
@@ -274,7 +267,7 @@ impl World {
         let mut tickets = self.pool.reserve_many(self.id, n);
         let entities = tickets.entities().to_vec();
         let resolve = |raw| {
-            let uid = Uid::from_saved(raw)?;
+            let uid = Uid::new(raw)?;
             if let Ok(i) = uids.binary_search(&uid) {
                 Some(entities[i])
             } else {
@@ -309,7 +302,7 @@ impl World {
             let records = file.count()?;
             let mut input = Decoder::new(file.blob()?, &plan, &resolve, self);
             columns.push((codec.stage)(n, records, &mut input)?);
-            if !input.bytes.is_empty() {
+            if !input.remaining().is_empty() {
                 return Err(error("trailing component data"));
             }
         }

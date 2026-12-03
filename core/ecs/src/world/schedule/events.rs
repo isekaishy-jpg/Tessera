@@ -113,8 +113,8 @@ impl World {
         std::mem::swap(pending, &mut signals.ready);
         for list in signals.ready.values_mut() {
             let location = |e: Entity| {
-                let live = self.slots.get(e.index)?;
-                (e.world == self.id && live.generation == e.generation).then_some(live.location)
+                let live = self.slots.get(e.index())?;
+                (e.world() == self.id && live.generation == e.generation()).then_some(live.location)
             };
             list.retain(|&e| location(e).is_some());
             list.sort_unstable_by_key(|&e| {

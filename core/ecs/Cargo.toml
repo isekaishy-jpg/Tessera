@@ -35,26 +35,22 @@ name = "reflection"
 harness = false
 
 [[bench]]
-name = "streaming"
-harness = false
-
-[[bench]]
 name = "history"
 harness = false
 
-[features]
-plain-data = ["dep:bytemuck"]
-
 [dependencies]
 bumpalo = "3.20.4"
-bytemuck = { version = "1.25", features = ["derive"], optional = true }
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smallvec = { version = "1.15.1", features = ["const_generics"] }
-tessera-ecs-derive.workspace = true
+tessera-ecs-macros.workspace = true
+tessera-ids.workspace = true
+tessera-math.workspace = true
+tessera-reflect.workspace = true
 
 [dev-dependencies]
+tessera-bench.workspace = true
 trybuild = "1"
 
 [lints]

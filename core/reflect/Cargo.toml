@@ -1,0 +1,19 @@
+[package]
+name = "tessera-reflect"
+version = "0.1.0"
+description = "Logical field schemas, checked field paths and portable codecs for Tessera."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = { version = "1.15.1", features = ["const_generics"] }
+tessera-ids.workspace = true
+tessera-math.workspace = true
+tessera-reflect-macros.workspace = true
+
+[lints]
+workspace = true

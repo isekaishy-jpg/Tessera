@@ -20,8 +20,9 @@ Acceptance runs follow this policy, declared before the run.
   divided by the process limit is at most 1. For a fixed limit this is the median of the five
   process medians against the limit.
 - Records: every gate and every ungated observation prints
-  `qualify|name|units|limit|samples`, with limit `-` when ungated. The policy file names the
-  records each target prints. A process that prints a different set failed.
+  `qualify|name|units|limit|samples` through `tessera-bench`, with limit `-` when ungated. The
+  policy file names the records each target prints. A process that prints a different set
+  failed.
 - Exclusions: a build failure stops the run. Before each launch the host CPU utilization is
   sampled over two seconds; after five samples above 10% the launch is excluded. A process that
   cannot start is excluded. A target with fewer than five complete processes is incomplete.
@@ -213,9 +214,9 @@ cargo bench -p tessera-ecs --bench query
 cargo bench -p tessera-ecs --bench schedule
 cargo bench -p tessera-ecs --bench relations
 cargo bench -p tessera-ecs --bench reflection
-cargo bench -p tessera-ecs --bench streaming
+cargo bench -p tessera-world-streaming --bench streaming
 cargo bench -p tessera-ecs --bench history
-cargo bench -p tessera-luau --bench script
+cargo bench -p tessera-script-api --bench script
 ```
 
 ## Sprint 11 reference run
@@ -353,8 +354,12 @@ and velocity. Timings include Rust dispatch and any required copies and writebac
   deferred command order and the sequential path. Cache tests cover growth, moves, slot
   reuse, trim and over-aligned values.
 - Run `cargo test -p tessera-luau` and `cargo test -p tessera-luau --no-default-features`
-  for script grants, managed fields, transactional buffer publication, dynamic records,
-  memory limits and execution deadlines. Both configurations execute real Luau.
+  for the sandbox, module admission, execution deadlines, the heap limit and range calls. Run
+  `cargo test -p tessera-script-api` and `cargo test -p tessera-script-api --no-default-features`
+  for script grants, managed fields, transactional buffer publication, dynamic records, memory
+  limits and deadlines on host calls. Both configurations execute real Luau.
+- Run `cargo test -p tessera-asset` and `cargo test -p tessera-world-streaming` for asset
+  handles and simulation tiers.
 - Run `cargo test -p tessera-ecs-smoke` for the cross-process scenario and CLI failure path.
   The two known state checksums and the commands for human playback are in the
   [smoke guide](README.md).

@@ -4,7 +4,7 @@ use super::{Identities, SIZE, Uid};
 
 /// A deterministic UID inside a synthetic page.
 fn uid(page: u64, offset: u64) -> Uid {
-    Uid::allocated(page * SIZE as u64 + offset)
+    Uid::new(page * SIZE as u64 + offset).unwrap()
 }
 
 #[test]
@@ -18,7 +18,7 @@ fn small_gaps_bridge_existing_sparse_pages_without_losing_irregular_slots() {
         (uid(116, 1), 5),
         (uid(110, 0), 3),
         (uid(118, 0), 4),
-        (Uid::allocated(u64::MAX), 6),
+        (Uid::new(u64::MAX).unwrap(), 6),
     ];
     for (id, slot) in live {
         ids.insert(id, slot);

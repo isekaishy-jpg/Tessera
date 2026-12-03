@@ -4,14 +4,11 @@ use std::fmt::Debug;
 use std::hint::black_box;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
+use tessera_bench::{ms, report};
 use tessera_ecs::{ChildOf, Component, Entity, Inherit, QueryState, Relation, Targets, World};
-use timing::{ms, report};
 
 #[path = "common/memory.rs"]
 mod memory;
-
-#[path = "common/timing.rs"]
-mod timing;
 
 /// Number of actors, deep hierarchy nodes or prefab instances.
 const N: usize = 100_000;

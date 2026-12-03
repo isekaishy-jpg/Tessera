@@ -91,7 +91,7 @@ fn stage_column<T: Reflect + Component>(
     records: usize,
     input: &mut Decoder<'_, '_>,
 ) -> Result<Box<dyn Pending>> {
-    if records > n || records > input.bytes.len() / 4 {
+    if records > n || records > input.remaining().len() / 4 {
         return Err(error("invalid column length"));
     }
     let mut entries = Vec::with_capacity(records.min(MAX_RESERVED_ROWS));

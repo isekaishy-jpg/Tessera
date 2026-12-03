@@ -3,14 +3,23 @@
 Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `containers`, `jobs`,
 `log` and `serial`.
 
-- **Depends on:** other `core/` crates and third-party crates. `ecs` uses `ecs-derive` at compile
-  time.
+- **Depends on:** other `core/` crates and third-party crates. A crate depends on the lowest
+  crate that supplies what it needs; `ecs` and `reflect` use their macro crates at compile time.
 - **`unsafe`:** allowed (ECS storage, containers); every `unsafe` block has a `// SAFETY:` comment.
 - **Not here:** anything that calls the OS, a driver or a native library (`platform/`).
-- **Crates:** `ecs` (`tessera-ecs`) owns entities, resources, component storage, change tracking
-  and world transfers. It runs typed systems, deferred commands and frame events, and owns
-  relationship indices, named hierarchies, prefab inheritance, field reflection and world files.
-  It streams scene sections, resolves typed asset paths and supplies simulation tier policies.
-  It records simulation frames, supports entity-level editor undo and reports storage usage.
-  Its companion `ecs-derive` supplies the `Component` and `Reflect` derives.
-  See the [ECS guide](ecs/README.md) for API and benchmark entry points.
+- **Crates:**
+  - [`ids`](ids/README.md) (`tessera-ids`): `Entity`, `WorldId` and `Uid`, the identities every
+    crate that names an entity shares.
+  - [`math`](math/README.md) (`tessera-math`): `Vec3` and `Quat`, always plain data, and the
+    workspace's `bytemuck` re-export.
+  - [`reflect`](reflect/README.md) (`tessera-reflect`): schemas, checked field paths and portable
+    codecs for reflected values. [`reflect-macros`](reflect-macros/README.md) supplies its
+    `Reflect` derive.
+  - [`ecs`](ecs/README.md) (`tessera-ecs`): entities, resources, component storage, change
+    tracking and world transfers. It runs typed systems, deferred commands and frame events,
+    and owns relationship indices, named hierarchies, prefab inheritance, component reflection
+    and world files. It streams scene sections, records simulation frames, supports
+    entity-level editor undo and reports storage usage. [`ecs-macros`](ecs-macros/README.md)
+    supplies its `Component` derive.
+  - [`bench`](bench/README.md) (`tessera-bench`): release benchmark reporting, the medians and
+    `qualify|` records every bench target prints. Bench targets use it as a dev-dependency.

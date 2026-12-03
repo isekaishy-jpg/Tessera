@@ -1,9 +1,10 @@
 //! Field projection and world file workloads on the sprint fixtures.
 
-use common::{CELL, Pose, ms, prototypes, random, report, spawn_cell};
+use common::{CELL, Pose, prototypes, random, spawn_cell};
 use std::hint::black_box;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
+use tessera_bench::{ms, report};
 use tessera_ecs::reflect::{Decoder, Encoder, Kind, PathStep, Result, SchemaBuilder};
 use tessera_ecs::{ChildOf, Component, Entity, Reflect, Value, Vec3, World};
 

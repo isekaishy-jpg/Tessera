@@ -170,17 +170,17 @@ impl World {
             rows,
             &tables,
             names.len(),
-            names.map(|e| e.index),
+            names.map(|e| e.index()),
             |e| self.name(e).is_some(),
         ) || self.reaches(
             &selected,
             rows,
             &tables,
             external.len(),
-            external.map(|e| e.index),
+            external.map(|e| e.index()),
             |e| self.external.edges.contains_key(&e),
         ) || self.pins().is_some_and(|pins| {
-            let owners = pins.keys().map(|e| e.index);
+            let owners = pins.keys().map(|e| e.index());
             self.reaches(&selected, rows, &tables, pins.len(), owners, |e| {
                 pins.contains_key(&e)
             })
@@ -251,9 +251,9 @@ impl World {
             count += table.entities.len();
             self.tables.counters.despawns += table.entities.len() as u64;
             let uids = table.entities.drain(..).map(|e| {
-                self.slots.remove(e.index);
+                self.slots.remove(e.index());
                 pool.recycle(e);
-                self.uids[e.index as usize].take().unwrap()
+                self.uids[e.index() as usize].take().unwrap()
             });
             self.identities.remove_batch(uids);
         }

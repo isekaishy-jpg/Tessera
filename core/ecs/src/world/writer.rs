@@ -1,9 +1,8 @@
 //! Reusable runtime bundle assembly for loading many entities with variable component sets.
 
 use super::World;
-use crate::entity::WorldId;
 use crate::table::Shape;
-use crate::{Component, ComponentId, Entity, Shared, Storage, StorageError};
+use crate::{Component, ComponentId, Entity, Shared, Storage, StorageError, WorldId};
 use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::hash::Hash;

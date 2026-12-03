@@ -1,0 +1,29 @@
+[package]
+name = "tessera-script-api"
+version = "0.1.0"
+description = "Luau script access to selected entities, fields and columns of Tessera worlds."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bench]]
+name = "script"
+harness = false
+
+[features]
+default = ["native"]
+native = ["tessera-luau/native"]
+
+[dependencies]
+rustc-hash = "2"
+tessera-ecs.workspace = true
+tessera-ids.workspace = true
+tessera-luau.workspace = true
+tessera-math.workspace = true
+tessera-reflect.workspace = true
+
+[dev-dependencies]
+tessera-bench.workspace = true
+
+[lints]
+workspace = true

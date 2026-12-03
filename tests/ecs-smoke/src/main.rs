@@ -5,6 +5,7 @@
 use carrier::{Result, State, check};
 use std::process::ExitCode;
 use tessera_luau::{Execution, Script, ScriptLimits};
+use tessera_script_api::SceneExt;
 
 mod carrier;
 

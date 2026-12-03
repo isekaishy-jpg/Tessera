@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+use tessera_bench::{ms, observe, report};
 use tessera_ecs::{On, Query, QueryState, Schedule, World};
 
 mod common;
@@ -276,8 +277,8 @@ fn seeding() {
             .unwrap();
         assert_eq!(rows, SEEDED);
     }
-    timing::observe("seeding.query_first", first, "ms");
-    timing::observe("seeding.query_warm", warm, "ms");
+    observe("seeding.query_first", first, "ms");
+    observe("seeding.query_warm", warm, "ms");
     // Threads admitted to the first frame's query from the rows seeded before it.
     println!("seeding.first_workers {admitted:?}");
 }

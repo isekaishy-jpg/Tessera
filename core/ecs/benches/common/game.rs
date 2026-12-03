@@ -1,7 +1,7 @@
 //! Game frame with target acquisition, damage, ownership and change-driven extraction.
 
-use super::common::{ms, report};
 use std::time::Instant;
+use tessera_bench::{ms, report};
 use tessera_ecs::*;
 
 /// Declare distinct dense component types for each part of the gameplay fixture.

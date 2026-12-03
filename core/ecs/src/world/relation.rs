@@ -544,7 +544,7 @@ impl World {
                 .insert(R::EXCLUSIVE, target, source);
         }
         if let Some(order) = &mut self.graph.kinds[k].order {
-            order.dirty.push(source.index);
+            order.dirty.push(source.index());
         }
     }
 
@@ -569,7 +569,7 @@ impl World {
             self.graph.kinds[k].incoming.insert(true, target, source);
         }
         if let Some(order) = &mut self.graph.kinds[k].order {
-            order.dirty.push(source.index);
+            order.dirty.push(source.index());
         }
     }
 
@@ -618,7 +618,7 @@ impl World {
                 .remove(R::EXCLUSIVE, target, source);
         }
         if let Some(order) = &mut self.graph.kinds[k].order {
-            order.dirty.push(source.index);
+            order.dirty.push(source.index());
         }
     }
 

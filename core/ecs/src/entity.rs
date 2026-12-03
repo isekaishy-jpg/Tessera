@@ -1,61 +1,13 @@
-//! World provenance, logical identity and deferred allocation.
+//! Deferred entity allocation and slot recycling.
 
+use crate::{Entity, WorldId};
 use std::fmt;
-use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 #[path = "../tests/boundaries/pool.rs"]
 mod tests;
-
-/// World tag shared by runtime entity and component handles.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct WorldId(NonZeroU32);
-
-impl WorldId {
-    /// Issue one tag for the life of the process. Refuse to wrap onto an existing world.
-    pub(crate) fn new() -> Self {
-        static LAST: AtomicU32 = AtomicU32::new(0);
-
-        let last = LAST
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .expect("exhausted ECS world identities");
-        Self(NonZeroU32::new(last + 1).unwrap())
-    }
-}
-
-/// Runtime handle to one incarnation of an entity in its originating world.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct Entity {
-    /// Originating world.
-    pub(crate) world: WorldId,
-    /// Slot in the world's entity directory.
-    pub(crate) index: u32,
-    /// Incarnation of this slot.
-    pub(crate) generation: u32,
-}
-
-/// Stable identity allocated independently of an entity's runtime slot.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct Uid(NonZeroU64);
-
-impl Uid {
-    /// Validate the nonzero representation of a persisted identity.
-    pub(crate) fn from_saved(raw: u64) -> Option<Self> {
-        NonZeroU64::new(raw).map(Self)
-    }
-
-    /// Construct an ID inside a previously reserved, nonzero range.
-    pub(crate) fn allocated(raw: u64) -> Self {
-        Self(NonZeroU64::new(raw).unwrap())
-    }
-
-    /// Numeric value of the stable ID.
-    pub fn get(self) -> u64 {
-        self.0.get()
-    }
-}
 
 /// Pool state shared only for reservation and recycling. Live lookups never take this lock.
 #[derive(Debug, Default)]
@@ -77,13 +29,7 @@ impl Pool {
         let next = occupied.len() as u64;
         let free = occupied
             .enumerate()
-            .filter_map(|(i, live)| {
-                (!live).then_some(Entity {
-                    world,
-                    index: i as u32,
-                    generation: 0,
-                })
-            })
+            .filter_map(|(i, live)| (!live).then_some(Entity::new(world, i as u32, 0)))
             .collect();
         Self { next, free }
     }
@@ -104,20 +50,14 @@ impl Pool {
         }
         let index = u32::try_from(self.next).ok()?;
         self.next += 1;
-        Some(Entity {
-            world,
-            index,
-            generation: 0,
-        })
+        Some(Entity::new(world, index, 0))
     }
 
     /// Advance the generation before reuse. Exhausted slots are retired permanently.
     pub(crate) fn recycle(&mut self, entity: Entity) {
-        if let Some(generation) = entity.generation.checked_add(1) {
-            self.free.push(Entity {
-                generation,
-                ..entity
-            });
+        if let Some(generation) = entity.generation().checked_add(1) {
+            self.free
+                .push(Entity::new(entity.world(), entity.index(), generation));
         }
     }
 }

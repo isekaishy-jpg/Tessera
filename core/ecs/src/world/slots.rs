@@ -1,10 +1,9 @@
 //! Compact entity directory. Uncommon table IDs and long-lived recycled slots keep full width.
 
 use super::Live;
-use crate::entity::WorldId;
 use crate::identity::Identities;
 use crate::table::Location;
-use crate::{Entity, Uid};
+use crate::{Entity, Uid, WorldId};
 use rustc_hash::FxHashMap;
 
 #[cfg(test)]
@@ -61,14 +60,7 @@ impl IdView<'_> {
     pub(in crate::world) fn resolve(self, uid: Uid) -> Option<(Entity, Location)> {
         let index = self.identities.resolve(uid, self.uids)?;
         let live = self.slots.get(index)?;
-        Some((
-            Entity {
-                world: self.id,
-                index,
-                generation: live.generation,
-            },
-            live.location,
-        ))
+        Some((Entity::new(self.id, index, live.generation), live.location))
     }
 }
 
@@ -115,14 +107,14 @@ impl Slots {
     /// Publish, relocate or reuse an entity slot. Skipped reservations remain vacant.
     #[inline]
     pub(super) fn set(&mut self, entity: Entity, location: Location) {
-        let compact = entity.generation < PACKED_GENERATIONS && location.table <= TABLE_MASK;
+        let compact = entity.generation() < PACKED_GENERATIONS && location.table <= TABLE_MASK;
         let tag = if compact {
-            (entity.generation << TABLE_BITS) | location.table
+            (entity.generation() << TABLE_BITS) | location.table
         } else {
             self.extended.insert(
-                entity.index,
+                entity.index(),
                 Live {
-                    generation: entity.generation,
+                    generation: entity.generation(),
                     location,
                 },
             );
@@ -132,12 +124,12 @@ impl Slots {
             tag,
             row: location.row,
         };
-        let index = entity.index as usize;
+        let index = entity.index() as usize;
         if index == self.entries.len() {
             self.entries.push(slot);
         } else if let Some(old) = self.entries.get_mut(index) {
             if old.tag == EXTENDED && compact {
-                self.extended.remove(&entity.index);
+                self.extended.remove(&entity.index());
             }
             *old = slot;
         } else {

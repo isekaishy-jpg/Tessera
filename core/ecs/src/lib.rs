@@ -59,14 +59,12 @@
 
 extern crate self as tessera_ecs;
 
-mod assets;
 mod auxiliary;
 mod column;
 mod component;
 mod entity;
 mod family;
 mod identity;
-mod lod;
 pub mod reflect;
 mod registry;
 mod shared;
@@ -74,15 +72,15 @@ mod table;
 mod tick;
 mod world;
 
-pub use assets::{Assets, Handle, WeakHandle};
 pub use column::Mut;
 pub use component::{Buffer, Component, EntityRemapper, Storage, StorageError};
-pub use entity::{Entity, Reservation, Uid, WorldId};
-pub use lod::LodPolicy;
-pub use reflect::{FieldHandle, Quat, Reflect, ReflectError, Schema, Value, Vec3};
+pub use entity::Reservation;
+pub use reflect::{FieldHandle, Reflect, ReflectError, Schema, Value};
 pub use registry::{ComponentId, ComponentInfo, Registry, RegistryError};
 pub use shared::{Partition, Shared, TableData};
-pub use tessera_ecs_derive::{Component, Reflect};
+pub use tessera_ecs_macros::Component;
+pub use tessera_ids::{Entity, Uid, WorldId};
+pub use tessera_math::{Quat, Vec3};
 pub use tick::Tick;
 pub use world::relation::{
     CascadeLevel, CascadeLevels, ChildOf, Cleanup, InstanceOf, Related, Relation, Target, Targets,

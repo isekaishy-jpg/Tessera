@@ -2,11 +2,11 @@
 
 use crate::auxiliary::Auxiliary;
 use crate::column::Owned;
-use crate::entity::{Allocator, Pool, WorldId};
+use crate::entity::{Allocator, Pool};
 use crate::identity::Identities;
 use crate::shared::Interned;
 use crate::table::{Location, Tables};
-use crate::{ComponentId, Entity, Registry, RegistryError, Reservation, Tick, Uid};
+use crate::{ComponentId, Entity, Registry, RegistryError, Reservation, Tick, Uid, WorldId};
 use observe::Batch;
 use rustc_hash::FxHashMap;
 use std::alloc::Layout;
@@ -153,7 +153,7 @@ impl Default for World {
 impl World {
     /// Create an empty world with its own entity and component namespace.
     pub fn new() -> Self {
-        let id = WorldId::new();
+        let id = WorldId::issue();
         Self {
             id,
             journal: None,
@@ -232,7 +232,7 @@ impl World {
     /// Activate a previously reserved entity. Returns a foreign ticket to its caller intact.
     pub fn materialize(&mut self, ticket: Reservation) -> Result<Entity, Reservation> {
         let entity = ticket.entity();
-        if entity.world != self.id {
+        if entity.world() != self.id {
             return Err(ticket);
         }
         self.activate(entity, 0);
@@ -248,18 +248,14 @@ impl World {
     /// Find a live entity's stable identity.
     pub fn uid(&self, entity: Entity) -> Option<Uid> {
         self.live(entity)?;
-        self.uids[entity.index as usize]
+        self.uids[entity.index() as usize]
     }
 
     /// Find the entity currently known by this stable identity.
     pub fn resolve(&self, uid: Uid) -> Option<Entity> {
         let index = self.identities.resolve(uid, &self.uids)?;
         let live = self.slots.get(index)?;
-        Some(Entity {
-            world: self.id,
-            index,
-            generation: live.generation,
-        })
+        Some(Entity::new(self.id, index, live.generation))
     }
 
     /// Destroy a live entity. A stale, foreign or reserved handle has no effect.
@@ -399,11 +395,11 @@ impl World {
     #[inline]
     fn activate_uid(&mut self, entity: Entity, table: u32, uid: Uid) {
         self.touch(entity);
-        let index = entity.index as usize;
+        let index = entity.index() as usize;
         let location = self.tables.list[table as usize].append(entity, table);
-        self.identities.insert(uid, entity.index);
+        self.identities.insert(uid, entity.index());
         self.slots.set(entity, location);
-        self.graph.moved(entity.index);
+        self.graph.moved(entity.index());
         if index == self.uids.len() {
             self.uids.push(Some(uid));
         } else if let Some(entry) = self.uids.get_mut(index) {
@@ -423,9 +419,9 @@ impl World {
         if !self.names.is_empty() {
             self.names.remove(e);
         }
-        let i = e.index as usize;
-        self.slots.remove(e.index);
-        self.graph.moved(e.index);
+        let i = e.index() as usize;
+        self.slots.remove(e.index());
+        self.graph.moved(e.index());
         let uid = self.uids[i].take().unwrap();
         self.prefabs.retire(uid);
         self.identities.remove(uid);

@@ -1,9 +1,8 @@
 //! Selective rollback frames, bound to one world and its exact entity incarnations.
 
 use super::World;
-use crate::entity::WorldId;
 use crate::table::Location;
-use crate::{Component, Entity, Storage};
+use crate::{Component, Entity, Storage, WorldId};
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 use std::fmt;

@@ -2,10 +2,10 @@
 
 use super::{On, World};
 use crate::column::Owned;
-use crate::entity::WorldId;
 use crate::table::{Shape, factory};
 use crate::{
     Component, ComponentId, Disabled, Entity, Prefab, Reservation, Shared, Storage, StorageError,
+    WorldId,
 };
 use std::any::TypeId;
 use std::fmt;
@@ -218,7 +218,7 @@ impl DynamicBundle {
         self.world == world.id
             && (self.revision == world.table_revision
                 || self.entries.iter().all(|v| {
-                    world.byte_layout(v.id).is_none_or(|layout| {
+                    world.byte_layout(v.id).is_none_or(|(layout, _)| {
                         let bytes = v
                             .value
                             .downcast_ref::<Box<[u8]>>()
@@ -268,7 +268,7 @@ impl World {
                 actual: bytes.len(),
             });
         }
-        if let Some(layout) = self.byte_layout(id) {
+        if let Some((layout, _)) = self.byte_layout(id) {
             layout
                 .visit(bytes, None)
                 .map_err(StorageError::Reflection)?;
@@ -408,7 +408,7 @@ impl World {
         bundle: B,
     ) -> Result<(), StorageError> {
         let entity = ticket.entity();
-        if entity.world != self.id {
+        if entity.world() != self.id {
             return Err(StorageError::MissingEntity(entity));
         }
         let plan = self.bundle_plan::<B>()?;

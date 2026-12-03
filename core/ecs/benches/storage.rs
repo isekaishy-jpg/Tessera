@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::hint::black_box;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
+use tessera_bench::{ms, report};
 use tessera_ecs::{Component, Partition, Shared, Storage, World};
 
 mod common;
@@ -84,16 +85,13 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
         let last = world.tick();
         world.advance_tick();
         let start = Instant::now();
-        for &e in &picks[..CELL] {
+        for &e in &picks {
             world.get_mut::<Pose>(e).unwrap().0[0] += 0.25;
         }
         changed.clear();
         world.each_changed::<Pose>(last, |e, _| changed.push(e));
         timings[1].push(ms(start));
-        assert_eq!(
-            changed.len(),
-            picks[..CELL].iter().collect::<HashSet<_>>().len()
-        );
+        assert_eq!(changed.len(), picks.iter().collect::<HashSet<_>>().len());
     }
     for _ in 0..20 {
         let picks = pick(100_000);
@@ -121,13 +119,13 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
     for i in 0..20 {
         let picks = pick(CELL);
         let start = Instant::now();
-        for &e in &picks[..CELL] {
+        for &e in &picks {
             world.insert(e, Effect([i, 10])).unwrap();
         }
         timings[4].push(ms(start));
         assert_eq!(world.get::<Effect>(picks[0]).unwrap().0[0], i);
         let start = Instant::now();
-        for &e in &picks[..CELL] {
+        for &e in &picks {
             world.remove::<Effect>(e);
         }
         timings[5].push(ms(start));
