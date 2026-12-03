@@ -1,0 +1,6 @@
+[env]
+# Vendored Luau runtime (luau0-src reads LUAU_CXXFLAGS): release builds drop Luau assertions
+# (NDEBUG); /EHs gives C++ unwinding, since Luau raises errors as C++ exceptions through its
+# extern "C" API. Dev builds keep assertions (luau0-src defines LUAU_ENABLE_ASSERT with
+# debug_assertions). -EHs is an MSVC option (platform/luau/README.md, "Build").
+LUAU_CXXFLAGS = { value = "-DNDEBUG -EHs", force = true }

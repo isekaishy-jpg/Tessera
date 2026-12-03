@@ -4,7 +4,7 @@
 
 use std::process::ExitCode;
 use std::time::Instant;
-use tessera_bench::{ms, observe, report};
+use tessera_bench::{ms, report};
 use tessera_ecs::{Component, Entity, Quat, QueryState, Reflect, Vec3, World};
 use tessera_luau::{Execution, Script, ScriptLimits};
 use tessera_math::bytemuck::{Pod, Zeroable};
@@ -12,6 +12,15 @@ use tessera_script_api::{Field, SceneExt};
 
 /// Timed passes per workload.
 const PASSES: usize = 23;
+
+/// Each workload with its native and interpreter limits in ms: the policy aggregate times 1.2,
+/// rounded up to three significant digits (tests/ecs-smoke/QUALIFICATION.md, "Sprint 15").
+const WORKLOADS: [(&str, f64, f64); 4] = [
+    ("each", 2.39, 2.49),
+    ("list", 2.21, 2.37),
+    ("packed", 0.313, 1.18),
+    ("columns", 1.29, 10.4),
+];
 
 /// Thirty-two byte pose used in both selected-row and whole-column workloads.
 #[repr(C)]
@@ -117,11 +126,12 @@ fn workload(execution: Execution, mode: &str, limit: f64) -> bool {
         }
     }
     verify(&world, &rows, mode, PASSES);
-    if execution == Execution::Interpreter {
-        observe(&format!("interpreter.{mode}"), times, "ms");
-        return true;
-    }
-    report(&format!("native.{mode}"), times, limit, "ms")
+    let backend = if execution == Execution::Interpreter {
+        "interpreter"
+    } else {
+        "native"
+    };
+    report(&format!("{backend}.{mode}"), times, limit, "ms")
 }
 
 /// Run every script workload under each available execution mode.
@@ -131,12 +141,12 @@ fn main() -> ExitCode {
         if execution == Execution::NativeIfAvailable && !Execution::native_available() {
             continue;
         }
-        for (name, limit) in [
-            ("each", 3.),
-            ("list", 3.),
-            ("packed", 0.5),
-            ("columns", 1.35),
-        ] {
+        for (name, native, interpreted) in WORKLOADS {
+            let limit = if execution == Execution::Interpreter {
+                interpreted
+            } else {
+                native
+            };
             pass &= workload(execution, name, limit);
         }
     }

@@ -107,10 +107,14 @@ observed = []
 [[target]]
 package = "tessera-script-api"
 bench = "script"
-gates = ["native.each", "native.list", "native.packed", "native.columns"]
-observed = [
+gates = [
+    "native.each",
+    "native.list",
+    "native.packed",
+    "native.columns",
     "interpreter.each",
     "interpreter.list",
     "interpreter.packed",
     "interpreter.columns",
 ]
+observed = []

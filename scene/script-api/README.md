@@ -100,4 +100,6 @@ Run `cargo test -p tessera-script-api` and
 Run `cargo bench -p tessera-script-api --bench script` for checked movement on 100,000
 entities. The field and packed workloads visit every tenth owner. Whole-column updates cover
 all owners. The benchmark validates all three axes, each untouched owner, each velocity and
-each pose's rotation and scale after the complete sequence of updates.
+each pose's rotation and scale after the complete sequence of updates. Native and interpreted
+runs both have limits; the
+[qualification report](../../tests/ecs-smoke/QUALIFICATION.md) records them.

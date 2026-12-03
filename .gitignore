@@ -7,6 +7,8 @@
 !/README.md
 !/Cargo.toml
 !/Cargo.lock
+# Build configuration, tracked with the manifests (.cargo/config.toml sets the Luau C++ flags).
+!/.cargo/
 # Layer folders (README.md, Layout).
 !/core/
 !/platform/

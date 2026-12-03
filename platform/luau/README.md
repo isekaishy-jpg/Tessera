@@ -40,6 +40,29 @@ outer call exits, including inside protected Lua calls. Ordinary errors support
 The VM checks for expiration at cooperative interrupt points. Synchronous native work
 can delay the return to the host.
 
+Native code fuses the multiply and add of `math.lerp` and `vector.lerp` on CPUs with FMA3, so
+its results can differ from the interpreter's in the last bit.
+
+## Build
+
+`mlua-sys` compiles the vendored runtime from `luau0-src` with MSVC, on Windows, the only build
+host. `.cargo/config.toml` sets `LUAU_CXXFLAGS` to `-DNDEBUG -EHs`, forced, so a shell variable
+of the same name does not change it:
+
+- `-DNDEBUG` removes Luau's internal assertions from release builds. Dev and test builds keep
+  them, because `luau0-src` defines `LUAU_ENABLE_ASSERT` when it is built with debug
+  assertions; the commit gate's `cargo test --workspace` is the asserts-on run.
+- `-EHs` enables C++ unwinding. Luau raises script and compile errors as C++ exceptions through
+  its `extern "C"` API, which `/EHsc` would assume never throws.
+
+`-EHs` is an MSVC option that other compilers reject. A build variant passes its own value with a
+higher-precedence `--config`, for example a file holding
+`[env] LUAU_CXXFLAGS = { value = "-EHs -DLUAU_ENABLE_ASSERT", force = true }` for an optimized
+build with assertions. After a `luau0-src` or MSVC toolset change, repeat the checks in
+"Sprint 15" of the [qualification report](../../tests/ecs-smoke/QUALIFICATION.md): no assertion
+code in the release libraries, assertions in the dev libraries, no compiler warnings and no
+fused multiply-add.
+
 ## Verification
 
 Run `cargo test -p tessera-luau` and `cargo test -p tessera-luau --no-default-features` for

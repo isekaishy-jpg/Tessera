@@ -31,6 +31,51 @@ Acceptance runs follow this policy, declared before the run.
   `target/qualification/build-<NNNNNN>/`. The internal runner `tools/qualify` applies this
   policy.
 
+## Sprint 15
+
+### Luau build
+
+`.cargo/config.toml` builds the vendored Luau runtime with `LUAU_CXXFLAGS = "-DNDEBUG -EHs"`
+([Luau build](../../platform/luau/README.md#build)). On December 3, 2026, with MSVC
+14.50.35717 and rustc 1.95.0, the checks below held. Repeat them after a `luau0-src` or MSVC
+toolset change. `<dir>` is a `target/<profile>/build/mlua-sys-*` directory.
+
+| Check | Command | Release | Dev |
+| --- | --- | ---: | ---: |
+| Luau assertion references in `luauvm.lib` | `(Select-String -Path <dir>\out\luau-build\luauvm.lib -Pattern assertCallHandler -AllMatches).Matches.Count` | 0 | 166 |
+| `cl` warnings in the build output | `(Select-String -Path <dir>\output -Pattern 'warning [CD]\d+').Count` | 0 | 0 |
+| FMA instructions in the ten libraries | `dumpbin /nologo /disasm <lib>` lines matching `^\s+[0-9A-F]+: (?:[0-9A-F]{2} )+\s*v?fn?m(?:add\|sub)\d{3}[ps][sd]\s` | 0 | - |
+
+Before the change, every release library held assertion references (48 in `luauvm.lib`) and
+the build printed 14 C4530 warnings, because no `/EH` option was set while Luau raises errors
+as C++ exceptions. Dev builds keep assertions through `LUAU_ENABLE_ASSERT`, so the gate's
+`cargo test --workspace` runs Luau with assertions on. No FMA flag is needed: the default
+`/arch` (SSE2) and `/fp:precise` emit none.
+
+### Luau bars
+
+The `script` target was qualified twice under the policy with `qualify --targets script`, five
+complete processes each, no exclusions. The first run used the earlier native limits (3, 3, 0.5
+and 1.35 ms) with the interpreter rows observed. Each new limit is that run's aggregate times
+1.2, rounded up to three significant digits and never above the earlier limit. The interpreter
+rows became gates: without `NDEBUG`, interpreter each and list ran 1.25 to 1.3 times slower and
+packed and columns 1.6 to 1.8 times slower in paired runs, past the margin. The second run
+passed all eight gates. Aggregates in ms:
+
+| Workload | First run | Limit | Second run |
+| --- | ---: | ---: | ---: |
+| Native each | 1.9852 | 2.39 | 1.9999 |
+| Native list | 1.8373 | 2.21 | 1.8530 |
+| Native packed | 0.2603 | 0.313 | 0.2557 |
+| Native columns | 1.0737 | 1.29 | 1.0679 |
+| Interpreter each | 2.0709 | 2.49 | 2.0896 |
+| Interpreter list | 1.9720 | 2.37 | 1.9859 |
+| Interpreter packed | 0.9809 | 1.18 | 0.9785 |
+| Interpreter columns | 8.6067 | 10.4 | 8.4091 |
+
+In paired runs, the build before the change (`aa487af`) measured native each/list 2.37/2.04 ms
+and interpreter each/list/packed/columns 2.79/2.55/1.67/15.23 ms.
+
 ## Sprint 14
 
 Sprint 14 adds the measurement policy above, its file and the `tools/qualify` runner. It also
