@@ -31,12 +31,12 @@ impl World {
             .ok_or(StorageError::MissingEntity(entity))?
             .location;
         let (id, key) = self.intern_shared(value);
-        let to = self.tables.keyed(from.table, id, key, self.tick);
+        let to = self.tables.keyed(from.table, id, key, self.change_tick);
         if to == from.table {
             return Ok(());
         }
         self.touch(entity);
-        let (at, swapped) = self.tables.migrate(entity, from, to, self.tick);
+        let (at, swapped) = self.tables.migrate(entity, from, to, self.change_tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
         Ok(())
@@ -243,7 +243,7 @@ impl World {
                 let observed = c.changes.added.is_some();
                 c.changes = Default::default();
                 if observed {
-                    c.changes.observe_adds(self.tick);
+                    c.changes.observe_adds(self.change_tick);
                 }
             }
             let pool = self.pool.exclusive();

@@ -9,7 +9,7 @@ use crate::shared::{Data, Interned};
 use crate::table::{Location, Shape, Tables};
 use crate::world::slots::{IdView, id_view};
 use crate::world::workers::{ROWS_PER_WORKER, Workers};
-use crate::{Component, Entity, Shared, TableData, Tick, Uid, World};
+use crate::{ChangeTick, Component, Entity, Shared, TableData, Uid, World};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::any::TypeId;
@@ -221,7 +221,7 @@ pub(in crate::world) struct Directory<'w> {
     /// Pinned local and stable identity directories.
     ids: IdView<'w>,
     /// Clock attached to each writable guard.
-    tick: Tick,
+    tick: ChangeTick,
 }
 
 impl<'w> Directory<'w> {
@@ -271,7 +271,7 @@ impl<'w> Directory<'w> {
             auxiliary,
             shared: &world.shared,
             ids: id_view!(world),
-            tick: world.tick,
+            tick: world.change_tick,
         }
     }
 
@@ -282,7 +282,7 @@ impl<'w> Directory<'w> {
         aux: &'w mut FxHashMap<usize, Auxiliary>,
         shared: &'w FxHashMap<usize, Box<dyn Interned>>,
         ids: IdView<'w>,
-        tick: Tick,
+        tick: ChangeTick,
         demand: &Demand,
     ) -> Self {
         let mut views = Vec::with_capacity(demand.tables.len());
@@ -613,7 +613,7 @@ impl<'w> Region<'w> {
     }
 
     /// Consume an exclusive grant and lend each value with its distinct write stamp.
-    fn write<T: Component>(self, points: Option<&[usize]>, now: Tick) -> WriteSource<'w, T> {
+    fn write<T: Component>(self, points: Option<&[usize]>, now: ChangeTick) -> WriteSource<'w, T> {
         if let Some(points) = points {
             let rows = points
                 .iter()
@@ -624,7 +624,7 @@ impl<'w> Region<'w> {
                     unsafe {
                         (
                             &mut values.slice_mut::<T>(at, 1)[0],
-                            &mut stamps.unwrap().slice_mut::<Tick>(stamp, 1)[0],
+                            &mut stamps.unwrap().slice_mut::<ChangeTick>(stamp, 1)[0],
                         )
                     }
                 })
@@ -672,7 +672,7 @@ impl<'w> Region<'w> {
                         unsafe {
                             (
                                 &mut aux.values.slice_mut::<T>(at, 1)[0],
-                                &mut aux.stamps.unwrap().slice_mut::<Tick>(stamp, 1)[0],
+                                &mut aux.stamps.unwrap().slice_mut::<ChangeTick>(stamp, 1)[0],
                             )
                         }
                     })

@@ -7,7 +7,9 @@ use crate::entity::Allocator;
 use crate::world::query::Query;
 use crate::world::query::system::{Demand, Directory, Selection};
 use crate::world::workers::Workers;
-use crate::{Component, Entity, QueryAccess, QueryData, QueryFilter, QueryState, Tick, WorldId};
+use crate::{
+    ChangeTick, Component, Entity, QueryAccess, QueryData, QueryFilter, QueryState, WorldId,
+};
 use bumpalo::Bump;
 use rustc_hash::FxHashMap;
 use std::any::{Any, TypeId, type_name};
@@ -483,7 +485,7 @@ pub struct ScheduledState<D: QueryData, F: QueryFilter> {
     /// Index into this function's query selections.
     ordinal: usize,
     /// Observation time captured before command publication.
-    pending: (Tick, u64),
+    pending: (ChangeTick, u64),
 }
 
 impl<D: QueryData + 'static, F: QueryFilter + 'static> sealed::Parameter for Query<'static, D, F> {}
@@ -510,7 +512,7 @@ where
             membership: None,
             state,
             ordinal,
-            pending: (w.tick, w.elapsed_ticks),
+            pending: (w.change_tick, w.elapsed_change_ticks),
         })
     }
 
@@ -520,7 +522,7 @@ where
         output: &mut Vec<Rows>,
     ) -> Result<(), ScheduleError> {
         output.push(state.state.selection(w, &mut state.membership)?);
-        state.pending = (w.tick, w.elapsed_ticks);
+        state.pending = (w.change_tick, w.elapsed_change_ticks);
         Ok(())
     }
 

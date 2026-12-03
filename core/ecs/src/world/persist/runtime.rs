@@ -39,7 +39,7 @@ impl Pending for RuntimeColumn {
             .index as usize;
         if self.storage == Storage::Dense {
             for &(i, _) in &self.rows {
-                shapes[i] = w.tables.edge(shapes[i], id, w.tick);
+                shapes[i] = w.tables.edge(shapes[i], id, w.change_tick);
             }
         }
     }

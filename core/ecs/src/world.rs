@@ -6,7 +6,7 @@ use crate::entity::{Allocator, Pool};
 use crate::identity::Identities;
 use crate::shared::Interned;
 use crate::table::{Location, Tables};
-use crate::{ComponentId, Entity, Registry, RegistryError, Reservation, Tick, Uid, WorldId};
+use crate::{ChangeTick, ComponentId, Entity, Registry, RegistryError, Reservation, Uid, WorldId};
 use observe::Batch;
 use rustc_hash::FxHashMap;
 use std::alloc::Layout;
@@ -108,9 +108,9 @@ pub struct World {
     /// Typed component entity-field remappers keyed by descriptor index.
     remappers: FxHashMap<usize, snapshot::Remapper>,
     /// Current change clock.
-    tick: Tick,
-    /// Extended tick count distinguishes dormant queries across a complete 32-bit wrap.
-    elapsed_ticks: u64,
+    change_tick: ChangeTick,
+    /// Extended change tick count distinguishes dormant queries across a complete 32-bit wrap.
+    elapsed_change_ticks: u64,
     /// Archetype rows and dense component values.
     tables: Tables,
     /// Interned shared component values, independent for each type.
@@ -168,8 +168,8 @@ impl World {
             events: Default::default(),
             resource_cloners: FxHashMap::default(),
             remappers: FxHashMap::default(),
-            tick: Tick::default(),
-            elapsed_ticks: 0,
+            change_tick: ChangeTick::default(),
+            elapsed_change_ticks: 0,
             tables: Tables::default(),
             shared: FxHashMap::default(),
             auxiliary: Default::default(),
@@ -361,26 +361,27 @@ impl World {
     }
 
     /// Current change tick.
-    pub fn tick(&self) -> Tick {
-        self.tick
+    pub fn change_tick(&self) -> ChangeTick {
+        self.change_tick
     }
 
-    /// Advance one tick. The returned tick reports whether retained observations need a sweep.
-    pub fn advance_tick(&mut self) -> Tick {
-        self.elapsed_ticks = self.elapsed_ticks.wrapping_add(1);
-        self.tick = Tick::from_raw(self.tick.raw().wrapping_add(1));
-        if self.tick.sweep_due() {
+    /// Advance one change tick. The returned tick reports whether retained observations need a
+    /// sweep.
+    pub fn advance_change_tick(&mut self) -> ChangeTick {
+        self.elapsed_change_ticks = self.elapsed_change_ticks.wrapping_add(1);
+        self.change_tick = ChangeTick::from_raw(self.change_tick.raw().wrapping_add(1));
+        if self.change_tick.sweep_due() {
             for table in &mut self.tables.list {
                 table.uniform_spawn = None;
                 for column in &mut table.columns {
-                    column.changes.clamp(self.tick);
+                    column.changes.clamp(self.change_tick);
                 }
             }
             for store in self.auxiliary.values_mut() {
-                store.changes_mut().clamp(self.tick);
+                store.changes_mut().clamp(self.change_tick);
             }
         }
-        self.tick
+        self.change_tick
     }
 
     /// Publish an allocated handle in both live indices.

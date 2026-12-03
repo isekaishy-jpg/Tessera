@@ -137,7 +137,7 @@ pub(in crate::world::schedule) fn run_batch(
             &mut world.auxiliary,
             &world.shared,
             id_view!(world),
-            world.tick,
+            world.change_tick,
             &demand,
         );
         for (&id, value) in &mut world.resources {
@@ -208,7 +208,7 @@ pub(in crate::world::schedule) fn run_pinned(
         &mut world.auxiliary,
         &world.shared,
         id_view!(world),
-        world.tick,
+        world.change_tick,
         &demand,
     );
     let services = Services {

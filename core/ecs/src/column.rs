@@ -1,6 +1,6 @@
 //! Type-erased contiguous columns and row mutation tracking.
 
-use crate::Tick;
+use crate::ChangeTick;
 use std::any::{Any, TypeId};
 use std::ops::{Deref, DerefMut};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -225,20 +225,20 @@ impl<T: Clone + Send + Sync + 'static> Values for Vec<T> {
 /// Uniform tick runs require no per-row allocation until their first differing stamp.
 #[derive(Default, Clone)]
 pub(crate) struct Stamps {
-    /// Tick shared by all rows when the vector is empty.
-    base: Tick,
+    /// Change tick shared by all rows when the vector is empty.
+    base: ChangeTick,
     /// Explicit stamps when rows differ.
-    rows: Vec<Tick>,
+    rows: Vec<ChangeTick>,
 }
 
 impl Stamps {
     /// A tick known to apply to every live row, without scanning the column.
-    pub(crate) fn uniform(&self) -> Option<Tick> {
+    pub(crate) fn uniform(&self) -> Option<ChangeTick> {
         self.rows.is_empty().then_some(self.base)
     }
 
     /// Append one uniform timestamp range without materializing a uniform column.
-    fn append(&mut self, len: usize, count: usize, tick: Tick) {
+    fn append(&mut self, len: usize, count: usize, tick: ChangeTick) {
         if len == 0 {
             self.fill(tick);
             return;
@@ -253,13 +253,13 @@ impl Stamps {
     }
 
     /// All live rows were written at the same tick.
-    pub(crate) fn fill(&mut self, tick: Tick) {
+    pub(crate) fn fill(&mut self, tick: ChangeTick) {
         self.base = tick;
         self.rows.clear();
     }
 
     /// Materialize writable row stamps before a query splits the column into chunks.
-    pub(crate) fn rows_mut(&mut self, len: usize) -> &mut [Tick] {
+    pub(crate) fn rows_mut(&mut self, len: usize) -> &mut [ChangeTick] {
         self.rows.resize(len, self.base);
         &mut self.rows
     }
@@ -268,8 +268,8 @@ impl Stamps {
     #[inline]
     pub(crate) fn each_newer(
         &self,
-        last: Tick,
-        now: Tick,
+        last: ChangeTick,
+        now: ChangeTick,
         len: usize,
         mut visit: impl FnMut(usize),
     ) {
@@ -278,7 +278,7 @@ impl Stamps {
                 (0..len).for_each(visit);
             }
         } else {
-            let age = now.raw().wrapping_sub(last.raw()).min(Tick::MAX_AGE);
+            let age = now.raw().wrapping_sub(last.raw()).min(ChangeTick::MAX_AGE);
             for (row, tick) in self.rows.iter().enumerate() {
                 if now.raw().wrapping_sub(tick.raw()) < age {
                     visit(row);
@@ -289,7 +289,7 @@ impl Stamps {
 
     /// Look up an existing row.
     #[inline]
-    pub(crate) fn at(&self, row: usize) -> Tick {
+    pub(crate) fn at(&self, row: usize) -> ChangeTick {
         if self.rows.is_empty() {
             self.base
         } else {
@@ -299,7 +299,7 @@ impl Stamps {
 
     /// Record a row append with the prior column length.
     #[inline]
-    pub(crate) fn push(&mut self, len: usize, tick: Tick) {
+    pub(crate) fn push(&mut self, len: usize, tick: ChangeTick) {
         if len == 0 {
             self.base = tick;
         }
@@ -313,7 +313,7 @@ impl Stamps {
     }
 
     /// Update one row, expanding the uniform run if needed.
-    pub(crate) fn set(&mut self, row: usize, len: usize, tick: Tick) {
+    pub(crate) fn set(&mut self, row: usize, len: usize, tick: ChangeTick) {
         if self.rows.is_empty() {
             if self.base == tick {
                 return;
@@ -327,7 +327,7 @@ impl Stamps {
     }
 
     /// Remove the corresponding row by the same permutation as its data.
-    pub(crate) fn take(&mut self, row: usize) -> Tick {
+    pub(crate) fn take(&mut self, row: usize) -> ChangeTick {
         if self.rows.is_empty() {
             self.base
         } else {
@@ -336,7 +336,7 @@ impl Stamps {
     }
 
     /// Clamp observations during a world sweep.
-    fn clamp(&mut self, now: Tick) {
+    fn clamp(&mut self, now: ChangeTick) {
         self.base.clamp(now);
         for tick in &mut self.rows {
             tick.clamp(now);
@@ -347,17 +347,17 @@ impl Stamps {
 /// Change timestamps next to one column's values.
 #[derive(Default, Clone)]
 pub(crate) struct Changes {
-    /// Tick of the latest write per row.
+    /// Change tick of the latest write per row.
     pub(crate) written: Stamps,
     /// Maximum change tick; a conservative upper bound after swap removal.
-    pub(crate) latest: Tick,
+    pub(crate) latest: ChangeTick,
     /// Add ticks are allocated only for observed component types.
     pub(crate) added: Option<Stamps>,
 }
 
 impl Changes {
     /// Record a batch transferred into this world at the same destination tick.
-    pub(crate) fn append(&mut self, len: usize, count: usize, now: Tick) {
+    pub(crate) fn append(&mut self, len: usize, count: usize, now: ChangeTick) {
         self.written.append(len, count, now);
         if let Some(adds) = &mut self.added {
             adds.append(len, count, now);
@@ -367,7 +367,13 @@ impl Changes {
 
     /// Append timestamps when adding or migrating a value.
     #[inline]
-    pub(crate) fn push(&mut self, len: usize, written: Tick, added: Tick, now: Tick) {
+    pub(crate) fn push(
+        &mut self,
+        len: usize,
+        written: ChangeTick,
+        added: ChangeTick,
+        now: ChangeTick,
+    ) {
         self.written.push(len, written);
         if len == 0 || written.is_newer_than(self.latest, now) {
             self.latest = written;
@@ -378,7 +384,7 @@ impl Changes {
     }
 
     /// Detach tracking together with a row.
-    pub(crate) fn take(&mut self, row: usize) -> (Tick, Tick) {
+    pub(crate) fn take(&mut self, row: usize) -> (ChangeTick, ChangeTick) {
         let written = self.written.take(row);
         let added = self
             .added
@@ -388,7 +394,7 @@ impl Changes {
     }
 
     /// Begin observing additions at a baseline shared by all existing rows.
-    pub(crate) fn observe_adds(&mut self, now: Tick) {
+    pub(crate) fn observe_adds(&mut self, now: ChangeTick) {
         self.added.get_or_insert_with(|| Stamps {
             base: now,
             rows: Vec::new(),
@@ -396,7 +402,7 @@ impl Changes {
     }
 
     /// Clamp all stores against the wrapping clock.
-    pub(crate) fn clamp(&mut self, now: Tick) {
+    pub(crate) fn clamp(&mut self, now: ChangeTick) {
         self.latest.clamp(now);
         self.written.clamp(now);
         if let Some(stamps) = &mut self.added {
@@ -420,8 +426,8 @@ pub struct Mut<'a, T: ?Sized> {
     value: &'a mut T,
     /// State needed to publish a mutable dereference.
     changes: Tracking<'a>,
-    /// Tick used for the write.
-    now: Tick,
+    /// Change tick used for the write.
+    now: ChangeTick,
 }
 
 /// A scalar lookup can defer stamp allocation. A query borrows an already disjoint stamp.
@@ -436,7 +442,7 @@ enum Tracking<'a> {
         len: usize,
     },
     /// One row whose column upper bound has already been advanced.
-    Row(&'a mut Tick),
+    Row(&'a mut ChangeTick),
     /// A scalar write has already materialized and updated its column.
     Marked,
 }
@@ -460,7 +466,7 @@ impl<'a, T: ?Sized> Mut<'a, T> {
         changes: &'a mut Changes,
         row: usize,
         len: usize,
-        now: Tick,
+        now: ChangeTick,
     ) -> Self {
         Self {
             value,
@@ -470,7 +476,11 @@ impl<'a, T: ?Sized> Mut<'a, T> {
     }
 
     /// Bind a query row to its own change stamp.
-    pub(crate) fn tracked_row(value: &'a mut T, stamp: &'a mut Tick, now: Tick) -> Self {
+    pub(crate) fn tracked_row(
+        value: &'a mut T,
+        stamp: &'a mut ChangeTick,
+        now: ChangeTick,
+    ) -> Self {
         Self {
             value,
             changes: Tracking::Row(stamp),

@@ -1,7 +1,7 @@
 //! Table and row predicates for typed queries.
 
 use super::{QueryAccess, QueryError, World};
-use crate::{Component, Storage, Tick};
+use crate::{ChangeTick, Component, Storage};
 use std::marker::PhantomData;
 
 /// Require component membership.
@@ -91,7 +91,7 @@ pub trait QueryFilter: sealed::Filter {
 
     /// Test a whole table before examining its rows.
     #[doc(hidden)]
-    fn table(p: &Self::Plan, w: &World, t: usize, last: Tick) -> Match;
+    fn table(p: &Self::Plan, w: &World, t: usize, last: ChangeTick) -> Match;
 
     /// Bind the table once before checking individual row offsets.
     #[doc(hidden)]
@@ -99,7 +99,7 @@ pub trait QueryFilter: sealed::Filter {
         p: &'a Self::Plan,
         w: &'a World,
         table: usize,
-        last: Tick,
+        last: ChangeTick,
     ) -> impl Fn(usize) -> bool + 'a;
 }
 
@@ -119,11 +119,16 @@ macro_rules! all {
                 Ok(())
             }
 
-            fn table(_: &(), _: &World, _: usize, _: Tick) -> Match {
+            fn table(_: &(), _: &World, _: usize, _: ChangeTick) -> Match {
                 Match::All
             }
 
-            fn rows<'a>(_: &'a (), _: &'a World, _: usize, _: Tick) -> impl Fn(usize) -> bool + 'a {
+            fn rows<'a>(
+                _: &'a (),
+                _: &'a World,
+                _: usize,
+                _: ChangeTick,
+            ) -> impl Fn(usize) -> bool + 'a {
                 |_| true
             }
         }
@@ -193,7 +198,7 @@ macro_rules! member {
                 Ok(id)
             }
 
-            fn table(p: &usize, w: &World, t: usize, _: Tick) -> Match {
+            fn table(p: &usize, w: &World, t: usize, _: ChangeTick) -> Match {
                 let state = presence::<T>(*p, w, t);
                 if $negative { state.invert() } else { state }
             }
@@ -202,7 +207,7 @@ macro_rules! member {
                 p: &'a usize,
                 w: &'a World,
                 t: usize,
-                _: Tick,
+                _: ChangeTick,
             ) -> impl Fn(usize) -> bool + 'a {
                 let table = &w.tables.list[t];
                 let dense = table.position(*p).is_some();
@@ -247,7 +252,7 @@ macro_rules! stamp {
                 Ok(id)
             }
 
-            fn table(p: &usize, w: &World, t: usize, last: Tick) -> Match {
+            fn table(p: &usize, w: &World, t: usize, last: ChangeTick) -> Match {
                 if T::STORAGE != Storage::Dense {
                     return presence::<T>(*p, w, t).and(Match::Rows);
                 }
@@ -262,13 +267,13 @@ macro_rules! stamp {
                     };
                     added
                 } else {
-                    if !changes.latest.is_newer_than(last, w.tick) {
+                    if !changes.latest.is_newer_than(last, w.change_tick) {
                         return Match::None;
                     }
                     &changes.written
                 };
                 match stamps.uniform() {
-                    Some(tick) if tick.is_newer_than(last, w.tick) => Match::All,
+                    Some(tick) if tick.is_newer_than(last, w.change_tick) => Match::All,
                     Some(_) => Match::None,
                     None => Match::Rows,
                 }
@@ -278,7 +283,7 @@ macro_rules! stamp {
                 p: &'a usize,
                 w: &'a World,
                 t: usize,
-                last: Tick,
+                last: ChangeTick,
             ) -> impl Fn(usize) -> bool + 'a {
                 let table = &w.tables.list[t];
                 let aux = w.auxiliary.get(p);
@@ -294,7 +299,7 @@ macro_rules! stamp {
                         Some(&c.written)
                     }
                 });
-                let now = w.tick;
+                let now = w.change_tick;
                 move |i| {
                     let row = if T::STORAGE == Storage::Dense {
                         Some(i)
@@ -332,7 +337,7 @@ macro_rules! filters {
                 Ok(($($t::plan(world, access, required)?,)+))
             }
 
-            fn table(plan: &Self::Plan, world: &World, table: usize, last: Tick) -> Match {
+            fn table(plan: &Self::Plan, world: &World, table: usize, last: ChangeTick) -> Match {
                 Match::All$(.and($t::table(&plan.$i, world, table, last)))+
             }
 
@@ -340,7 +345,7 @@ macro_rules! filters {
                 plan: &'a Self::Plan,
                 world: &'a World,
                 table: usize,
-                last: Tick,
+                last: ChangeTick,
             ) -> impl Fn(usize) -> bool + 'a {
                 let predicates = ($($t::rows(&plan.$i, world, table, last),)+);
                 move |row| $(predicates.$i(row))&&+
@@ -364,7 +369,7 @@ macro_rules! filters {
                 Ok(($($t::plan(world, access, false)?,)+))
             }
 
-            fn table(plan: &Self::Plan, world: &World, table: usize, last: Tick) -> Match {
+            fn table(plan: &Self::Plan, world: &World, table: usize, last: ChangeTick) -> Match {
                 Match::None$(.or($t::table(&plan.$i, world, table, last)))+
             }
 
@@ -372,7 +377,7 @@ macro_rules! filters {
                 plan: &'a Self::Plan,
                 world: &'a World,
                 table: usize,
-                last: Tick,
+                last: ChangeTick,
             ) -> impl Fn(usize) -> bool + 'a {
                 let predicates = ($($t::rows(&plan.$i, world, table, last),)+);
                 move |row| $(predicates.$i(row))||+

@@ -85,8 +85,8 @@ impl World {
                 let stamps = &mut table.columns[positions[t].unwrap()].changes;
                 stamps
                     .written
-                    .set(loc.row as usize, table.entities.len(), self.tick);
-                stamps.latest = self.tick;
+                    .set(loc.row as usize, table.entities.len(), self.change_tick);
+                stamps.latest = self.change_tick;
             }
             resume_unwind(panic);
         }
@@ -97,8 +97,8 @@ impl World {
             {
                 table.uniform_spawn = None;
                 let stamps = &mut table.columns[pos].changes;
-                stamps.written.fill(self.tick);
-                stamps.latest = self.tick;
+                stamps.written.fill(self.change_tick);
+                stamps.latest = self.change_tick;
             }
         }
         Ok(count)

@@ -29,7 +29,7 @@
 //! let mut world = World::new();
 //! let e = world.spawn((Position(2), Velocity(5))).unwrap();
 //! let mut movement = QueryState::<(&mut Position, &Velocity)>::new(&mut world).unwrap();
-//! world.advance_tick();
+//! world.advance_change_tick();
 //! movement.each(&mut world, |(mut p, v)| p.0 += v.0).unwrap();
 //! assert_eq!(world.lookup::<Position>().get(e).unwrap().0, 7);
 //! ```
@@ -60,6 +60,7 @@
 extern crate self as tessera_ecs;
 
 mod auxiliary;
+mod change_tick;
 mod column;
 mod component;
 mod entity;
@@ -69,9 +70,9 @@ pub mod reflect;
 mod registry;
 mod shared;
 mod table;
-mod tick;
 mod world;
 
+pub use change_tick::ChangeTick;
 pub use column::Mut;
 pub use component::{Buffer, Component, EntityRemapper, Storage, StorageError};
 pub use entity::Reservation;
@@ -81,7 +82,6 @@ pub use shared::{Partition, Shared, TableData};
 pub use tessera_ecs_macros::Component;
 pub use tessera_ids::{Entity, Uid, WorldId};
 pub use tessera_math::{Quat, Vec3};
-pub use tick::Tick;
 pub use world::relation::{
     CascadeLevel, CascadeLevels, ChildOf, Cleanup, InstanceOf, Related, Relation, Target, Targets,
 };

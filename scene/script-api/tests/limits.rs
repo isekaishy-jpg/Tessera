@@ -91,7 +91,7 @@ fn protected_deadlines_return_control_and_allow_vm_reuse() {
         assert!(err.to_string().contains("deadline"), "{err}");
         let mut batch = script.kernel("batch", &world).unwrap();
         let before = world.changed_tick::<Score>(row);
-        world.advance_tick();
+        world.advance_change_tick();
         let err = batch
             .packed(&mut world, &scene, &[field.output().unwrap()])
             .unwrap_err();

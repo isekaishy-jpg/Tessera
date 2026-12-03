@@ -92,7 +92,7 @@ impl<T: Clone + Eq + Hash + Reflect> Pending for Group<T> {
             let from = shapes[owner];
             shapes[owner] = *edges.entry((from, ordinal)).or_insert_with(|| {
                 let (id, key) = keys[ordinal];
-                world.tables.keyed(from, id, key, world.tick)
+                world.tables.keyed(from, id, key, world.change_tick)
             });
         }
     }

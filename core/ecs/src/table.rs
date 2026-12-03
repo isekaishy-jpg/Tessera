@@ -3,7 +3,7 @@
 use crate::column::{Changes, Owned};
 use crate::family::{Factory, Families, Family};
 use crate::shared::Data;
-use crate::{Entity, Tick, WorldCounters};
+use crate::{ChangeTick, Entity, WorldCounters};
 use rustc_hash::FxHashMap;
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
@@ -41,7 +41,7 @@ pub(crate) struct Table {
     /// Changes whenever row ownership or physical order changes.
     pub(crate) row_revision: u64,
     /// All row stamps equal this tick until a write, enrollment or migration breaks uniformity.
-    pub(crate) uniform_spawn: Option<Tick>,
+    pub(crate) uniform_spawn: Option<ChangeTick>,
     /// User aggregates shared by all current rows.
     pub(crate) data: HashMap<TypeId, Box<dyn Data>>,
     /// Canonical dense and shared signature.
@@ -150,14 +150,14 @@ impl Default for Tables {
             by_shared: Default::default(),
             observing: HashSet::new(),
         };
-        tables.resolve(Shape::default(), Tick::default());
+        tables.resolve(Shape::default(), ChangeTick::default());
         tables
     }
 }
 
 impl Tables {
     /// Follow or cache the table with one shared key added or replaced.
-    pub(crate) fn keyed(&mut self, from: u32, id: usize, key: usize, now: Tick) -> u32 {
+    pub(crate) fn keyed(&mut self, from: u32, id: usize, key: usize, now: ChangeTick) -> u32 {
         let source = &self.list[from as usize];
         if let Some(&dest) = source.keyed.get(&(id, key)) {
             return dest;
@@ -195,7 +195,7 @@ impl Tables {
     }
 
     /// Find or build a table after all its component descriptors have been validated.
-    pub(crate) fn resolve(&mut self, shape: Shape, now: Tick) -> u32 {
+    pub(crate) fn resolve(&mut self, shape: Shape, now: ChangeTick) -> u32 {
         if let Some(&table) = self.by_shape.get(&shape) {
             return table;
         }
@@ -229,7 +229,7 @@ impl Tables {
         }
         self.list.push(Table {
             row_revision: 0,
-            uniform_spawn: (now == Tick::default()).then_some(now),
+            uniform_spawn: (now == ChangeTick::default()).then_some(now),
             data: HashMap::new(),
             shape,
             columns,
@@ -244,7 +244,7 @@ impl Tables {
     }
 
     /// Follow or cache the edge for changing membership of one dense component.
-    pub(crate) fn edge(&mut self, from: u32, id: usize, now: Tick) -> u32 {
+    pub(crate) fn edge(&mut self, from: u32, id: usize, now: ChangeTick) -> u32 {
         let source = &self.list[from as usize];
         if let Some(&dest) = source.edges.get(&id) {
             return dest;
@@ -263,7 +263,7 @@ impl Tables {
     }
 
     /// Begin opt-in add tracking once for the type, including future tables.
-    pub(crate) fn observe_adds(&mut self, id: usize, now: Tick) {
+    pub(crate) fn observe_adds(&mut self, id: usize, now: ChangeTick) {
         if self.observing.insert(id) {
             for table in &mut self.list {
                 if let Some(pos) = table.position(id) {
@@ -281,7 +281,7 @@ impl Tables {
         entity: Entity,
         from: Location,
         to: u32,
-        now: Tick,
+        now: ChangeTick,
     ) -> (Location, Option<Entity>, Option<usize>) {
         let [src, dst] = self
             .list
@@ -316,7 +316,7 @@ impl Tables {
         entity: Entity,
         from: Location,
         to: u32,
-        now: Tick,
+        now: ChangeTick,
     ) -> (Location, Option<Entity>) {
         let (at, swapped, dropped) = self.relocate(entity, from, to, now);
         assert!(dropped.is_none(), "a migration keeps every column");
@@ -329,7 +329,7 @@ impl Tables {
         entity: Entity,
         from: Location,
         to: u32,
-        now: Tick,
+        now: ChangeTick,
     ) -> (Location, Option<Entity>, T) {
         let (at, swapped, dropped) = self.relocate(entity, from, to, now);
         let id = dropped.expect("the destination lacks one column");

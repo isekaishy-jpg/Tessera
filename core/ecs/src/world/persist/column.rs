@@ -24,7 +24,7 @@ impl<T: Component> Pending for Column<T> {
             let to = match last {
                 Some((prev, to)) if prev == from => to,
                 _ => {
-                    let to = world.tables.edge(from, id, world.tick);
+                    let to = world.tables.edge(from, id, world.change_tick);
                     last = Some((from, to));
                     to
                 }

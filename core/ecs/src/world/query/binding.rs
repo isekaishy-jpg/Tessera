@@ -9,7 +9,7 @@ use crate::family::Entry;
 use crate::shared::{Data, Interned, Pool};
 use crate::table::Location;
 use crate::world::slots::{IdView, id_view};
-use crate::{Component, Entity, Shared, Storage, TableData, Tick};
+use crate::{ChangeTick, Component, Entity, Shared, Storage, TableData};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::any::{Any, TypeId};
@@ -53,7 +53,7 @@ pub struct Bindings<'w, 'r> {
     /// Candidate rows for parallel auxiliary writes.
     candidates: Option<&'r Rows>,
     /// Current change tick.
-    now: Tick,
+    now: ChangeTick,
     /// Pinned identities for cross-table projections.
     pub(super) ids: IdView<'w>,
 }
@@ -131,7 +131,7 @@ impl<'w, 'r> Bindings<'w, 'r> {
                 point: None,
                 whole_slice: false,
                 candidates,
-                now: world.tick,
+                now: world.change_tick,
                 ids: id_view!(world),
             },
             rows,
@@ -315,17 +315,17 @@ pub struct Write<'w, T>(pub(super) WriteSource<'w, T>);
 /// Concrete mutable storage borrow.
 pub(super) enum WriteSource<'w, T> {
     /// One distinct value and stamp for each logical element of a gathered view.
-    Selected(Vec<(&'w mut T, &'w mut Tick)>, Tick),
+    Selected(Vec<(&'w mut T, &'w mut ChangeTick)>, ChangeTick),
     /// Every table row has an index, including rows with no sparse member.
-    Indexed(Vec<Option<(&'w mut T, &'w mut Tick)>>, Tick),
+    Indexed(Vec<Option<(&'w mut T, &'w mut ChangeTick)>>, ChangeTick),
     /// Sparse data lent in table row order for safe, disjoint worker chunks.
-    Sparse(Vec<(usize, &'w mut T, &'w mut Tick)>, Tick),
+    Sparse(Vec<(usize, &'w mut T, &'w mut ChangeTick)>, ChangeTick),
     /// Aligned row and stamp slices and their table position, absent for auxiliary storage.
-    Dense(&'w mut [T], &'w mut [Tick], Tick, Option<Place>),
+    Dense(&'w mut [T], &'w mut [ChangeTick], ChangeTick, Option<Place>),
     /// Exclusive standalone column whose uniform stamp can be updated in one operation.
-    Column(&'w mut [T], &'w mut Changes, Tick, Place),
+    Column(&'w mut [T], &'w mut Changes, ChangeTick, Place),
     /// An independent store capable of yielding one exclusive row at a time.
-    Aux(&'w mut Auxiliary, Tick),
+    Aux(&'w mut Auxiliary, ChangeTick),
 }
 
 /// Table membership or an immutable auxiliary store for per-entity lookups.

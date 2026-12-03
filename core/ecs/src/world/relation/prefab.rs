@@ -118,8 +118,8 @@ impl World {
             return;
         };
         shape.shared.remove(pos);
-        let to = self.tables.resolve(shape, self.tick);
-        let (at, swapped) = self.tables.migrate(e, from, to, self.tick);
+        let to = self.tables.resolve(shape, self.change_tick);
+        let (at, swapped) = self.tables.migrate(e, from, to, self.change_tick);
         self.repair(swapped, from);
         self.repair(Some(e), at);
     }
@@ -164,7 +164,7 @@ impl World {
                 dense: vec![id],
                 shared: vec![key],
             },
-            self.tick,
+            self.change_tick,
         );
         self.prefabs.templates.insert(uid, (table, id));
         (table, id)
@@ -190,7 +190,7 @@ impl World {
     ) -> Entity {
         let uid = self.uid(template).expect("prevalidated template");
         let (base, id) = self.instance_table(uid);
-        let table = self.tables.edge(base, child, self.tick);
+        let table = self.tables.edge(base, child, self.change_tick);
         let e = self.spawn_at(table);
         let edge = Target::<ChildOf> {
             uid: self.uid(parent).expect("live parent"),

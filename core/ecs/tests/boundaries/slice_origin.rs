@@ -112,11 +112,11 @@ fn views_without_a_table_position_lend_no_slice() {
     assert!(<&Number>::slice(&mut read, none, 0..1).is_none());
     assert!(<Option<&Number>>::slice(&mut read, none, 0..1).is_none());
     let mut weights = [Weight(7)];
-    let mut ticks = [Tick::default()];
+    let mut ticks = [ChangeTick::default()];
     let mut write = Write(WriteSource::Dense(
         &mut weights[..],
         &mut ticks[..],
-        Tick::default(),
+        ChangeTick::default(),
         None,
     ));
     assert!(<&mut Weight>::slice(&mut write, none, 0..1).is_none());

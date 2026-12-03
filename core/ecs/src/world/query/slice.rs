@@ -1,7 +1,7 @@
 //! Query-issued table slices that name their component and exact table rows.
 
 use crate::column::Stamps;
-use crate::{ComponentId, Tick, WorldId};
+use crate::{ChangeTick, ComponentId, WorldId};
 use std::ops::{Deref, DerefMut, Range};
 use std::slice::Iter;
 
@@ -143,7 +143,7 @@ pub struct SliceMut<'a, T> {
     /// Whether mutable slice access has already marked this range.
     marked: bool,
     /// Current world clock.
-    now: Tick,
+    now: ChangeTick,
     /// Table position of the first value. Provenance is derived only when asked for.
     place: Place,
 }
@@ -151,7 +151,7 @@ pub struct SliceMut<'a, T> {
 /// A standalone full-table loan has exclusive access to its compressed stamp representation.
 pub(super) enum SliceStamps<'a> {
     /// Partial or scheduled loan with independently writable row stamps.
-    Rows(&'a mut [Tick]),
+    Rows(&'a mut [ChangeTick]),
     /// All rows may be recorded as one tick without writing a separate stamp per row.
     Whole(&'a mut Stamps),
 }
@@ -161,7 +161,7 @@ impl<'a, T> SliceMut<'a, T> {
     pub(super) fn new(
         values: &'a mut [T],
         stamps: SliceStamps<'a>,
-        now: Tick,
+        now: ChangeTick,
         place: Place,
         rows: Range<usize>,
     ) -> Self {
@@ -176,7 +176,7 @@ impl<'a, T> SliceMut<'a, T> {
     }
 
     /// Values, stamps and clock for row iteration, which stamps each row it lends mutably.
-    pub(super) fn into_parts(self) -> (&'a mut [T], SliceStamps<'a>, Tick) {
+    pub(super) fn into_parts(self) -> (&'a mut [T], SliceStamps<'a>, ChangeTick) {
         (self.values, self.stamps, self.now)
     }
 

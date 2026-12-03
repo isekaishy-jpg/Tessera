@@ -108,8 +108,14 @@ fn mixed_tuples_publish_their_own_values_and_prefab_markers_before_notification(
     world.observe::<Position>(On::Add, |world, entity| {
         let position = world.get::<Position>(entity).unwrap().0;
         assert_eq!(world.get::<Effect>(entity), Some(&Effect(position * 2)));
-        assert_eq!(world.changed_tick::<Position>(entity), Some(world.tick()));
-        assert_eq!(world.changed_tick::<Effect>(entity), Some(world.tick()));
+        assert_eq!(
+            world.changed_tick::<Position>(entity),
+            Some(world.change_tick())
+        );
+        assert_eq!(
+            world.changed_tick::<Effect>(entity),
+            Some(world.change_tick())
+        );
         let prefab = world.get::<Prefab>(entity).is_some();
         let disabled = world.get::<Disabled>(entity).is_some();
         world
@@ -118,7 +124,7 @@ fn mixed_tuples_publish_their_own_values_and_prefab_markers_before_notification(
             .push((entity, position, prefab, disabled));
     });
     let single = world.spawn((Position(1), Effect(2))).unwrap();
-    world.advance_tick();
+    world.advance_change_tick();
     let batch = world
         .spawn_batch((2..4).map(|n| (Position(n), Effect(n * 2))))
         .unwrap();
@@ -213,18 +219,21 @@ fn normal_lifecycle_preserves_rows_values_and_stamps() {
         .unwrap();
     world.track_added::<Effect>().unwrap();
     world.track_removed::<Effect>();
-    let tick = world.advance_tick();
+    let tick = world.advance_change_tick();
     for (i, &e) in rows.iter().enumerate() {
         world.insert(e, Effect(i as i32)).unwrap();
         world.insert(e, Hidden).unwrap();
         assert_eq!(world.added_tick::<Effect>(e), Some(tick));
     }
-    world.advance_tick();
+    world.advance_change_tick();
     let e = rows[51];
     assert_eq!(world.get_mut::<Position>(e).unwrap().0, 51);
-    assert_eq!(world.changed_tick::<Position>(e), Some(Tick::default()));
+    assert_eq!(
+        world.changed_tick::<Position>(e),
+        Some(ChangeTick::default())
+    );
     world.get_mut::<Position>(e).unwrap().0 = -51;
-    assert_eq!(world.changed_tick::<Position>(e), Some(world.tick()));
+    assert_eq!(world.changed_tick::<Position>(e), Some(world.change_tick()));
     assert_eq!(world.remove::<Label>(e).unwrap().0, "51");
     assert_eq!(world.remove::<Effect>(e), Some(Effect(51)));
     assert!(world.remove::<Hidden>(e).is_some());
@@ -757,8 +766,8 @@ fn changed_rows_are_visited_once_in_physical_order_for_dense_sparse_and_toggle_v
     for &e in rows.iter().step_by(2).rev() {
         w.insert(e, Hidden).unwrap();
     }
-    let last = w.tick();
-    w.advance_tick();
+    let last = w.change_tick();
+    w.advance_change_tick();
     // Edits also land in reverse, so an order that followed writes would differ too.
     for (i, &e) in rows.iter().enumerate().rev() {
         if i % 5 == 0 {
@@ -803,7 +812,7 @@ fn changed_rows_are_visited_once_in_physical_order_for_dense_sparse_and_toggle_v
         .collect();
     assert_eq!(toggled, expected);
     let mut none = 0;
-    w.each_changed::<Effect>(w.tick(), |_, _| none += 1);
+    w.each_changed::<Effect>(w.change_tick(), |_, _| none += 1);
     assert_eq!(none, 0);
 }
 

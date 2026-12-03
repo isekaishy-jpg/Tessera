@@ -5,7 +5,7 @@ use super::{Detached, Live, On, World};
 use crate::auxiliary::Auxiliary;
 use crate::column::{Changes, Mut};
 use crate::table::{Location, factory};
-use crate::{Component, Entity, InstanceOf, Prefab, Storage, StorageError, Tick};
+use crate::{ChangeTick, Component, Entity, InstanceOf, Prefab, Storage, StorageError};
 use std::any::{Any, TypeId, type_name};
 use std::sync::Arc;
 
@@ -155,7 +155,7 @@ impl World {
                     return Ok((id, Some(std::mem::replace(&mut *old, value))));
                 }
             } else if let Some(store) = self.auxiliary.get_mut(&id) {
-                return Ok((id, store.insert(entity, value, self.tick)));
+                return Ok((id, store.insert(entity, value, self.change_tick)));
             }
         }
         let id = self.prepare::<T>()?;
@@ -164,11 +164,11 @@ impl World {
                 .auxiliary
                 .get_mut(&id)
                 .unwrap()
-                .insert(entity, value, self.tick);
+                .insert(entity, value, self.change_tick);
             return Ok((id, old));
         }
-        let dest = self.tables.edge(from.table, id, self.tick);
-        let (at, swapped) = self.tables.migrate(entity, from, dest, self.tick);
+        let dest = self.tables.edge(from.table, id, self.change_tick);
+        let (at, swapped) = self.tables.migrate(entity, from, dest, self.change_tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
         let table = &mut self.tables.list[dest as usize];
@@ -177,9 +177,12 @@ impl World {
             .values
             .typed_mut::<T>(id, dest as usize)
             .push(value);
-        column
-            .changes
-            .push(at.row as usize, self.tick, self.tick, self.tick);
+        column.changes.push(
+            at.row as usize,
+            self.change_tick,
+            self.change_tick,
+            self.change_tick,
+        );
         Ok((id, None))
     }
 
@@ -210,7 +213,9 @@ impl World {
             self.auxiliary.get(&id)?.row(entity)?;
             self.touch(entity);
         }
-        self.auxiliary.get_mut(&id)?.get_mut(entity, self.tick)
+        self.auxiliary
+            .get_mut(&id)?
+            .get_mut(entity, self.change_tick)
     }
 
     /// Borrow a dense component after resolving its live location and descriptor.
@@ -234,7 +239,7 @@ impl World {
             &mut col.changes,
             at.row as usize,
             len,
-            self.tick,
+            self.change_tick,
         ))
     }
 
@@ -265,8 +270,8 @@ impl World {
         }
         self.tables.list[from.table as usize].position(id)?;
         self.touch(entity);
-        let to = self.tables.edge(from.table, id, self.tick);
-        let (at, swapped, value) = self.tables.take::<T>(entity, from, to, self.tick);
+        let to = self.tables.edge(from.table, id, self.change_tick);
+        let (at, swapped, value) = self.tables.take::<T>(entity, from, to, self.change_tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
         Some((id, value))
@@ -276,9 +281,9 @@ impl World {
     pub fn track_added<T: Component>(&mut self) -> Result<(), StorageError> {
         let id = self.prepare::<T>()?;
         if let Some(store) = self.auxiliary.get_mut(&id) {
-            store.changes_mut().observe_adds(self.tick);
+            store.changes_mut().observe_adds(self.change_tick);
         } else {
-            self.tables.observe_adds(id, self.tick);
+            self.tables.observe_adds(id, self.change_tick);
         }
         Ok(())
     }
@@ -325,13 +330,13 @@ impl World {
     }
 
     /// Last write or insertion tick for a component.
-    pub fn changed_tick<T: Component>(&self, entity: Entity) -> Option<Tick> {
+    pub fn changed_tick<T: Component>(&self, entity: Entity) -> Option<ChangeTick> {
         let (changes, row) = self.stamps::<T>(entity)?;
         Some(changes.written.at(row))
     }
 
     /// Visit rows changed since the supplied tick, skipping unchanged dense columns.
-    pub fn each_changed<T: Component>(&self, last: Tick, mut visit: impl FnMut(Entity, &T)) {
+    pub fn each_changed<T: Component>(&self, last: ChangeTick, mut visit: impl FnMut(Entity, &T)) {
         let Some(id) = self.registry.find::<T>().map(|id| id.index as usize) else {
             return;
         };
@@ -339,7 +344,7 @@ impl World {
             let Some(store) = self.auxiliary.get(&id) else {
                 return;
             };
-            if !store.changes().latest.is_newer_than(last, self.tick) {
+            if !store.changes().latest.is_newer_than(last, self.change_tick) {
                 return;
             }
             // Drive from the store's members, then restore physical (table, row) order.
@@ -352,7 +357,7 @@ impl World {
                     let at = live.location;
                     let written = store.changes().written.at(row);
                     written
-                        .is_newer_than(last, self.tick)
+                        .is_newer_than(last, self.change_tick)
                         .then_some((at.table, at.row, e))
                 })
                 .collect();
@@ -370,19 +375,19 @@ impl World {
                 continue;
             };
             let col = &table.columns[pos];
-            if !col.changes.latest.is_newer_than(last, self.tick) {
+            if !col.changes.latest.is_newer_than(last, self.change_tick) {
                 continue;
             }
             col.changes
                 .written
-                .each_newer(last, self.tick, table.entities.len(), |row| {
+                .each_newer(last, self.change_tick, table.entities.len(), |row| {
                     visit(table.entities[row], &values[row])
                 });
         }
     }
 
     /// Last observed insertion tick, or the enrollment baseline for preexisting rows.
-    pub fn added_tick<T: Component>(&self, entity: Entity) -> Option<Tick> {
+    pub fn added_tick<T: Component>(&self, entity: Entity) -> Option<ChangeTick> {
         let (changes, row) = self.stamps::<T>(entity)?;
         Some(changes.added.as_ref()?.at(row))
     }

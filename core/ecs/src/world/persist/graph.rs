@@ -500,12 +500,12 @@ impl<'a> SceneGraph<'a> {
             if m.flags & DISABLED_FLAG != 0 {
                 let id = *disabled
                     .get_or_insert_with(|| w.prepare::<Disabled>().expect("built-in marker"));
-                tables[m.row] = w.tables.edge(tables[m.row], id, w.tick);
+                tables[m.row] = w.tables.edge(tables[m.row], id, w.change_tick);
             }
             if m.flags & PREFAB_FLAG != 0 {
                 let id =
                     *prefab.get_or_insert_with(|| w.prepare::<Prefab>().expect("built-in marker"));
-                tables[m.row] = w.tables.edge(tables[m.row], id, w.tick);
+                tables[m.row] = w.tables.edge(tables[m.row], id, w.change_tick);
             }
         }
         let n = tables.len();

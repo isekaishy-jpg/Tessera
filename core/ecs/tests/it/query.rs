@@ -161,7 +161,7 @@ fn slices_and_parallel_guards_stamp_only_written_rows() {
     let mut initialized = 0;
     changed.each(&mut w, |_| initialized += 1).unwrap();
     assert_eq!(initialized, rows.len());
-    w.advance_tick();
+    w.advance_change_tick();
     let calls = AtomicUsize::new(0);
     q.par_each(&mut w, |(mut p, s)| {
         if p.0 % 2 == 0 {
@@ -174,14 +174,14 @@ fn slices_and_parallel_guards_stamp_only_written_rows() {
     let mut seen = Vec::new();
     changed.each(&mut w, |e| seen.push(e)).unwrap();
     assert_eq!(seen, rows.iter().step_by(2).copied().collect::<Vec<_>>());
-    let tick = w.advance_tick();
+    let tick = w.advance_change_tick();
     q.each_slices(&mut w, |(mut ps, ss)| {
         assert_eq!(ps.len(), ss.len());
         ps[0].0 = 13;
     })
     .unwrap();
     assert_eq!(w.changed_tick::<Position>(rows[4999]), Some(tick));
-    w.advance_tick();
+    w.advance_change_tick();
     let mut checked = 0;
     q.each_slices(&mut w, |(ps, _)| checked += ps.len())
         .unwrap();
@@ -195,7 +195,7 @@ fn slices_and_parallel_guards_stamp_only_written_rows() {
     selected
         .each_slices(&mut w, |mut values| values[0].0 += 1)
         .unwrap();
-    assert_eq!(w.changed_tick::<Position>(rows[2]), Some(w.tick()));
+    assert_eq!(w.changed_tick::<Position>(rows[2]), Some(w.change_tick()));
     assert_eq!(w.changed_tick::<Position>(rows[3]), Some(tick));
 }
 
@@ -272,7 +272,7 @@ fn shared_terms_table_values_and_independent_add_windows() {
     let mut first = QueryState::<Entity, Added<Effect>>::new(&mut w).unwrap();
     let mut second = QueryState::<Entity, Added<Effect>>::new(&mut w).unwrap();
     first.each(&mut w, |_| panic!("no effects yet")).unwrap();
-    w.advance_tick();
+    w.advance_change_tick();
     w.insert(b, Effect(1)).unwrap();
     for query in [&mut first, &mut second] {
         let mut found = Vec::new();
@@ -306,7 +306,7 @@ fn sparse_parallel_writes_follow_slots_across_archetypes_and_worker_splits() {
         w.insert(rows[i], Effect(i as i32)).unwrap();
     }
     w.set_shared(rows[76], Shared(Partition(2))).unwrap();
-    w.advance_tick();
+    w.advance_change_tick();
     let mut q = QueryState::<(&Position, &mut Effect)>::new(&mut w).unwrap();
     q.par_each(&mut w, |(p, mut e)| {
         assert_eq!(p.0, e.0);
@@ -315,7 +315,7 @@ fn sparse_parallel_writes_follow_slots_across_archetypes_and_worker_splits() {
     .unwrap();
     for &i in &[22usize, 76, 97, 1204, 1901] {
         assert_eq!(w.get::<Effect>(rows[i]).unwrap().0, i as i32 + 1);
-        assert_eq!(w.changed_tick::<Effect>(rows[i]), Some(w.tick()));
+        assert_eq!(w.changed_tick::<Effect>(rows[i]), Some(w.change_tick()));
     }
 
     #[derive(Clone)]
@@ -362,7 +362,7 @@ fn scheduled_sparse_writes_follow_contiguous_table_rows_in_storage_independent_o
             },
         )
         .unwrap();
-    let before = world.tick();
+    let before = world.change_tick();
     schedule.run(&mut world).unwrap();
     for (i, entity) in rows.into_iter().enumerate() {
         let active = matches!(i, 1..=3 | 5..=6);
@@ -373,7 +373,7 @@ fn scheduled_sparse_writes_follow_contiguous_table_rows_in_storage_independent_o
         );
         assert_eq!(
             world.changed_tick::<Effect>(entity),
-            active.then_some(if changed { world.tick() } else { before })
+            active.then_some(if changed { world.change_tick() } else { before })
         );
     }
 }
@@ -384,7 +384,7 @@ fn unwinding_query_preserves_partial_writes_and_its_previous_observation_window(
     let rows = w.spawn_batch((0..3).map(|i| (Position(i),))).unwrap();
     let mut q = QueryState::<&mut Position, Changed<Position>>::new(&mut w).unwrap();
     q.each(&mut w, |_| {}).unwrap();
-    w.advance_tick();
+    w.advance_change_tick();
     w.get_mut::<Position>(rows[1]).unwrap().0 = 9;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         q.each(&mut w, |mut p| {

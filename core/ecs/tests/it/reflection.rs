@@ -85,11 +85,14 @@ fn checked_paths_and_import_publish_final_handles() {
     let weight = source.path_handle(id, "action.Follow.weight").unwrap();
     assert_eq!(source.read(actor, &weight), Some(Value::F32(2.)));
     let stamp = source.changed_tick::<Actor>(actor);
-    source.advance_tick();
+    source.advance_change_tick();
     assert!(source.write(actor, &weight, Value::Bool(false)).is_err());
     assert_eq!(source.changed_tick::<Actor>(actor), stamp);
     source.write(actor, &weight, Value::F32(4.)).unwrap();
-    assert_eq!(source.changed_tick::<Actor>(actor), Some(source.tick()));
+    assert_eq!(
+        source.changed_tick::<Actor>(actor),
+        Some(source.change_tick())
+    );
     let slot = source.path_handle(id, "inventory[\"gem\"][1]").unwrap();
     assert_eq!(source.read(actor, &slot), Some(Value::U32(5)));
     let bytes = source.save().unwrap();

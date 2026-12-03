@@ -15,20 +15,20 @@ impl Component for Number {}
 #[test]
 fn dormant_and_recent_queries_span_tick_wrap() {
     let mut world = World::new();
-    world.tick = Tick::from_raw(u32::MAX - 1);
+    world.change_tick = ChangeTick::from_raw(u32::MAX - 1);
     let e = world.spawn((Number(0),)).unwrap();
     let mut query = QueryState::<Entity, Changed<Number>>::new(&mut world).unwrap();
     let mut seen = Vec::new();
     query.each(&mut world, |e| seen.push(e)).unwrap();
     assert_eq!(seen, [e]);
-    world.advance_tick();
+    world.advance_change_tick();
     world.get_mut::<Number>(e).unwrap().0 = 1;
-    world.advance_tick();
+    world.advance_change_tick();
     seen.clear();
     query.each(&mut world, |e| seen.push(e)).unwrap();
     assert_eq!(seen, [e]);
     // Advance one complete clock period, then publish a write at the same low tick.
-    world.elapsed_ticks += 1u64 << 32;
+    world.elapsed_change_ticks += 1u64 << 32;
     world.get_mut::<Number>(e).unwrap().0 = 2;
     seen.clear();
     query.each(&mut world, |e| seen.push(e)).unwrap();
@@ -38,7 +38,7 @@ fn dormant_and_recent_queries_span_tick_wrap() {
 #[test]
 fn scheduled_observation_advances_across_wrap_before_command_publication() {
     let mut world = World::new();
-    world.tick = Tick::from_raw(u32::MAX - 1);
+    world.change_tick = ChangeTick::from_raw(u32::MAX - 1);
     let entity = world.spawn((Number(1),)).unwrap();
     world.insert_resource(Vec::<u32>::new());
     let mut schedule = Schedule::new();
@@ -72,7 +72,7 @@ fn two_workers_mutate_and_stamp_disjoint_table_halves() {
     let entities = world
         .spawn_batch((0..PARALLEL_ROWS as u32).map(|i| (Number(i),)))
         .unwrap();
-    let now = world.advance_tick();
+    let now = world.advance_change_tick();
     let workers = Mutex::new(Vec::new());
     QueryState::<&mut Number>::new(&mut world)
         .unwrap()
@@ -116,7 +116,7 @@ fn sparse_worker_leases_survive_the_table_scan_cutoff() {
     // Two rows in another table preserve the half-world cutoff while one owns a sparse value.
     let outside = world.spawn((Score(u32::MAX),)).unwrap();
     world.spawn_empty();
-    let original = world.tick();
+    let original = world.change_tick();
     let mut query = QueryState::<(&Number, &mut Score)>::new(&mut world).unwrap();
     let mut oracle = vec![None; entities.len()];
     let mut filled = 0;
@@ -124,10 +124,10 @@ fn sparse_worker_leases_survive_the_table_scan_cutoff() {
         for slot in filled..members {
             let row = slot * 37 % entities.len();
             world.insert(entities[row], Score(row as u32)).unwrap();
-            oracle[row] = Some((row as u32, world.tick()));
+            oracle[row] = Some((row as u32, world.change_tick()));
         }
         filled = members;
-        let now = world.advance_tick();
+        let now = world.advance_change_tick();
         let workers = Mutex::new(Vec::new());
         let visited = AtomicUsize::new(0);
         query

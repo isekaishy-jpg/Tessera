@@ -80,8 +80,8 @@ impl World {
         }
         let mut copy = World::new();
         let id = copy.id;
-        copy.tick = self.tick;
-        copy.elapsed_ticks = self.elapsed_ticks;
+        copy.change_tick = self.change_tick;
+        copy.elapsed_change_ticks = self.elapsed_change_ticks;
         copy.registry = self.registry.snapshot(id);
         copy.reflection.clone_from(&self.reflection);
         copy.tables = self.tables.clone();

@@ -5,7 +5,7 @@ use crate::column::Owned;
 use crate::table::Shape;
 use crate::world::Detached;
 use crate::world::persist::scene::DeferredEdge;
-use crate::{Entity, InstanceOf, On, Prefab, Tick, Uid};
+use crate::{ChangeTick, Entity, InstanceOf, On, Prefab, Uid};
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ impl Row {
     }
 
     /// Save current addition times for cells that survive this structural rebuild.
-    fn live_additions(&self, w: &World, e: Entity, wanted: &Row) -> Vec<(usize, Tick)> {
+    fn live_additions(&self, w: &World, e: Entity, wanted: &Row) -> Vec<(usize, ChangeTick)> {
         let at = w.live(e).unwrap().location;
         let table = &w.tables.list[at.table as usize];
         self.shape
@@ -92,8 +92,10 @@ impl Row {
                 .get_mut(id)
                 .column_mut(t)
                 .swap_owned(index, value);
-            col.changes.written.set(index, table.entities.len(), w.tick);
-            col.changes.latest = w.tick;
+            col.changes
+                .written
+                .set(index, table.entities.len(), w.change_tick);
+            col.changes.latest = w.change_tick;
         }
     }
 
@@ -352,21 +354,24 @@ pub(super) fn apply(w: &mut World, step: Step, inverse: &Step, toggles: Vec<Deta
             }
             continue;
         }
-        let now = w.tick;
+        let now = w.change_tick;
         let added = |id| {
             stamps
                 .iter()
                 .find(|(k, _)| *k == id)
                 .map_or(now, |(_, tick)| *tick)
         };
-        let table = w.tables.resolve(row.shape.clone(), w.tick);
+        let table = w.tables.resolve(row.shape.clone(), w.change_tick);
         let t = table as usize;
         let len = w.tables.list[t].entities.len();
         for (index, (id, value)) in row.shape.dense.into_iter().zip(row.dense).enumerate() {
             w.tables.values.get_mut(id).column_mut(t).push_owned(value);
-            w.tables.list[t].columns[index]
-                .changes
-                .push(len, w.tick, added(id), w.tick);
+            w.tables.list[t].columns[index].changes.push(
+                len,
+                w.change_tick,
+                added(id),
+                w.change_tick,
+            );
             if !prior.as_ref().is_some_and(|r| r.owns(id)) {
                 notices.added.push((e, id));
             }
@@ -381,7 +386,7 @@ pub(super) fn apply(w: &mut World, step: Step, inverse: &Step, toggles: Vec<Deta
             w.auxiliary
                 .get_mut(&id)
                 .unwrap()
-                .restore(e, value, w.tick, added(id));
+                .restore(e, value, w.change_tick, added(id));
             if !prior.as_ref().is_some_and(|r| r.owns(id)) {
                 notices.added.push((e, id));
             }

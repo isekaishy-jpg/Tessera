@@ -116,13 +116,14 @@ macro_rules! bundle {
                     }
                 )+
                 shape.dense.sort_unstable();
-                Ok(Plan { table: world.tables.resolve(shape, world.tick), ids })
+                Ok(Plan { table: world.tables.resolve(shape, world.change_tick), ids })
             }
 
             #[inline]
             fn write(self, BundleRow { world, entity, plan }: BundleRow<'_>) {
                 if $($ty::STORAGE == Storage::Dense)&&+
-                    && world.tables.list[plan.table as usize].uniform_spawn == Some(world.tick)
+                    && world.tables.list[plan.table as usize].uniform_spawn
+                        == Some(world.change_tick)
                 {
                     $(world.tables.values
                         .typed_mut::<$ty>(plan.ids[$pos] as usize, plan.table as usize)
@@ -283,7 +284,7 @@ impl World {
     /// Append an opaque value after validation.
     pub(super) fn push_bytes(&mut self, e: Entity, table: u32, id: usize, bytes: Box<[u8]>) {
         if let Some(store) = self.auxiliary.get_mut(&id) {
-            store.insert(e, bytes, self.tick);
+            store.insert(e, bytes, self.change_tick);
             return;
         }
         let values = self
@@ -293,12 +294,15 @@ impl World {
         let row = values.len();
         values.push(bytes);
         let table = &mut self.tables.list[table as usize];
-        if table.uniform_spawn != Some(self.tick) {
+        if table.uniform_spawn != Some(self.change_tick) {
             table.uniform_spawn = None;
             let pos = table.position(id).unwrap();
-            table.columns[pos]
-                .changes
-                .push(row, self.tick, self.tick, self.tick);
+            table.columns[pos].changes.push(
+                row,
+                self.change_tick,
+                self.change_tick,
+                self.change_tick,
+            );
         }
     }
 
@@ -335,20 +339,21 @@ impl World {
             self.auxiliary
                 .get_mut(&id)
                 .unwrap()
-                .insert(entity, value, self.tick);
+                .insert(entity, value, self.change_tick);
             return;
         }
         let values = self.tables.values.typed_mut::<T>(id, table as usize);
         let row = values.len();
         values.push(value);
         let table = &mut self.tables.list[table as usize];
-        if table.uniform_spawn == Some(self.tick) {
+        if table.uniform_spawn == Some(self.change_tick) {
             return;
         }
         table.uniform_spawn = None;
         let pos = table.position(id).unwrap();
         let col = &mut table.columns[pos];
-        col.changes.push(row, self.tick, self.tick, self.tick);
+        col.changes
+            .push(row, self.change_tick, self.change_tick, self.change_tick);
     }
 
     /// Spawn a prefab definition with a complete tuple, hidden from ordinary gameplay queries.
@@ -366,7 +371,7 @@ impl World {
         };
         let add_prefab = add(prefab);
         let add_disabled = add(disabled);
-        plan.table = self.tables.resolve(shape, self.tick);
+        plan.table = self.tables.resolve(shape, self.change_tick);
         let e = self.spawn_at(plan.table);
         bundle.write(BundleRow {
             world: self,
@@ -524,7 +529,7 @@ impl World {
                 .map(|e| e.id.index as usize),
         );
         shape.dense.sort_unstable();
-        let dest = self.tables.resolve(shape, self.tick);
+        let dest = self.tables.resolve(shape, self.change_tick);
         let entity = self.spawn_at(dest);
         for e in bundle.entries {
             (e.write)(self, entity, dest, e.id.index as usize, e.value);
@@ -546,7 +551,7 @@ impl World {
         let value = Box::<[u8]>::from(bytes);
         self.touch(e);
         let event = if let Some(aux) = self.auxiliary.get_mut(&key) {
-            if aux.insert(e, value, self.tick).is_some() {
+            if aux.insert(e, value, self.change_tick).is_some() {
                 On::Set
             } else {
                 On::Add
@@ -555,8 +560,8 @@ impl World {
             *cell = value;
             On::Set
         } else {
-            let to = self.tables.edge(from.table, key, self.tick);
-            let (at, swapped) = self.tables.migrate(e, from, to, self.tick);
+            let to = self.tables.edge(from.table, key, self.change_tick);
+            let (at, swapped) = self.tables.migrate(e, from, to, self.change_tick);
             self.repair(swapped, from);
             self.repair(Some(e), at);
             self.push_bytes(e, to, key, value);

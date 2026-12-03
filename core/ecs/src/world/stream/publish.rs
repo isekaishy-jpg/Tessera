@@ -67,8 +67,8 @@ impl Merge {
             let dst = &mut dest.tables.list[to];
             let previous = dst.entities.len();
             if previous == 0 {
-                dst.uniform_spawn = Some(dest.tick);
-            } else if dst.uniform_spawn != Some(dest.tick) {
+                dst.uniform_spawn = Some(dest.change_tick);
+            } else if dst.uniform_spawn != Some(dest.change_tick) {
                 dst.uniform_spawn = None;
             }
             for (&id, &column) in src.shape.dense.iter().zip(&layout.columns) {
@@ -81,7 +81,7 @@ impl Merge {
                     .append_to(dest.tables.values.get_mut(target_id).column_mut(to));
                 dst.columns[column]
                     .changes
-                    .append(previous, count, dest.tick);
+                    .append(previous, count, dest.change_tick);
             }
             for (kind, data) in src.data.drain() {
                 match dst.data.entry(kind) {
@@ -111,7 +111,7 @@ impl Merge {
             for &slot in &members {
                 let generation = self.source.slots.get(slot).expect("live member").generation;
                 let old = Entity::new(self.source.id, slot, generation);
-                src.transfer(old, dst, map(old), dest.tick);
+                src.transfer(old, dst, map(old), dest.change_tick);
             }
         }
         self.source

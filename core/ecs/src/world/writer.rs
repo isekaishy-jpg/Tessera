@@ -274,7 +274,7 @@ impl DynamicSpawner<'_> {
                 shared: self.group.iter().map(|g| g.pair).collect(),
             };
             shape.dense.sort_unstable();
-            let table = self.world.tables.resolve(shape, self.world.tick);
+            let table = self.world.tables.resolve(shape, self.world.change_tick);
             self.shapes.insert(self.signature().into(), table);
             table
         };

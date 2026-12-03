@@ -5,7 +5,9 @@ use std::any::{TypeId, type_name};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::thread;
-use tessera_ecs::{Component, Partition, RegistryError, Reservation, Shared, Tick, Uid, World};
+use tessera_ecs::{
+    ChangeTick, Component, Partition, RegistryError, Reservation, Shared, Uid, World,
+};
 
 #[test]
 fn stale_and_foreign_handles_are_rejected() {
@@ -171,25 +173,25 @@ fn resources_transfer_ownership() {
 
 #[test]
 fn ticks_order_wraparound_and_saturate_at_the_sweep() {
-    let before = Tick::from_raw(u32::MAX - 2);
-    let recent = Tick::from_raw(u32::MAX);
-    let now = Tick::from_raw(1);
+    let before = ChangeTick::from_raw(u32::MAX - 2);
+    let recent = ChangeTick::from_raw(u32::MAX);
+    let now = ChangeTick::from_raw(1);
     assert!(recent.is_newer_than(before, now));
     assert!(!before.is_newer_than(recent, now));
     assert!(!recent.is_newer_than(recent, now));
     assert!(now.is_newer_than(recent, now));
-    let mut ancient = Tick::from_raw(now.raw().wrapping_sub(Tick::MAX_AGE + 17));
+    let mut ancient = ChangeTick::from_raw(now.raw().wrapping_sub(ChangeTick::MAX_AGE + 17));
     ancient.clamp(now);
-    assert_eq!(ancient.raw(), now.raw().wrapping_sub(Tick::MAX_AGE));
+    assert_eq!(ancient.raw(), now.raw().wrapping_sub(ChangeTick::MAX_AGE));
     let mut still_recent = recent;
     still_recent.clamp(now);
     assert_eq!(still_recent, recent);
-    assert!(Tick::from_raw(Tick::SWEEP_INTERVAL).sweep_due());
-    assert!(Tick::from_raw(0).sweep_due());
+    assert!(ChangeTick::from_raw(ChangeTick::SWEEP_INTERVAL).sweep_due());
+    assert!(ChangeTick::from_raw(0).sweep_due());
     assert!(!before.sweep_due());
     let mut world = World::new();
-    assert_eq!(world.advance_tick(), now);
-    assert_eq!(world.tick(), now);
+    assert_eq!(world.advance_change_tick(), now);
+    assert_eq!(world.change_tick(), now);
 }
 
 #[test]

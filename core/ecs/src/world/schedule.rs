@@ -480,7 +480,7 @@ impl Schedule {
                     .flat_map(|system| &system.access.queries)
                     .any(|query| !query.stable_selection())
                 {
-                    world.advance_tick();
+                    world.advance_change_tick();
                 }
                 for (&id, time) in active.iter().zip(times) {
                     if let Some(time) = time {

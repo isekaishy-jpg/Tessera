@@ -23,7 +23,7 @@ impl std::error::Error for HistoryError {}
 /// Number of selected component values restored and values whose original owners are absent.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RestoreReport {
-    /// Component cells updated at the current live tick.
+    /// Component cells updated at the current change tick.
     pub written: usize,
     /// Original rows which retired or lost the selected component.
     pub skipped: usize,
@@ -49,8 +49,8 @@ impl<T: Component + Copy> Saved for Vec<T> {
         owner.uniform_spawn = None;
         let column = owner.position(key).expect("captured column");
         let changes = &mut owner.columns[column].changes;
-        changes.latest = world.tick;
-        changes.written.fill(world.tick);
+        changes.latest = world.change_tick;
+        changes.written.fill(world.change_tick);
     }
 
     fn one(&self, world: &mut World, key: usize, old: usize, at: Location) -> bool {
@@ -223,7 +223,7 @@ impl History {
         Ok(())
     }
 
-    /// Restore a retained frame at the live tick. New or recycled rows keep their current values.
+    /// Restore a retained frame at the change tick. New or recycled rows keep their current values.
     pub fn restore(&self, world: &mut World, number: u64) -> Result<RestoreReport, HistoryError> {
         if self.world != Some(world.id) {
             return Err(HistoryError("history belongs to another world"));

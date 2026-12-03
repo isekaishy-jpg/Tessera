@@ -59,7 +59,7 @@ Use `world.lookup::<T>()` for repeated component reads under a shared world borr
 Use `With<T>`, `Without<T>`, `Changed<T>`, `Added<T>` and `Enabled<T>` as filters.
 Filter tuples are conjunctions and `Or<(A, B)>` accepts either predicate. `IncludeDisabled`
 includes disabled entities and prefab definitions. Each query tracks its own last completed
-run. Advance the world tick between observation windows. Query access declarations describe
+run. Advance the change tick between observation windows. Query access declarations describe
 logical conflicts. Simultaneous execution also requires physically disjoint storage borrows.
 
 Run `cargo bench -p tessera-ecs --bench query` to check the serial and disabled workloads.
@@ -96,8 +96,8 @@ phase from its start. Retrying entry preserves the completed exit. Alternatively
 `machine.abort(&mut world)` restores the previous state without running schedules. Only the
 original machine may retry. A replacement machine of the same state type may abort.
 
-`run` advances the world tick and delivers events, then executes compatible functions in batches.
-A batch that observes `Changed` or `Added` advances the tick again before its commands publish.
+`run` advances the change tick and delivers events, then executes compatible functions in batches.
+A batch observing `Changed` or `Added` advances the change tick again before its commands publish.
 The reader sees later writes on its next successful run. Events still rotate once per outer frame.
 Use `set_workers` to cap the threads a batch uses, the calling thread included, and `set_work`
 to estimate work beyond the first query. A system's weight is the larger of the rows its first

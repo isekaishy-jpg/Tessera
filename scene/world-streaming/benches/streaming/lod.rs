@@ -64,7 +64,7 @@ pub(super) fn measure() -> bool {
         let mut update_ms = 0.;
         let mut retier_ms = 0.;
         for frame in 0..FRAMES {
-            w.advance_tick();
+            w.advance_change_tick();
             let start = Instant::now();
             q.each_slices(&mut w, |(tier, mut positions, velocities)| {
                 if policy.due(tier.0, frame as u64) {

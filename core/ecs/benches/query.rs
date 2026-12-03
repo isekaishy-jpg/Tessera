@@ -59,7 +59,7 @@ fn measure(partitioned: bool) -> bool {
     let mut frames = Vec::new();
     let mut checksum = 0.0;
     for _ in 0..12 {
-        w.advance_tick();
+        w.advance_change_tick();
         let start = Instant::now();
         let mut sum = 0.0;
         for _ in 0..3 {

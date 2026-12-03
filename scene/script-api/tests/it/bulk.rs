@@ -184,7 +184,7 @@ fn detached_buffers_write_back_on_success_without_stamping() {
     let mut bump = script.kernel("bump", &w).unwrap();
     let mut fail = script.kernel("fail", &w).unwrap();
     let before = w.changed_tick::<Delta>(row);
-    w.advance_tick();
+    w.advance_change_tick();
     let mut values = [Delta(1), Delta(2)];
     bump.buffers(&mut [field.detached_mut(&mut values)])
         .unwrap();
@@ -239,7 +239,7 @@ fn whole_and_packed_calls_validate_and_track_their_exact_grants() {
     let mut add = s.kernel("add", &w).unwrap();
     let mut fail = s.kernel("fail", &w).unwrap();
     let original = w.changed_tick::<Sample>(a);
-    let tick = w.advance_tick();
+    let tick = w.advance_change_tick();
     assert!(fail.packed(&mut w, &scene, &fields).is_err());
     assert!(
         add.packed(&mut w, &scene, &[p.output().unwrap(), p.output().unwrap()])
@@ -274,7 +274,7 @@ fn whole_and_packed_calls_validate_and_track_their_exact_grants() {
         }
     })
     .unwrap();
-    w.advance_tick();
+    w.advance_change_tick();
     let ticks = [a, b, c].map(|e| w.changed_tick::<Sample>(e));
     for (field, error) in [(d, "another component"), (foreign, "foreign column")] {
         q.each_slices(&mut w, |(rows, _)| {

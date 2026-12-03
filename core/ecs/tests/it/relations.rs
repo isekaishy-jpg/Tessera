@@ -597,7 +597,7 @@ fn interrupted_propagation_marks_exactly_the_installed_outputs() {
         .collect();
     let mut changed = QueryState::<Entity, Changed<Global>>::new(&mut w).unwrap();
     changed.each(&mut w, |_| ()).unwrap();
-    w.advance_tick();
+    w.advance_change_tick();
     let caught = catch_unwind(AssertUnwindSafe(|| {
         w.propagate::<ChildOf, Local, Global>(|_, local| {
             assert_ne!(local.0, 3);

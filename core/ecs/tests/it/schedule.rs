@@ -95,12 +95,12 @@ fn flags_empty_sets_cycles_and_state_schedules() {
     s.run(&mut w).unwrap();
     assert_eq!(w.resource::<Vec<u32>>().unwrap(), &[1, 3, 1]);
     s.before("paint", "read").unwrap();
-    let tick = w.tick();
+    let tick = w.change_tick();
     let Err(ScheduleError::Cycle(names)) = s.run(&mut w) else {
         panic!("cycle expected")
     };
     assert!(names.iter().any(|n| n == "paint") && names.iter().any(|n| n == "read"));
-    assert_eq!(tick, w.tick());
+    assert_eq!(tick, w.change_tick());
 
     let mut machine = StateMachine::<u32>::default();
     machine
@@ -114,7 +114,7 @@ fn flags_empty_sets_cycles_and_state_schedules() {
     assert!(machine.transition(&mut w, 1).unwrap());
     assert!(machine.transition(&mut w, 2).unwrap());
     assert!(!machine.transition(&mut w, 2).unwrap());
-    assert_eq!(tick, w.tick());
+    assert_eq!(tick, w.change_tick());
     let mut clock = FixedStep::new(Duration::from_millis(10), 3).unwrap();
     assert_eq!(
         clock.advance(Duration::from_millis(45)),
@@ -475,7 +475,7 @@ fn concurrent_filtered_queries_stamp_disjoint_rows_and_share_read_only_worlds() 
             w.get::<Value>(e).unwrap().0,
             i as i32 * if i % 2 == 0 { 3 } else { 2 }
         );
-        assert_eq!(w.changed_tick::<Value>(e), Some(w.tick()));
+        assert_eq!(w.changed_tick::<Value>(e), Some(w.change_tick()));
     }
 }
 
@@ -525,10 +525,14 @@ fn disjoint_toggle_writers_stamp_only_touched_entities_across_a_bitset_boundary(
         .unwrap();
     schedule.set_work("even", 70_000).unwrap();
     schedule.set_work("odd", 70_000).unwrap();
-    let previous = world.tick();
+    let previous = world.change_tick();
     schedule.run(&mut world).unwrap();
     for (i, e) in entities.into_iter().enumerate() {
-        let expected = if i % 4 < 2 { world.tick() } else { previous };
+        let expected = if i % 4 < 2 {
+            world.change_tick()
+        } else {
+            previous
+        };
         assert_eq!(world.changed_tick::<Active>(e), Some(expected));
     }
 }

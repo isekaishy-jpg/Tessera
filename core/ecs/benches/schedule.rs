@@ -124,9 +124,9 @@ fn million() -> bool {
     let serial = std::env::args().any(|arg| arg == "--serial");
     schedule.set_profiling(profile);
     let mut times = Vec::new();
-    let mut previous = world.tick();
+    let mut previous = world.change_tick();
     for i in 0..13 {
-        previous = world.tick();
+        previous = world.change_tick();
         let start = Instant::now();
         if i == 0 || serial {
             schedule.run_sequential(&mut world).unwrap();

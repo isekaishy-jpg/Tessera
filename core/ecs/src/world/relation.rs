@@ -462,10 +462,10 @@ impl World {
                 continue;
             };
             let source = source as usize;
-            let mut table = self.tables.edge(tables[source], id, self.tick);
+            let mut table = self.tables.edge(tables[source], id, self.change_tick);
             if instance {
                 let (base, key) = self.intern_shared(Shared(prefab::Base(uid)));
-                table = self.tables.keyed(table, base, key, self.tick);
+                table = self.tables.keyed(table, base, key, self.change_tick);
             }
             tables[source] = table;
         }
@@ -590,7 +590,7 @@ impl World {
         let Some(mut list) = self
             .auxiliary
             .get_mut(&id)
-            .and_then(|store| store.get_mut::<Targets<R>>(source, self.tick))
+            .and_then(|store| store.get_mut::<Targets<R>>(source, self.change_tick))
         else {
             return false;
         };

@@ -134,10 +134,12 @@ impl World {
             self.move_dense_row(dest, at, plan);
             for &(id, key) in &auxiliary {
                 let target = dest.auxiliary.get_mut(&key).unwrap();
-                self.auxiliary
-                    .get_mut(&id)
-                    .unwrap()
-                    .transfer(entity, target, new, dest.tick);
+                self.auxiliary.get_mut(&id).unwrap().transfer(
+                    entity,
+                    target,
+                    new,
+                    dest.change_tick,
+                );
             }
             let uid = self.retire(entity);
             self.release_entity(entity);
@@ -308,7 +310,7 @@ impl World {
                     shape.shared.push((id, key));
                 }
                 shape.shared.sort_unstable();
-                let target = dest.tables.resolve(shape, dest.tick);
+                let target = dest.tables.resolve(shape, dest.change_tick);
                 let dst = &dest.tables.list[target as usize];
                 let columns = src
                     .dense
@@ -352,9 +354,12 @@ impl World {
                 .column_mut(at.table as usize)
                 .transfer(at.row as usize, target);
             column.changes.take(at.row as usize);
-            dst.columns[pos]
-                .changes
-                .push(len, dest.tick, dest.tick, dest.tick);
+            dst.columns[pos].changes.push(
+                len,
+                dest.change_tick,
+                dest.change_tick,
+                dest.change_tick,
+            );
         }
         let swapped = src.remove_owner(at.row as usize);
         self.tables.counters.moves += 1;

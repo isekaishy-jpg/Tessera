@@ -1,7 +1,7 @@
 //! Independent sparse sets and packed toggle tags.
 
 use crate::column::{BufferPtr, Changes, Mut, Owned, Values};
-use crate::{Component, Entity, Storage, Tick};
+use crate::{ChangeTick, Component, Entity, Storage};
 use std::any::Any;
 
 #[cfg(test)]
@@ -19,7 +19,7 @@ pub(crate) struct Sparse {
     slots: Vec<u32>,
     /// One typed value per dense index.
     values: Box<dyn Values>,
-    /// Tick data in dense order.
+    /// Change tick data in dense order.
     changes: Changes,
 }
 
@@ -52,7 +52,10 @@ impl Sparse {
     }
 
     /// Disjoint owners, values and stamps in the same physical sparse order.
-    fn write_rows<T: Component>(&mut self, now: Tick) -> (&[u32], &mut [T], &mut [Tick]) {
+    fn write_rows<T: Component>(
+        &mut self,
+        now: ChangeTick,
+    ) -> (&[u32], &mut [T], &mut [ChangeTick]) {
         self.changes.latest = now;
         let stamps = self.changes.written.rows_mut(self.slots.len());
         let values = (self.values.as_mut() as &mut dyn Any)
@@ -163,7 +166,7 @@ impl Auxiliary {
     }
 
     /// Pin underlying values and independent row stamps before lending any writer a row.
-    pub(crate) fn write_buffer(&mut self, now: Tick) -> AuxBuffer<'_> {
+    pub(crate) fn write_buffer(&mut self, now: ChangeTick) -> AuxBuffer<'_> {
         let (members, values, changes, len) = match self {
             Self::Sparse(s) => (
                 Membership::Sparse(&s.indices, s.slots.len()),
@@ -192,8 +195,8 @@ impl Auxiliary {
         &mut self,
         entities: &[Entity],
         candidates: impl Iterator<Item = usize>,
-        now: Tick,
-    ) -> Vec<(usize, &mut T, &mut Tick)> {
+        now: ChangeTick,
+    ) -> Vec<(usize, &mut T, &mut ChangeTick)> {
         let Self::Sparse(store) = self else {
             unreachable!("requires sparse storage")
         };
@@ -229,9 +232,9 @@ impl Auxiliary {
     pub(crate) fn sparse_table<T: Component>(
         &mut self,
         len: usize,
-        now: Tick,
+        now: ChangeTick,
         locate: impl Fn(u32) -> Option<usize>,
-    ) -> Vec<Option<(&mut T, &mut Tick)>> {
+    ) -> Vec<Option<(&mut T, &mut ChangeTick)>> {
         let Self::Sparse(store) = self else {
             unreachable!("requires sparse storage")
         };
@@ -348,7 +351,13 @@ impl Auxiliary {
     }
 
     /// Transfer membership and values between independently registered auxiliary stores.
-    pub(crate) fn transfer(&mut self, old: Entity, target: &mut Self, new: Entity, now: Tick) {
+    pub(crate) fn transfer(
+        &mut self,
+        old: Entity,
+        target: &mut Self,
+        new: Entity,
+        now: ChangeTick,
+    ) {
         let Some(row) = self.row(old) else { return };
         let index = new.index() as usize;
         match (self, target) {
@@ -478,7 +487,11 @@ impl Auxiliary {
     }
 
     /// Fetch a typed tracked mutable borrow.
-    pub(crate) fn get_mut<T: 'static>(&mut self, entity: Entity, now: Tick) -> Option<Mut<'_, T>> {
+    pub(crate) fn get_mut<T: 'static>(
+        &mut self,
+        entity: Entity,
+        now: ChangeTick,
+    ) -> Option<Mut<'_, T>> {
         let row = self.row(entity)?;
         let (values, pos, changes, len) = match self {
             Self::Sparse(s) => (&mut s.values, row, &mut s.changes, s.slots.len()),
@@ -491,7 +504,12 @@ impl Auxiliary {
     }
 
     /// Add or replace, returning the old value after indices are consistent.
-    pub(crate) fn insert<T: 'static>(&mut self, entity: Entity, value: T, now: Tick) -> Option<T> {
+    pub(crate) fn insert<T: 'static>(
+        &mut self,
+        entity: Entity,
+        value: T,
+        now: ChangeTick,
+    ) -> Option<T> {
         let index = entity.index() as usize;
         match self {
             Self::Sparse(s) => {
@@ -545,7 +563,13 @@ impl Auxiliary {
     }
 
     /// Restore one captured auxiliary value onto a known-absent membership.
-    pub(crate) fn restore(&mut self, entity: Entity, value: Owned, now: Tick, added: Tick) {
+    pub(crate) fn restore(
+        &mut self,
+        entity: Entity,
+        value: Owned,
+        now: ChangeTick,
+        added: ChangeTick,
+    ) {
         let index = entity.index() as usize;
         match self {
             Self::Sparse(s) => {

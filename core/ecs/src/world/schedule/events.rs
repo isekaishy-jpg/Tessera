@@ -97,7 +97,7 @@ impl Signals {
 impl World {
     /// Publish frame events and deduplicated signals before evaluating schedule conditions.
     pub(super) fn begin_schedule_frame(&mut self) {
-        self.advance_tick();
+        self.advance_change_tick();
         self.events.rotate();
         let Some(signals) = self
             .resources

@@ -82,8 +82,8 @@ fn mixed(specs: &[Spec], partitioned: bool) -> bool {
     let mut changed = Vec::with_capacity(CELL);
     for _ in 0..20 {
         let picks = pick(CELL);
-        let last = world.tick();
-        world.advance_tick();
+        let last = world.change_tick();
+        world.advance_change_tick();
         let start = Instant::now();
         for &e in &picks {
             world.get_mut::<Pose>(e).unwrap().0[0] += 0.25;

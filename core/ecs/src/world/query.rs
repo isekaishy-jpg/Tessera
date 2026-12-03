@@ -1,7 +1,7 @@
 //! Query descriptors, validated access and world-bound table plans.
 
 use super::World;
-use crate::{Component, ComponentId, Entity, Storage, StorageError, Tick, WorldId};
+use crate::{ChangeTick, Component, ComponentId, Entity, Storage, StorageError, WorldId};
 use smallvec::SmallVec;
 use std::fmt;
 use std::marker::PhantomData;
@@ -278,7 +278,7 @@ pub struct QueryState<D: QueryData, F: QueryFilter = ()> {
     /// Compaction revision of the cached table list.
     revision: u64,
     /// Change cursor for this particular query.
-    last: Tick,
+    last: ChangeTick,
     /// Extended time of the last successful run.
     last_elapsed: u64,
     /// Default exclusions by world-local type index.

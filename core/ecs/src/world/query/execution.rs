@@ -151,8 +151,8 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             tables: Vec::new(),
             scanned: 0,
             revision: world.table_revision,
-            last: Tick::from_raw(world.tick.raw().wrapping_sub(Tick::MAX_AGE)),
-            last_elapsed: world.elapsed_ticks,
+            last: ChangeTick::from_raw(world.change_tick.raw().wrapping_sub(ChangeTick::MAX_AGE)),
+            last_elapsed: world.elapsed_change_ticks,
             excluded,
         })
     }
@@ -172,10 +172,11 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             self.scanned = 0;
             self.revision = w.table_revision;
         }
-        if w.elapsed_ticks.wrapping_sub(self.last_elapsed) >= u64::from(Tick::MAX_AGE) {
-            self.last = Tick::from_raw(w.tick.raw().wrapping_sub(Tick::MAX_AGE));
+        if w.elapsed_change_ticks.wrapping_sub(self.last_elapsed) >= u64::from(ChangeTick::MAX_AGE)
+        {
+            self.last = ChangeTick::from_raw(w.change_tick.raw().wrapping_sub(ChangeTick::MAX_AGE));
         } else {
-            self.last.clamp(w.tick);
+            self.last.clamp(w.change_tick);
         }
         for i in self.scanned..w.tables.list.len() {
             let table = &w.tables.list[i];
@@ -326,7 +327,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
     }
 
     /// Advance a successfully published scheduled invocation's independent cursor.
-    pub(in crate::world) fn observed(&mut self, tick: Tick, elapsed: u64) {
+    pub(in crate::world) fn observed(&mut self, tick: ChangeTick, elapsed: u64) {
         self.last = tick;
         self.last_elapsed = elapsed;
     }
@@ -358,7 +359,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 }
             }
         }
-        self.observed(w.tick, w.elapsed_ticks);
+        self.observed(w.change_tick, w.elapsed_change_ticks);
         Ok(())
     }
 
@@ -390,7 +391,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
             let view = D::bind(&self.data, &mut bindings);
             visit(view, entities, rows);
         }
-        self.observed(w.tick, w.elapsed_ticks);
+        self.observed(w.change_tick, w.elapsed_change_ticks);
         Ok(())
     }
 
@@ -487,7 +488,7 @@ impl<D: QueryData, F: QueryFilter> QueryState<D, F> {
                 visit(item);
             }
         }
-        self.observed(w.tick, w.elapsed_ticks);
+        self.observed(w.change_tick, w.elapsed_change_ticks);
         Ok(())
     }
 }

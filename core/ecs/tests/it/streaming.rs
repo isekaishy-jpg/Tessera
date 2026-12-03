@@ -210,11 +210,11 @@ fn canceled_large_table_and_merged_occupied_table_keep_independent_rows() {
         assert_eq!(w.len(), 1);
     }
     drop(prep);
-    w.advance_tick();
+    w.advance_change_tick();
     let ids = w.merge(build()).unwrap();
     for (i, &e) in ids.iter().enumerate() {
         assert_eq!(w.get::<Item>(e).unwrap().0, i.to_string());
-        assert_eq!(w.changed_tick::<Item>(e), Some(w.tick()));
+        assert_eq!(w.changed_tick::<Item>(e), Some(w.change_tick()));
     }
     assert_eq!(w.get::<Item>(original).unwrap().0, "resident");
     w.materialize(retained).unwrap();

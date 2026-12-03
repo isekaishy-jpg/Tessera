@@ -130,9 +130,9 @@ fn structural_history_uses_live_dense_and_sparse_addition_times() {
     let rows = w
         .spawn_batch((0..16).map(|i| (Position(i), note())))
         .unwrap();
-    let dense_tick = w.tick();
+    let dense_tick = w.change_tick();
     for group in 1..=4 {
-        w.advance_tick();
+        w.advance_change_tick();
         w.begin_undo().unwrap();
         for &e in &rows {
             w.remove::<Notes>(e).unwrap();
@@ -141,10 +141,10 @@ fn structural_history_uses_live_dense_and_sparse_addition_times() {
         }
         assert_eq!(w.end_undo().unwrap(), rows.len());
     }
-    let sparse_tick = w.tick();
+    let sparse_tick = w.change_tick();
     for redo in [false, true] {
         for _ in 0..4 {
-            w.advance_tick();
+            w.advance_change_tick();
             assert!(if redo { w.redo() } else { w.undo() }.unwrap());
             for &e in &rows {
                 assert_eq!(w.added_tick::<Position>(e), Some(dense_tick));
@@ -156,7 +156,7 @@ fn structural_history_uses_live_dense_and_sparse_addition_times() {
     let revived = w.spawn((Position(5), note())).unwrap();
     w.end_undo().unwrap();
     assert!(w.undo().unwrap());
-    let revived_tick = w.advance_tick();
+    let revived_tick = w.advance_change_tick();
     assert!(w.redo().unwrap());
     assert_eq!(w.added_tick::<Position>(revived), Some(revived_tick));
     assert_eq!(w.added_tick::<Notes>(revived), Some(revived_tick));
@@ -181,7 +181,7 @@ fn undo_captures_owned_data_and_membership_once_across_normal_edit_paths() {
     let added = w.added_tick::<Position>(e).unwrap();
     let notes = w.registry().find::<Notes>().unwrap();
     let field = w.path_handle(notes, "label").unwrap();
-    w.advance_tick();
+    w.advance_change_tick();
     w.begin_undo().unwrap();
     assert!(w.begin_undo().is_err());
     assert!(w.undo().is_err());
@@ -200,7 +200,7 @@ fn undo_captures_owned_data_and_membership_once_across_normal_edit_paths() {
     assert_eq!(w.shared::<Partition>(e), Some(&Shared(Partition(17))));
     assert_eq!(w.lookup_path("before"), Some(e));
     assert_eq!(w.added_tick::<Position>(e), Some(added));
-    assert_eq!(w.changed_tick::<Position>(e), Some(w.tick()));
+    assert_eq!(w.changed_tick::<Position>(e), Some(w.change_tick()));
     assert!(!w.clone_world().unwrap().undo().unwrap());
     w.begin_undo().unwrap();
     w.get_mut::<Position>(e).unwrap().0 = 9;
@@ -373,7 +373,7 @@ fn revised_inputs_after_rewind_match_independent_integration() {
         w.get_mut::<Speed>(row).unwrap().0 += acceleration;
         let speed = w.get::<Speed>(row).unwrap().0;
         w.get_mut::<Position>(row).unwrap().0 += speed;
-        w.advance_tick();
+        w.advance_change_tick();
     }
 
     let mut w = World::new();

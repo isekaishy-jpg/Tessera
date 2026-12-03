@@ -1,10 +1,10 @@
-//! Change tracking on a wrapping 32-bit simulation clock.
+//! Change tracking on a wrapping 32-bit change clock.
 
 /// Observation on one world's wrapping change clock.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Tick(u32);
+pub struct ChangeTick(u32);
 
-impl Tick {
+impl ChangeTick {
     /// Oldest age that still participates in comparisons.
     pub const MAX_AGE: u32 = 1 << 30;
 
