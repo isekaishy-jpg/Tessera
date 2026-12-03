@@ -181,7 +181,7 @@ fn author() -> bool {
     register(&mut w);
     let mut rows = Vec::new();
     for i in 0..10_000 {
-        let p = Position(Vec3([i as f32, 0., 1.]));
+        let p = Position(Vec3::new(i as f32, 0., 1.));
         let e = if i % 2 == 0 {
             w.spawn((p,)).unwrap()
         } else {
@@ -200,7 +200,10 @@ fn author() -> bool {
     round_trips(&w, [2., 7.], "editor", register, |dest, loaded| {
         for (i, (&old, &e)) in rows.iter().zip(loaded).enumerate() {
             assert_eq!(w.uid(old), dest.uid(e));
-            assert_eq!(dest.get::<Position>(e).unwrap().0.0, [i as f32, 0., 1.]);
+            assert_eq!(
+                dest.get::<Position>(e).unwrap().0,
+                Vec3::new(i as f32, 0., 1.)
+            );
             if i % 2 == 1 {
                 let npc = dest.get::<Npc>(e).unwrap();
                 assert_eq!(npc.route, [loaded[i - 1]]);

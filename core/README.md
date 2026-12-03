@@ -7,11 +7,15 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
   crate that supplies what it needs; `ecs` and `reflect` use their macro crates at compile time.
 - **`unsafe`:** allowed (ECS storage, containers); every `unsafe` block has a `// SAFETY:` comment.
 - **Not here:** anything that calls the OS, a driver or a native library (`platform/`).
+- **Floats:** `clippy.toml` here denies the `std` float methods whose results vary by platform
+  (`sin`, `powf`, `mul_add` and the rest). Call `tessera_math::libm` instead (see
+  [`math`](math/README.md), Determinism).
 - **Crates:**
   - [`ids`](ids/README.md) (`tessera-ids`): `Entity`, `WorldId` and `Uid`, the identities every
     crate that names an entity shares.
-  - [`math`](math/README.md) (`tessera-math`): `Vec3` and `Quat`, always plain data, and the
-    workspace's `bytemuck` re-export.
+  - [`math`](math/README.md) (`tessera-math`): deterministic scalar vectors, quaternions,
+    matrices, transforms, geometry, curves, quantization and colour, and the workspace's
+    `bytemuck` and `libm` re-exports.
   - [`reflect`](reflect/README.md) (`tessera-reflect`): schemas, checked field paths and portable
     codecs for reflected values. [`reflect-macros`](reflect-macros/README.md) supplies its
     `Reflect` derive.

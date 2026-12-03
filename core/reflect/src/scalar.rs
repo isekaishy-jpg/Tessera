@@ -186,7 +186,7 @@ macro_rules! vector {
 
             #[inline]
             fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
-                for v in self.0 {
+                for v in self.to_array() {
                     out.raw(&v.to_le_bytes());
                 }
                 Ok(())
@@ -195,7 +195,7 @@ macro_rules! vector {
             #[inline]
             fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
                 let bytes = input.take(4 * $n)?;
-                Ok(Self(std::array::from_fn(|i| {
+                Ok(Self::from_array(std::array::from_fn(|i| {
                     f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
                 })))
             }
@@ -207,13 +207,13 @@ macro_rules! vector {
 
             #[inline]
             fn leaf(&self) -> Option<Value<'_>> {
-                Some(Value::$ty(self.0))
+                Some(Value::$ty(self.to_array()))
             }
 
             #[inline]
             fn assign(&mut self, value: Value<'_>) -> bool {
                 if let Value::$ty(v) = value {
-                    self.0 = v;
+                    *self = Self::from_array(v);
                     true
                 } else {
                     false

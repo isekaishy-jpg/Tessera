@@ -35,6 +35,8 @@ elided_lifetimes_in_paths = "warn"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 missing_docs_in_private_items = "warn"
+# The methods a layer's `clippy.toml` lists (`core/clippy.toml`: results that vary by platform).
+disallowed_methods = "deny"
 
 # Layer rules the wg commit gate checks (README.md, Rules; tools/wg `layers`).
 [workspace.metadata.tessera]
@@ -53,7 +55,7 @@ excluded = ["thirdparty"]
 # Third-party crates: one owner each, used by others through it, unless listed in `shared`.
 # Dev-dependencies and `outside` crates are free.
 owner-kinds = ["normal", "build"]
-owners = { bytemuck = "core/math", mlua = "platform/luau" }
+owners = { bytemuck = "core/math", libm = "core/math", mlua = "platform/luau" }
 shared = [
     "proc-macro-crate",
     "proc-macro2",

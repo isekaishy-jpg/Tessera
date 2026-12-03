@@ -1,6 +1,7 @@
 //! Deterministic scene shared by ECS regression workloads.
 
 use tessera_ecs::{Component, Entity, Partition, Shared, World};
+use tessera_math::libm::{cosf, sinf};
 
 /// Number of entities in a measured cell.
 pub(super) const CELL: usize = 10_000;
@@ -80,7 +81,8 @@ pub(super) fn prototypes() -> Vec<Spec> {
             let mut scalar = || random(&mut seed) as f32 / u32::MAX as f32;
             let x = scalar() * 256.0 + (i / CELL % 10) as f32 * 256.0;
             let z = scalar() * 256.0 + (i / CELL / 10) as f32 * 256.0;
-            let (sin, cos) = (scalar() * 0.5).sin_cos();
+            let half = scalar() * 0.5;
+            let (sin, cos) = (sinf(half), cosf(half));
             let pose = Field([x, scalar() * 32.0, z, 0.0, sin, 0.0, cos, scalar() + 0.5]);
             let mut flags = 0;
             for (flag, p) in [

@@ -51,12 +51,12 @@ fn pair(i: usize) -> (Transform, Velocity) {
     let n = i as f32;
     (
         Transform {
-            translation: Vec3([n * 0.002, 400. - n * 0.001, -17.]),
-            rotation: Quat([0., 0., 0., 1.]),
+            translation: Vec3::new(n * 0.002, 400. - n * 0.001, -17.),
+            rotation: Quat::IDENTITY,
             scale: 1.5,
         },
         Velocity {
-            linear: Vec3([(i % 47) as f32 - 12., 5., -3.]),
+            linear: Vec3::new((i % 47) as f32 - 12., 5., -3.),
         },
     )
 }
@@ -65,10 +65,10 @@ fn pair(i: usize) -> (Transform, Velocity) {
 fn verify(world: &World, rows: &[Entity], mode: &str, passes: usize) {
     for (i, &e) in rows.iter().enumerate() {
         let (start, v) = pair(i);
-        let mut expected = start.translation.0;
+        let mut expected = start.translation.to_array();
         if i.is_multiple_of(10) || mode == "columns" {
             for _ in 0..passes {
-                for (x, speed) in expected.iter_mut().zip(v.linear.0) {
+                for (x, speed) in expected.iter_mut().zip(v.linear.to_array()) {
                     *x = if matches!(mode, "list" | "each") {
                         *x + speed * 0.016f32
                     } else {
@@ -78,7 +78,7 @@ fn verify(world: &World, rows: &[Entity], mode: &str, passes: usize) {
             }
         }
         let out = world.get::<Transform>(e).unwrap();
-        assert_eq!(out.translation.0, expected, "{mode} row {i}");
+        assert_eq!(out.translation.to_array(), expected, "{mode} row {i}");
         assert_eq!(out.rotation, start.rotation);
         assert_eq!(out.scale, start.scale);
         assert_eq!(world.get::<Velocity>(e).unwrap().linear, v.linear);

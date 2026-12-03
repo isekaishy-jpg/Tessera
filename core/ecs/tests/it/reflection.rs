@@ -297,7 +297,7 @@ fn sparse_fields_follow_rows_and_refuse_invalid_or_stale_writes() {
             serial: u64::MAX,
             distance: 0.75,
             orientation: Quat::default(),
-            position: Vec3([1., 2., 3.]),
+            position: Vec3::new(1., 2., 3.),
             flags: [(2, true)].into(),
             mode: Action::Idle,
         },))
