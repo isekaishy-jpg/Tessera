@@ -4,10 +4,11 @@ use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote};
-use syn::{Attribute, DeriveInput, Ident, LitStr, parse_macro_input};
+use syn::{DeriveInput, Ident, parse_macro_input};
 
 mod fields;
 mod generics;
+mod info;
 mod reflection;
 
 /// The path to a crate the expanding crate depends on, even under a renamed dependency.
@@ -47,39 +48,8 @@ pub fn reflect(tokens: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Optional stable wire name for a type, member or variant.
-fn wire_name(attrs: &[Attribute]) -> syn::Result<Option<LitStr>> {
-    Ok(reflect_options(attrs, false)?.0)
-}
-
-/// Default wire spelling of a named member, independent of Rust keyword escaping.
+/// An ident without its raw `r#` prefix: the default wire name of a named member and the
+/// default script name of a type.
 fn implicit_name(id: &Ident) -> String {
     id.to_string().trim_start_matches("r#").to_owned()
-}
-
-/// Parse the wire name and, at type scope, an override for inferred where predicates.
-fn reflect_options(
-    attrs: &[Attribute],
-    type_scope: bool,
-) -> syn::Result<(Option<LitStr>, Option<LitStr>)> {
-    let mut name = None;
-    let mut bounds = None;
-    for a in attrs.iter().filter(|a| a.path().is_ident("reflect")) {
-        a.parse_nested_meta(|m| {
-            if type_scope && m.path.is_ident("bound") && bounds.is_none() {
-                bounds = Some(m.value()?.parse()?);
-                return Ok(());
-            }
-            if !m.path.is_ident("name") || name.is_some() {
-                return Err(m.error("unknown or repeated reflect attribute"));
-            }
-            let lit: LitStr = m.value()?.parse()?;
-            if lit.value().is_empty() {
-                return Err(m.error("empty wire name"));
-            }
-            name = Some(lit);
-            Ok(())
-        })?;
-    }
-    Ok((name, bounds))
 }

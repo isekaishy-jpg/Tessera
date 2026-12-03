@@ -1,0 +1,5 @@
+error: unknown reflect attribute readonly
+ --> tests/compile_fail/reflect_unknown_flag.rs:7:15
+  |
+7 |     #[reflect(readonly)]
+  |               ^^^^^^^^

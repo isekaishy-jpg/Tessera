@@ -1,0 +1,5 @@
+error: repeated reflect attribute hidden
+ --> tests/compile_fail/reflect_repeated_flag.rs:8:15
+  |
+8 |     #[reflect(hidden)]
+  |               ^^^^^^

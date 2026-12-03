@@ -4,11 +4,15 @@
 use crate::table::Location;
 use crate::{Component, ComponentId, Entity, World};
 use std::marker::PhantomData;
+/// The derive's generated code reaches its constructors through this path in crates that
+/// depend only on the ECS.
+#[doc(hidden)]
+pub use tessera_reflect::__internal;
 pub use tessera_reflect::{
     ByteField, ByteLayout, DecodeContext, DecodePlan, Decoder, Encoder, EntityMapper, Field,
-    FieldPath, Kind, MapKey, NativeField, PathStep, References, Reflect, ReflectError, Result,
-    RuntimeField, RuntimeSchema, RuntimeType, Schema, SchemaBuilder, Value, Variant,
-    VariantAliases,
+    FieldPath, Kind, MapKey, MemberInfo, NativeField, NodeInfo, PathStep, Planned, References,
+    Reflect, ReflectError, Result, RuntimeField, RuntimeSchema, RuntimeType, Schema, SchemaBuilder,
+    SchemaInfo, Scope, Tag, Value, Variant, VariantAliases, VariantInfo, is_identifier,
 };
 
 /// Enrolls the declared component's own reflection schema during storage preparation.

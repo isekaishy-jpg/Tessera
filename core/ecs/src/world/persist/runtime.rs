@@ -34,8 +34,14 @@ struct RuntimeColumn {
 
 impl Pending for RuntimeColumn {
     fn shapes(&mut self, w: &mut World, shapes: &mut [u32]) {
+        // World files carry no annotations; a later declaration supplies them.
         let id = w
-            .install_dynamic(&self.name, self.layout.clone(), self.storage)
+            .install_dynamic(
+                &self.name,
+                self.layout.clone(),
+                self.storage,
+                Arc::default(),
+            )
             .index as usize;
         if self.storage == Storage::Dense {
             for &(i, _) in &self.rows {

@@ -1,0 +1,5 @@
+error: min and max must be given together
+ --> tests/compile_fail/reflect_min_without_max.rs:7:21
+  |
+7 |     #[reflect(min = 0)]
+  |                     ^

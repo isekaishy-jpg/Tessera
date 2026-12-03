@@ -11,6 +11,7 @@ use std::any::type_name;
 use std::fmt;
 
 mod collections;
+mod info;
 mod path;
 mod remap;
 mod runtime;
@@ -18,10 +19,13 @@ mod scalar;
 mod schema;
 mod wire;
 
+#[doc(hidden)]
+pub use info::__internal;
+pub use info::{MemberInfo, NodeInfo, SchemaInfo, Scope, Tag, VariantInfo, is_identifier};
 pub use path::{FieldPath, MapKey, PathStep};
 pub use remap::{EntityMapper, References};
 pub use runtime::{ByteField, ByteLayout, RuntimeField, RuntimeSchema, RuntimeType};
-pub use schema::{Field, Kind, Schema, SchemaBuilder, Variant, VariantAliases};
+pub use schema::{Field, Kind, Planned, Schema, SchemaBuilder, Variant, VariantAliases};
 pub use tessera_ids::Entity;
 pub use tessera_reflect_macros::Reflect;
 pub use wire::{DecodeContext, DecodePlan, Decoder, Encoder};
@@ -125,6 +129,15 @@ pub trait Reflect: Send + Sync + 'static {
         Self: Sized,
     {
         type_name::<Self>()
+    }
+
+    /// Docs, script name, member flags and tags of this type's node. The derive emits them;
+    /// hand-written impls keep the empty default.
+    fn info() -> &'static NodeInfo
+    where
+        Self: Sized,
+    {
+        &info::EMPTY_NODE
     }
 
     /// Describe a type once, interning child types through the builder.

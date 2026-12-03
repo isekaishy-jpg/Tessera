@@ -1,7 +1,7 @@
 //! Concrete values remain typed from decoding through final-world publication.
 
 use super::{Codec, DENSE_TAG, Pending, RESOURCE_TAG, ResourceMap, SPARSE_TAG, TOGGLE_TAG};
-use crate::reflect::{Decoder, Encoder, Result, VariantAliases, error};
+use crate::reflect::{Decoder, Encoder, Planned, Result, VariantAliases, error};
 use crate::{Component, Entity, Reflect, Schema, Storage, Uid, World};
 use std::any::{Any, TypeId};
 use std::sync::Arc;
@@ -123,7 +123,12 @@ impl<T: Reflect> Pending for Singleton<T> {
 
 /// Bind a singleton using the same logical value schema as a component.
 pub(super) fn resource<T: Reflect>() -> Codec {
-    let (schema, refs, aliases) = Schema::planned::<T>();
+    let Planned {
+        schema,
+        references: refs,
+        aliases,
+        ..
+    } = Schema::planned::<T>();
     let resource_map = refs.contains::<T>().then(|| -> ResourceMap {
         Arc::new(move |v, map| v.downcast_mut::<T>().unwrap().remap_with(&refs.bind(map)))
     });

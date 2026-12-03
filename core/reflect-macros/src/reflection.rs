@@ -2,7 +2,8 @@
 
 use super::fields::Members;
 use super::generics::{self, Locals};
-use super::{implicit_name, paths, reflect_options, wire_name};
+use super::info::{Options, Position, Tables};
+use super::{implicit_name, paths};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DataEnum, DeriveInput};
@@ -33,16 +34,32 @@ struct Methods {
 pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let (root, items) = paths()?;
     let locals = Locals::new(&input.generics);
-    let (wire, bounds) = reflect_options(&input.attrs, true)?;
-    generics::add_bounds(&mut input, &root, bounds.as_ref())?;
+    let options = Options::parse(&input.attrs, Position::Type)?;
+    generics::add_bounds(&mut input, &root, options.bound.as_ref())?;
     let name = &input.ident;
-    let stable = wire.map(|s| quote!(fn stable_name() -> &'static ::core::primitive::str { #s }));
+    let script = options.script_name(name);
+    let stable = options
+        .name
+        .as_ref()
+        .map(|s| quote!(fn stable_name() -> &'static ::core::primitive::str { #s }));
     let [builder, out, source, node, step, map] =
         locals.names(["builder", "out", "input", "node", "step", "map"]);
     let (ig, tg, wc) = input.generics.split_for_impl();
-    let methods = match &input.data {
-        Data::Struct(s) => structure(&root, &items, &Members::new(&s.fields, &locals)?, &locals),
-        Data::Enum(e) => enumeration(&root, &items, e, &locals)?,
+    let mut tables = Tables::new(&items, &locals);
+    let (methods, members, variants) = match &input.data {
+        Data::Struct(s) => {
+            let fields = Members::new(&s.fields, &locals)?;
+            let members = fields.info(&mut tables);
+            (
+                structure(&root, &items, &fields, &locals),
+                members,
+                Vec::new(),
+            )
+        }
+        Data::Enum(e) => {
+            let (methods, variants) = enumeration(&root, &items, e, &locals, &mut tables)?;
+            (methods, Vec::new(), variants)
+        }
         Data::Union(_) => {
             return Err(syn::Error::new_spanned(
                 name,
@@ -50,6 +67,7 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             ));
         }
     };
+    let info = tables.finish(&script, &options, members, variants);
     let Methods {
         schema,
         native,
@@ -64,6 +82,7 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote!(
         impl #ig #root::Reflect for #name #tg #wc {
             #stable
+            #info
             #native
             fn describe(#builder: &mut #items::SchemaBuilder) -> #items::Kind {
                 #schema
@@ -172,13 +191,15 @@ fn structure(
     }
 }
 
-/// Variant payloads share field generation with structs.
+/// Variant payloads share field generation with structs. Also returns each variant's annotation
+/// entry, in variant order.
 fn enumeration(
     root: &TokenStream,
     items: &TokenStream,
     data: &DataEnum,
     locals: &Locals,
-) -> syn::Result<Methods> {
+    tables: &mut Tables<'_>,
+) -> syn::Result<(Methods, Vec<TokenStream>)> {
     let [
         step,
         out,
@@ -206,9 +227,11 @@ fn enumeration(
     let mut leaves = Vec::new();
     let mut assign = Vec::new();
     let mut defaults = None;
+    let mut infos = Vec::new();
     for (i, v) in data.variants.iter().enumerate() {
         let ident = &v.ident;
-        let name = if let Some(explicit) = wire_name(&v.attrs)? {
+        let options = Options::parse(&v.attrs, Position::Variant)?;
+        let name = if let Some(explicit) = &options.name {
             explicit.value()
         } else {
             let wire = implicit_name(ident);
@@ -223,6 +246,8 @@ fn enumeration(
         }
         names.push(name.clone());
         let members = Members::new(&v.fields, locals)?;
+        let field_info = members.info(tables);
+        infos.push(tables.variant(&options, field_info));
         let ty = quote!(Self::#ident);
         let pattern = members.pattern(&ty);
         let fields = members.schema(locals);
@@ -269,7 +294,7 @@ fn enumeration(
             }
         )
     });
-    Ok(Methods {
+    let methods = Methods {
         native: quote!(),
         schema: quote!(#items::Kind::Enum(::std::vec![#(#schemas),*])),
         encode: quote!(match self { #(#enc),* }),
@@ -300,5 +325,6 @@ fn enumeration(
                 }
             }
         ),
-    })
+    };
+    Ok((methods, infos))
 }

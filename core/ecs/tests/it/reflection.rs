@@ -7,6 +7,9 @@ use tessera_ecs::{
     Relation, Value, Vec3, World,
 };
 
+#[path = "reflection/annotations.rs"]
+mod annotations;
+
 #[path = "reflection/contracts.rs"]
 mod contracts;
 

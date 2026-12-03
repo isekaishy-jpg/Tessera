@@ -6,16 +6,17 @@ use super::persist::{Codec, Role};
 use super::snapshot::remap;
 use crate::auxiliary::Auxiliary;
 use crate::reflect::{
-    ByteLayout, DecodeContext, FieldPath, FieldRead, FieldWrite, NativeField, PathStep, Result,
-    RuntimeSchema, VariantAliases, error,
+    ByteLayout, DecodeContext, FieldPath, FieldRead, FieldWrite, NativeField, NodeInfo, PathStep,
+    Planned, Result, RuntimeSchema, SchemaInfo, VariantAliases, error, is_identifier,
 };
 use crate::table::{Location, factory};
 use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Storage, Value};
 use rustc_hash::FxHashMap;
 use std::alloc::Layout;
 use std::any::{Any, TypeId};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Type-specific operations installed once on registration.
@@ -27,6 +28,8 @@ pub(super) struct Descriptor {
     pub(super) schema: Arc<Schema>,
     /// Previous enum names accepted when this component is persisted.
     pub(super) aliases: VariantAliases,
+    /// Annotations in the schema's node numbering; never saved.
+    info: Arc<SchemaInfo>,
     /// Operations matching the component's storage representation.
     access: Access,
 }
@@ -127,8 +130,15 @@ impl World {
                 .filter(|id| id.index as usize == previous)
                 .ok_or_else(|| error(format!("reflection name already registered: {name}")));
         }
-        let (schema, refs, aliases) = Schema::planned::<T>();
+        let Planned {
+            schema,
+            references: refs,
+            aliases,
+            info,
+            ..
+        } = Schema::planned::<T>();
         schema.validate()?;
+        info.validate(&schema)?;
         let id = self.register::<T>();
         if T::REMAP.is_some() {
             self.remappers
@@ -153,6 +163,7 @@ impl World {
                 name: name.to_owned(),
                 schema: Arc::new(schema),
                 aliases,
+                info: Arc::new(info),
                 access: Access::Typed(read::<T>, set::<T>),
             },
         );
@@ -169,19 +180,54 @@ impl World {
         self.reflect_dynamic_in(name, schema, Storage::Dense)
     }
 
-    /// Register a fixed-size runtime record with dense or sparse membership.
+    /// Register a fixed-size runtime record with dense or sparse membership. A repeated
+    /// declaration with the same layout and storage keeps the existing annotations.
     pub fn reflect_dynamic_in(
         &mut self,
         name: &str,
         schema: RuntimeSchema,
         storage: Storage,
     ) -> Result<ComponentId> {
+        self.declare_dynamic(name, schema, storage, None)
+    }
+
+    /// Register a runtime record with annotations in the node numbering of
+    /// `ByteLayout::schema`. An empty root name takes `name` when `name` is an ASCII identifier.
+    /// A repeated declaration with the same layout and storage replaces the annotations only.
+    pub fn reflect_dynamic_with(
+        &mut self,
+        name: &str,
+        schema: RuntimeSchema,
+        storage: Storage,
+        info: SchemaInfo,
+    ) -> Result<ComponentId> {
+        self.declare_dynamic(name, schema, storage, Some(info))
+    }
+
+    /// Check and install a runtime declaration, or swap the annotations of an identical one.
+    fn declare_dynamic(
+        &mut self,
+        name: &str,
+        schema: RuntimeSchema,
+        storage: Storage,
+        info: Option<SchemaInfo>,
+    ) -> Result<ComponentId> {
         if storage == Storage::Toggle {
             return Err(error("runtime records require dense or sparse storage"));
         }
         let layout = Arc::new(ByteLayout::new(schema)?);
+        let info = info
+            .map(|info| runtime_info(name, &layout, info))
+            .transpose()?;
         self.check_dynamic(name, &layout, storage)?;
-        Ok(self.install_dynamic(name, layout, storage))
+        if let Some(id) = self.reflected_component(name) {
+            if let Some(info) = info {
+                let descriptor = self.reflection.components.get_mut(&(id.index as usize));
+                descriptor.expect("a reflected name has a descriptor").info = info;
+            }
+            return Ok(id);
+        }
+        Ok(self.install_dynamic(name, layout, storage, info.unwrap_or_default()))
     }
 
     /// Reject incompatible names, layouts or existing values before registering a runtime schema.
@@ -221,12 +267,14 @@ impl World {
         Ok(())
     }
 
-    /// Install a prevalidated runtime declaration and its column factory.
+    /// Install a prevalidated runtime declaration and its column factory. An installed name keeps
+    /// its descriptor.
     pub(super) fn install_dynamic(
         &mut self,
         name: &str,
         layout: Arc<ByteLayout>,
         storage: Storage,
+        info: Arc<SchemaInfo>,
     ) -> ComponentId {
         if let Some(id) = self.reflected_component(name) {
             return id;
@@ -250,6 +298,7 @@ impl World {
                 name: name.to_owned(),
                 schema: Arc::new(layout.schema().clone()),
                 aliases: Default::default(),
+                info,
                 access: Access::Bytes(layout, storage),
             },
         );
@@ -260,12 +309,86 @@ impl World {
 
     /// Resolve an installed runtime layout and its storage policy.
     pub(super) fn byte_layout(&self, id: ComponentId) -> Option<(&Arc<ByteLayout>, Storage)> {
+        match &self.descriptor(id)?.access {
+            Access::Bytes(layout, storage) => Some((layout, *storage)),
+            Access::Typed(..) => None,
+        }
+    }
+
+    /// The descriptor of a reflected component of this world.
+    fn descriptor(&self, id: ComponentId) -> Option<&Descriptor> {
         if id.world != self.id {
             return None;
         }
-        match &self.reflection.components.get(&(id.index as usize))?.access {
-            Access::Bytes(layout, storage) => Some((layout, *storage)),
-            _ => None,
+        self.reflection.components.get(&(id.index as usize))
+    }
+
+    /// The logical schema of a reflected component; `None` for a foreign or unreflected id.
+    pub fn schema(&self, id: ComponentId) -> Option<&Arc<Schema>> {
+        Some(&self.descriptor(id)?.schema)
+    }
+
+    /// The annotations of a reflected component in its schema's node numbering; `None` for a
+    /// foreign or unreflected id.
+    pub fn annotations(&self, id: ComponentId) -> Option<&Arc<SchemaInfo>> {
+        Some(&self.descriptor(id)?.info)
+    }
+
+    /// The declaration of a runtime component; `None` for any other id.
+    pub fn runtime_schema(&self, id: ComponentId) -> Option<&RuntimeSchema> {
+        Some(self.byte_layout(id)?.0.spec())
+    }
+
+    /// Whether `id` is a runtime component of this world.
+    pub fn is_runtime(&self, id: ComponentId) -> bool {
+        self.byte_layout(id).is_some()
+    }
+
+    /// Every reflected component by stable name, in name order.
+    pub fn reflected(&self) -> impl Iterator<Item = (&str, ComponentId)> {
+        self.reflection.names.iter().map(|(name, &index)| {
+            let id = ComponentId {
+                world: self.id,
+                index: index as u32,
+            };
+            (name.as_str(), id)
+        })
+    }
+
+    /// Check that no script name belongs to two types. The error has one line per shared name,
+    /// in name order, listing each origin: a Rust type definition, or a runtime component and
+    /// node. The instantiations of one generic type are one definition.
+    pub fn check_script_names(&self) -> Result<()> {
+        let mut origins: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        for (component, index) in &self.reflection.names {
+            let descriptor = &self.reflection.components[index];
+            let runtime = matches!(descriptor.access, Access::Bytes(..));
+            for (node, info) in descriptor.info.nodes.iter().enumerate() {
+                if info.name.is_empty() {
+                    continue;
+                }
+                let origin = if runtime {
+                    format!("runtime component {component} node {node}")
+                } else {
+                    // The path before its generic arguments names the definition.
+                    let rust = &*info.rust;
+                    rust[..rust.find('<').unwrap_or(rust.len())].to_owned()
+                };
+                origins.entry(&info.name).or_default().insert(origin);
+            }
+        }
+        let clashes: Vec<String> = origins
+            .into_iter()
+            .filter(|(_, from)| from.len() > 1)
+            .map(|(name, from)| {
+                let from: Vec<String> = from.into_iter().collect();
+                format!("script name {name} is used by {}", from.join(", "))
+            })
+            .collect();
+        if clashes.is_empty() {
+            Ok(())
+        } else {
+            Err(error(clashes.join("\n")))
         }
     }
 
@@ -400,12 +523,7 @@ impl World {
 
     /// Validate a compiled field path in its original world.
     fn field_descriptor(&self, handle: &FieldHandle) -> Option<&Descriptor> {
-        if handle.component.world != self.id {
-            return None;
-        }
-        self.reflection
-            .components
-            .get(&(handle.component.index as usize))
+        self.descriptor(handle.component)
             .filter(|d| Arc::ptr_eq(&d.schema, handle.path.schema()))
     }
 
@@ -465,6 +583,24 @@ impl World {
             Err(error("unavailable or incompatible field"))
         }
     }
+}
+
+/// Check runtime annotations against the compiled layout and name an unnamed root after the
+/// component when its name is an ASCII identifier.
+fn runtime_info(name: &str, layout: &ByteLayout, mut info: SchemaInfo) -> Result<Arc<SchemaInfo>> {
+    info.validate(layout.schema())?;
+    if info.nodes.iter().any(|node| !node.rust.is_empty()) {
+        return Err(error("runtime annotations name a Rust type"));
+    }
+    if is_identifier(name) {
+        if info.nodes.is_empty() {
+            info.nodes.push(NodeInfo::default());
+        }
+        if info.nodes[0].name.is_empty() {
+            info.nodes[0].name = Cow::Owned(name.to_owned());
+        }
+    }
+    Ok(Arc::new(info))
 }
 
 /// Typed codecs such as asset handles read the destination world's resources while decoding.

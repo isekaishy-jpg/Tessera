@@ -85,8 +85,7 @@ impl EntityMapper<'_> {
     /// its remaining entries. Discard the value on error, as world operations discard their
     /// private copies.
     pub fn apply<T: Reflect>(value: &mut T, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
-        let (_, references, _) = Schema::planned::<T>();
-        references.bind(map).visit(value)
+        Schema::planned::<T>().references.bind(map).visit(value)
     }
 
     /// Visit a nested value only when its type can contain an entity. Errors leave the value

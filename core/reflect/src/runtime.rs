@@ -228,6 +228,10 @@ impl ByteLayout {
     }
 
     /// The logical schema of the declaration, for field paths and schema checks.
+    ///
+    /// Nodes are numbered in preorder of the declaration: the root is node 0, then each member's
+    /// subtree in declaration order; an array's element node directly follows the array. A
+    /// runtime `SchemaInfo` uses this numbering.
     pub fn schema(&self) -> &Schema {
         &self.schema
     }

@@ -1,7 +1,8 @@
 //! Generated expressions shared by struct fields and variant payloads.
 
 use super::generics::Locals;
-use super::{implicit_name, wire_name};
+use super::implicit_name;
+use super::info::{Options, Position, Tables};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Fields, Ident, Member, Type};
@@ -16,22 +17,30 @@ pub(super) struct Members {
     pub(super) types: Vec<Type>,
     /// Names used in schema matching.
     names: Vec<String>,
+    /// Each field's reflect attributes and docs.
+    options: Vec<Options>,
 }
 
 impl Members {
-    /// Parse stable names and reject a collision at its declaration.
+    /// Parse each field's attributes and reject a stable-name collision at its declaration.
     pub(super) fn new(fields: &Fields, locals: &Locals) -> syn::Result<Self> {
         let mut names = Vec::new();
+        let mut options = Vec::new();
         for (i, f) in fields.iter().enumerate() {
-            let name = wire_name(&f.attrs)?.map(|n| n.value()).unwrap_or_else(|| {
-                f.ident
-                    .as_ref()
-                    .map_or_else(|| i.to_string(), implicit_name)
-            });
+            let parsed = Options::parse(&f.attrs, Position::Field)?;
+            let name = parsed.name.as_ref().map_or_else(
+                || {
+                    f.ident
+                        .as_ref()
+                        .map_or_else(|| i.to_string(), implicit_name)
+                },
+                |n| n.value(),
+            );
             if names.contains(&name) {
                 return Err(syn::Error::new_spanned(f, "duplicate field name"));
             }
             names.push(name);
+            options.push(parsed);
         }
         Ok(Self {
             members: fields.members().collect(),
@@ -40,7 +49,13 @@ impl Members {
                 .collect(),
             types: fields.iter().map(|f| f.ty.clone()).collect(),
             names,
+            options,
         })
+    }
+
+    /// Each field's annotation entry, in field order.
+    pub(super) fn info(&self, tables: &mut Tables<'_>) -> Vec<TokenStream> {
+        self.options.iter().map(|o| tables.member(o)).collect()
     }
 
     /// Field metadata built once during type registration.

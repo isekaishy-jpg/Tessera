@@ -223,6 +223,21 @@ using the layout types in `tessera_ecs::reflect`. Choose sparse membership with
 to attach or replace a validated record. World files carry the schema and its storage policy.
 Fields have explicit offsets, little-endian scalars and checked boolean values. Saves zero padding.
 
+Each reflected component keeps its annotations (docs, script names and flags; see
+[`tessera-reflect`](../reflect/README.md)). `world.reflect::<T>()` refuses annotations that do
+not fit the schema, such as a range on a text field. Declare a runtime record's annotations with
+`reflect_dynamic_with(name, schema, storage, SchemaInfo)`, indexed by the nodes of
+`ByteLayout::schema()`. An unnamed root takes the component name when that name is an ASCII
+identifier. Repeating a declaration with the same layout and storage replaces its annotations and
+nothing else; `reflect_dynamic` and `reflect_dynamic_in` keep them. World files carry no
+annotations, so a loaded runtime record has none until it is declared again.
+
+`schema(id)`, `annotations(id)`, `runtime_schema(id)` and `is_runtime(id)` read one component and
+answer `None` or `false` for an id of another world. `reflected()` lists every reflected component
+by stable name in name order. `check_script_names()` reports each script name that two types
+share, naming the Rust type paths or runtime components involved. The instantiations of one
+generic type count as one type.
+
 `World::native_field::<T>(&handle)` returns the actual offset and width of a fixed native leaf.
 `FieldHandle::kind()` reports its logical type. `Vec3` and `Quat` come from
 [`tessera-math`](../math/README.md) and are always plain data, so typed buffer consumers such

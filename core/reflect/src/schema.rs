@@ -1,9 +1,10 @@
 //! Finite schema graphs shared by inspector paths and wire plans.
 
 use super::remap::References;
-use super::{MAX_DEPTH, MAX_SCHEMA_NODES, Reflect, Result, error};
+use super::{MAX_DEPTH, MAX_SCHEMA_NODES, Reflect, Result, SchemaInfo, error};
 use serde::{Deserialize, Serialize};
-use std::any::TypeId;
+use std::any::{TypeId, type_name};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// Most members of one struct or variant, and most variants of one enum.
@@ -81,6 +82,21 @@ pub struct SchemaBuilder {
     nodes: Vec<Kind>,
     /// Compatibility names on the local type, kept out of the serialized schema.
     aliases: VariantAliases,
+    /// Annotations by node, kept out of the serialized schema.
+    info: SchemaInfo,
+}
+
+/// A schema with the reference plan, variant aliases and annotations built in the same pass.
+#[non_exhaustive]
+pub struct Planned {
+    /// The logical schema.
+    pub schema: Schema,
+    /// Types that can reach an entity.
+    pub references: References,
+    /// Former variant spellings by node.
+    pub aliases: VariantAliases,
+    /// Annotations by node, each with its Rust type path.
+    pub info: SchemaInfo,
 }
 
 /// Former variant spellings declared by the type at each target schema node.
@@ -112,6 +128,9 @@ impl SchemaBuilder {
         if !aliases.is_empty() {
             self.aliases.insert(id, aliases);
         }
+        let mut info = T::info().clone();
+        info.rust = Cow::Borrowed(type_name::<T>());
+        self.info.nodes.push(info);
         self.nodes.push(Kind::Bool);
         self.nodes[id] = T::describe(self);
         id
@@ -136,18 +155,19 @@ impl Schema {
         }
     }
 
-    /// Build the schema and its automatic reference plan from the same type directory.
-    pub fn planned<T: Reflect>() -> (Self, References, VariantAliases) {
+    /// Build the schema, its automatic reference plan and its annotations from the same type
+    /// directory.
+    pub fn planned<T: Reflect>() -> Planned {
         let mut builder = SchemaBuilder::default();
         builder.node::<T>();
-        let refs = References::new(&builder.nodes, builder.ids);
-        (
-            Self {
+        Planned {
+            references: References::new(&builder.nodes, builder.ids),
+            schema: Self {
                 nodes: builder.nodes,
             },
-            refs,
-            builder.aliases,
-        )
+            aliases: builder.aliases,
+            info: builder.info,
+        }
     }
 
     /// Check names, references and finite fixed-size structure before using an external schema.

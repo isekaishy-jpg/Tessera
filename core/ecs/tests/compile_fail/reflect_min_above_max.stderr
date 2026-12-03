@@ -1,0 +1,5 @@
+error: min is greater than max
+ --> tests/compile_fail/reflect_min_above_max.rs:7:31
+  |
+7 |     #[reflect(min = 10, max = 1)]
+  |                               ^

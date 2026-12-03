@@ -1,7 +1,7 @@
 //! Canonical dictionaries for table-shared logical values.
 
 use super::{Codec, Pending, Role, SHARED_TAG};
-use crate::reflect::{Decoder, Encoder, Reflect, Result, Schema, error};
+use crate::reflect::{Decoder, Encoder, Planned, Reflect, Result, Schema, error};
 use crate::shared::Pool;
 use crate::{Entity, Shared, Uid, World};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,7 +15,12 @@ impl World {
         if self.has_codec::<T>(Role::Shared)? {
             return Ok(());
         }
-        let (schema, refs, aliases) = Schema::planned::<T>();
+        let Planned {
+            schema,
+            references: refs,
+            aliases,
+            ..
+        } = Schema::planned::<T>();
         schema.validate()?;
         let id = self.register::<Shared<T>>().index as usize;
         self.reflection.shared.insert(id, T::stable_name().into());

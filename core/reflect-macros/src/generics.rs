@@ -14,7 +14,8 @@ use syn::{
 pub(super) struct Locals(String);
 
 impl Locals {
-    /// Choose a prefix that remains fresh even when the input already uses our usual prefix.
+    /// Choose a prefix that remains fresh, in either case, even when the input already uses our
+    /// usual prefix.
     pub(super) fn new(generics: &Generics) -> Self {
         let parameters: Vec<_> = generics
             .params
@@ -26,10 +27,11 @@ impl Locals {
             })
             .collect();
         let mut prefix = "__tessera_".to_owned();
-        while parameters
-            .iter()
-            .any(|id| id.trim_start_matches("r#").starts_with(&prefix))
-        {
+        while parameters.iter().any(|id| {
+            id.trim_start_matches("r#")
+                .to_ascii_lowercase()
+                .starts_with(&prefix)
+        }) {
             prefix.push('_');
         }
         Self(prefix)
@@ -38,6 +40,12 @@ impl Locals {
     /// Name one generated argument, local or staged field.
     pub(super) fn ident(&self, role: &str) -> Ident {
         format_ident!("{}{role}", self.0, span = Span::mixed_site())
+    }
+
+    /// Name one generated static, in upper case.
+    pub(super) fn constant(&self, role: &str) -> Ident {
+        let prefix = self.0.to_ascii_uppercase();
+        format_ident!("{prefix}{role}", span = Span::mixed_site())
     }
 
     /// Make the identifiers needed by one generated method.
