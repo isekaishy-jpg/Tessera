@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use tessera_ecs::reflect::{RuntimeSchema, RuntimeType};
 use tessera_ecs::{ChildOf, Component, Entity, Reflect, Shared, World};
 
-#[path = "common/wire.rs"]
+#[path = "../common/wire.rs"]
 mod wire;
 
 /// A representative persisted row containing scalar, variable-length and entity fields.

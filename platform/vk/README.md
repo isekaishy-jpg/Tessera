@@ -280,9 +280,9 @@ prints one line per wrapper form and tags consuming commands.
    protocol in the semantics table, and on each new unsettled struct count group until it has a
    group entry.
 4. Review `git diff --stat`, the diff of `vkgen audit` output and any new vkgen errors. Run
-   `cargo test -p tessera-vk` (layout, wrappers, handles, capabilities, alignment, builders,
-   defaults, debug, loader, compile_fail) and `cargo test -p tessera-vk-smoke` (the driver smoke
-   test in `tests/vk-smoke`, under validation).
+   `cargo test -p tessera-vk` (it, alignment, compile_fail, defaults, layout, loader) and
+   `cargo test -p tessera-vk-smoke` (the driver smoke test in `tests/vk-smoke`, under
+   validation).
 5. Commit through wg: `feat(vk): pin Vulkan SDK <version>`.
 
 ## Tests
@@ -292,14 +292,14 @@ prints one line per wrapper form and tags consuming commands.
 cases in `tests/compile_fail/` (`push_next` parents, `returnedonly` setters, `Plain` bounds, output
 arrays and chains that outlive their borrow) against their expected errors, and `DeviceCapabilities`
 cases (no public construction; a device table does not load from `InstanceCapabilities`).
-`tests/capabilities.rs` checks `ApiVersion`: 0 is 1.0, the patch is dropped, variants and values
-below 1.0 are rejected, ordering is by major then minor. `tests/wrappers.rs` checks the wrapper
-shape rules, the protocol forms and the create commands on mock tables, and (with
-`tests/wrappers/dispatch.rs`) command selection against requested and physical-device versions
-through a mock loader. `tests/handles.rs` creates a mock device as a real allocation and checks that
-its pointer, and the queue and command buffer pointers derived from it, reach every later mock
-intact through `create_device`, the table loader and the wrappers (each mock dereferences what it
-receives). `tests/alignment.rs` runs under a global allocator that misaligns byte buffers: a bump
+`tests/it/capabilities.rs` checks `ApiVersion`: 0 is 1.0, the patch is dropped, variants and
+values below 1.0 are rejected, ordering is by major then minor. `tests/it/wrappers.rs` checks the
+wrapper shape rules, the protocol forms and the create commands on mock tables, and (with
+`tests/it/wrappers/dispatch.rs`) command selection against requested and physical-device versions
+through a mock loader. `tests/it/handles.rs` creates a mock device as a real allocation and checks
+that its pointer, and the queue and command buffer pointers derived from it, reach every later
+mock intact through `create_device`, the table loader and the wrappers (each mock dereferences what
+it receives). `tests/alignment.rs` runs under a global allocator that misaligns byte buffers: a bump
 allocator over a static arena, with no `System` calls, so Miri can check it. `tests/defaults.rs`
 asserts each row of the generated `tests/generated/defaults.rs`. `tests/loader.rs` (Windows) checks
 `system_library`: bare names only, an absent library is `ERROR_MOD_NOT_FOUND`, and a copy of the
@@ -307,12 +307,12 @@ test program run beside planted garbage `vulkan-1.dll` files, from a working dir
 too, never selects them. `cargo test -p tessera-vk-smoke` runs the driver smoke test
 (`tests/vk-smoke`, see its README); it needs the SDK and a GPU.
 
-wg's full gate (`wg check`, the pre-commit hook) also runs `alignment`, `builders`, `capabilities`,
-`debug`, `defaults`, `handles` and `wrappers`, and `tessera-vk-smoke`'s `ownership`, under Miri:
-Stacked Borrows and Tree Borrows, both with strict provenance. `compile_fail`, `layout` and `loader`
-(and the smoke test) spawn processes or call the OS loader, which Miri cannot run;
-`[package.metadata.miri]` in each package's manifest lists them under `skip`, and every other test
-target is covered. It needs the nightly toolchain with Miri
+wg's full gate (`wg check`, the pre-commit hook) also runs `alignment`, `defaults` and `it` (the
+`builders`, `capabilities`, `debug`, `handles` and `wrappers` modules of `tests/it/`), and
+`tessera-vk-smoke`'s `ownership`, under Miri: Stacked Borrows and Tree Borrows, both with strict
+provenance. `compile_fail`, `layout` and `loader` (and the smoke test) spawn processes or call the
+OS loader, which Miri cannot run; `[package.metadata.miri]` in each package's manifest lists them
+under `skip`, and every other test target is covered. It needs the nightly toolchain with Miri
 (`rustup toolchain install nightly --component miri`).
 
 ## Extension points

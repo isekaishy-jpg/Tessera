@@ -47,3 +47,7 @@ excluded = ["thirdparty"]
 owner-kinds = ["normal", "build"]
 owners = { mlua = "platform/luau" }
 shared = ["bytemuck", "rustc-hash"]
+
+# Proc-macro crates run only inside the compiler: build them once, unoptimized, in release too.
+[profile.release.package.tessera-ecs-derive]
+opt-level = 0

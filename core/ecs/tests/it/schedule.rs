@@ -353,7 +353,7 @@ fn scheduled_segments_name_their_own_rows() {
 #[test]
 #[cfg_attr(
     miri,
-    ignore = "boundaries/workers.rs and standalone_and_scheduled_splits cover admission under Miri"
+    ignore = "tests/boundaries/workers.rs and standalone_and_scheduled_splits cover admission"
 )]
 fn batches_admit_workers_from_rows_seeded_earlier_in_the_frame() {
     let mut w = World::new();

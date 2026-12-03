@@ -358,8 +358,8 @@ and velocity. Timings include Rust dispatch and any required copies and writebac
 - Run `cargo test -p tessera-ecs-smoke` for the cross-process scenario and CLI failure path.
   The two known state checksums and the commands for human playback are in the
   [smoke guide](README.md).
-- The staged gate runs the ECS library tests and ten integration targets under both Miri
-  borrow models with strict provenance. `[package.metadata.miri] skip` in
+- The staged gate runs the ECS library tests and the integration targets `fresh_identity` and
+  `it` under both Miri borrow models with strict provenance. `[package.metadata.miri] skip` in
   `core/ecs/Cargo.toml` leaves out `compile_fail` and `allocation`, which Miri cannot run.
   Miri 0.1.0 from nightly commit `e7815e522` runs the reduced 16-input corruption corpus plus
   structural validation tests. Native tests cover the C++ VM and the smoke executable.
@@ -367,8 +367,7 @@ and velocity. Timings include Rust dispatch and any required copies and writebac
 
 ```powershell
 $previousMiriFlags = $env:MIRIFLAGS
-$targets = 'fresh_identity', 'history', 'persistence', 'query', 'reflection', 'relations',
-    'schedule', 'storage', 'streaming', 'world'
+$targets = 'fresh_identity', 'it'
 $selection = @('--lib') + ($targets | ForEach-Object { '--test', $_ })
 try {
     foreach ($modelFlags in '-Zmiri-strict-provenance',
