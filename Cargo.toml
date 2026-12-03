@@ -17,9 +17,12 @@ tessera-bench = { path = "core/bench" }
 tessera-ecs = { path = "core/ecs" }
 tessera-ecs-macros = { path = "core/ecs-macros" }
 tessera-ecs-smoke = { path = "tests/ecs-smoke" }
+tessera-entropy = { path = "platform/entropy" }
 tessera-ids = { path = "core/ids" }
 tessera-luau = { path = "platform/luau", default-features = false }
 tessera-math = { path = "core/math" }
+tessera-random = { path = "core/random" }
+tessera-random-gpu = { path = "tests/random-gpu" }
 tessera-reflect = { path = "core/reflect" }
 tessera-reflect-macros = { path = "core/reflect-macros" }
 tessera-script-api = { path = "scene/script-api" }
@@ -55,7 +58,6 @@ excluded = ["thirdparty"]
 # Third-party crates: one owner each, used by others through it, unless listed in `shared`.
 # Dev-dependencies and `outside` crates are free.
 owner-kinds = ["normal", "build"]
-owners = { bytemuck = "core/math", libm = "core/math", mlua = "platform/luau" }
 shared = [
     "proc-macro-crate",
     "proc-macro2",
@@ -66,6 +68,13 @@ shared = [
     "smallvec",
     "syn",
 ]
+
+# Each owned third-party crate and the one crate (by path) that uses it.
+[workspace.metadata.tessera.owners]
+bytemuck = "core/math"
+getrandom = "platform/entropy"
+libm = "core/math"
+mlua = "platform/luau"
 
 # Proc-macro crates run only inside the compiler: build them once, unoptimized, in release too.
 [profile.release.package.tessera-ecs-macros]

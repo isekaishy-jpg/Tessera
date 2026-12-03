@@ -522,6 +522,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tessera-entropy"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+]
+
+[[package]]
 name = "tessera-ids"
 version = "0.1.0"
 
@@ -539,6 +546,22 @@ dependencies = [
  "bytemuck",
  "glam",
  "libm",
+]
+
+[[package]]
+name = "tessera-random"
+version = "0.1.0"
+dependencies = [
+ "tessera-bench",
+]
+
+[[package]]
+name = "tessera-random-gpu"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tessera-random",
+ "tessera-vk",
 ]
 
 [[package]]

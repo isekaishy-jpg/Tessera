@@ -10,3 +10,5 @@ API, such as `vk`, `window`, `input`, `fs`, `audio-device`, `box3d-sys` and `lua
   - [`vk`](vk/README.md) (`tessera-vk`): the Vulkan bindings.
   - [`luau`](luau/README.md) (`tessera-luau`): sandboxed Luau modules under heap and deadline
     limits.
+  - [`entropy`](entropy/README.md) (`tessera-entropy`): root seeds from the OS random source,
+    the owner of `getrandom` (no other Tessera crate names it).

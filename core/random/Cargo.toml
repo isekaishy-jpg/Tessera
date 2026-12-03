@@ -1,0 +1,17 @@
+[package]
+name = "tessera-random"
+version = "0.1.0"
+description = "Keyed, counter-based randomness: Philox streams, key derivation, unbiased ranges, weighted picks, keyed bags and versioned seeds."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+tessera-bench.workspace = true
+
+[[bench]]
+name = "random"
+harness = false
+
+[lints]
+workspace = true

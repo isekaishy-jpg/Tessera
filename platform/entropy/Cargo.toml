@@ -1,0 +1,13 @@
+[package]
+name = "tessera-entropy"
+version = "0.1.0"
+description = "Root seeds from the operating system's random source."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "=0.4.3"
+
+[lints]
+workspace = true

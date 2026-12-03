@@ -1,0 +1,15 @@
+[package]
+name = "tessera-random-gpu"
+version = "0.1.0"
+description = "GPU check of tessera-random's Slang mirror against the CPU crate."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tempfile = "3"
+tessera-random.workspace = true
+tessera-vk.workspace = true
+
+[lints]
+workspace = true

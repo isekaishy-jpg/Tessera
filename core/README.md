@@ -16,6 +16,9 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
   - [`math`](math/README.md) (`tessera-math`): deterministic scalar vectors, quaternions,
     matrices, transforms, geometry, curves, quantization and colour, and the workspace's
     `bytemuck` and `libm` re-exports.
+  - [`random`](random/README.md) (`tessera-random`): keyed, counter-based randomness: Philox
+    streams, key derivation, unbiased ranges, weighted picks, keyed bags, versioned seeds and
+    the Slang mirror of its core functions.
   - [`reflect`](reflect/README.md) (`tessera-reflect`): schemas, checked field paths and portable
     codecs for reflected values. [`reflect-macros`](reflect-macros/README.md) supplies its
     `Reflect` derive.
