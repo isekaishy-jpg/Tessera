@@ -1,6 +1,8 @@
 [workspace]
 # One glob per layer that holds crates; add a layer's glob with its first crate (README.md, Layout).
 members = ["core/*", "platform/*", "tests/*"]
+# Pinned third-party sources are their own workspace, never members (README.md, Layout).
+exclude = ["thirdparty"]
 resolver = "3"
 
 [workspace.package]
@@ -25,3 +27,23 @@ elided_lifetimes_in_paths = "warn"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 missing_docs_in_private_items = "warn"
+
+# Layer rules the wg commit gate checks (README.md, Rules; tools/wg `layers`).
+[workspace.metadata.tessera]
+# Highest first: a crate depends only on its own layer and the layers after it.
+layers = ["apps", "authoring", "pipeline", "modules", "scene", "servers", "platform", "core"]
+# Outside the chain: may depend on any layer; nothing depends on them.
+outside = ["tests"]
+# `<parent>/<feature>/<role>` counts as layer `<role>`.
+roles = { modules = ["authoring", "pipeline"] }
+forbid-unsafe = ["apps", "authoring", "pipeline", "modules", "scene", "servers"]
+# Nothing these crates reach over normal and build dependencies is in the listed layers.
+isolated = { "apps/player" = ["authoring", "pipeline"] }
+# None of a group depends on another.
+apart = [["apps/editor", "apps/studio"]]
+excluded = ["thirdparty"]
+# Third-party crates: one owner each, used by others through it, unless listed in `shared`.
+# Dev-dependencies and `outside` crates are free.
+owner-kinds = ["normal", "build"]
+owners = { mlua = "platform/luau" }
+shared = ["bytemuck", "rustc-hash"]

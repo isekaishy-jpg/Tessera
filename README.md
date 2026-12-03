@@ -48,7 +48,8 @@ Rules:
   `apps/studio` never depend on each other.
 - `unsafe` only in `core/`, `platform/` and in `tests/` crates that drive their unsafe APIs; crates
   in `servers/` and above use `#![forbid(unsafe_code)]`.
-- No tool checks these rules yet; a wg layer check is planned.
+- wg checks these rules, ownership of third-party crates and workspace hygiene at the commit
+  gate. The rules are data in `[workspace.metadata.tessera]` in `Cargo.toml`; change them there.
 
 The workspace manifest sets the lint levels for local builds. wg runs Clippy with
 `-D warnings` at the commit gate.
