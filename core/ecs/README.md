@@ -297,7 +297,10 @@ let restored = frames.restore(&mut world, 30)?;
 Restore writes each selected value to the original entity at the current change tick.
 `restored.skipped` counts cells lost to deletion or component removal. On a replay,
 recording a previous frame number replaces that frame and discards its later branch.
-`frames.bytes()` reports the unique retained value and entity arrays.
+`frames.bytes()` reports the unique retained value and entity arrays. A record refills the
+value arrays of the frames it discards, the evicted front and a replaced branch, when no
+retained frame shares them, instead of allocating new ones. `bytes()` does not count these
+spares. The ring and its spares hold at most the arrays of one frame more than a full ring.
 
 For an editor command, call `world.begin_undo()?`, edit through the ordinary component,
 reflection, query or structural APIs, then call `world.end_undo()?`. The return value is
@@ -319,8 +322,9 @@ Sparse indices and toggle bitsets count toward occupied bytes. The estimate excl
 capacity, heap allocations owned by user components and allocator overhead.
 `Schedule::set_profiling(true)` enables per-system timings and command playback timing.
 
-Run `cargo bench -p tessera-ecs --bench history` for simulation rollback on 300,000 rows,
-undo in a 10,000-entity editor scene and profiling on 24 systems.
+Run `cargo bench -p tessera-ecs --bench history` for simulation rollback (a fresh ring and a
+restore on 300,000 rows, steady and resimulated recording on 300,000 and 10,000 rows), undo in
+a 10,000-entity editor scene and profiling on 24 systems.
 
 ## Storage benchmark
 

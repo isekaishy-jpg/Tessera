@@ -1,9 +1,12 @@
-//! Extraction and observer dispatch allocate per operation, not per value.
+//! Extraction and observer dispatch allocate per operation, not per value, and steady rollback
+//! records allocate per table, not per changed column.
 //!
-//! Each case runs twice, the second run handling more values than the first, and counts the
-//! allocations on the test thread. Boxing each value or copying a handler list per notice would
-//! add at least one allocation per extra value; amortized growth of tables and logs adds a few.
-//! The threshold sits between the two.
+//! Each extraction and dispatch case runs twice, the second run handling more values than the
+//! first, and counts the allocations on the test thread. Boxing each value or copying a handler
+//! list per notice would add at least one allocation per extra value; amortized growth of tables
+//! and logs adds a few. The threshold sits between the two. The rollback case changes one or both
+//! tracked columns before each record, and both runs make the same allocations because a changed
+//! column refills a spare buffer.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -164,6 +167,41 @@ fn observed_insert(rows: usize) -> usize {
     made
 }
 
+/// Allocations of eight records of a warm, full rollback ring over two tables, each after
+/// changing one or both tracked components.
+fn steady_records(both: bool) -> usize {
+    let mut w = World::new();
+    let rows = w
+        .spawn_batch((0..N as u32).map(|i| (Weight(i), Mass(i))))
+        .unwrap();
+    for &e in &rows[N / 2..] {
+        w.set_shared(e, Shared(1u8)).unwrap();
+    }
+    let mut history = History::new(4).unwrap();
+    history.track::<Weight>(&mut w).unwrap();
+    history.track::<Mass>(&mut w).unwrap();
+    let mut frame = 0;
+    let mut advance = |w: &mut World, history: &mut History| {
+        for &e in &rows {
+            w.get_mut::<Weight>(e).unwrap().0 += 1;
+            if both {
+                w.get_mut::<Mass>(e).unwrap().0 += 1;
+            }
+        }
+        history.record(w, frame).unwrap();
+        frame += 1;
+    };
+    // Fill the ring and evict a few frames so every changed column has a spare buffer.
+    for _ in 0..8 {
+        advance(&mut w, &mut history);
+    }
+    allocations(|| {
+        for _ in 0..8 {
+            advance(&mut w, &mut history);
+        }
+    })
+}
+
 /// Check each case: (name, allocations with fewer values, with more values, extra values).
 fn assert_per_operation(cases: &[(&str, usize, usize, usize)]) {
     for &(case, fewer, more, values) in cases {
@@ -187,6 +225,11 @@ fn extraction_allocates_per_operation_not_per_value() {
             N,
         ),
     ]);
+}
+
+#[test]
+fn steady_rollback_records_allocate_per_table_not_per_column() {
+    assert_eq!(steady_records(false), steady_records(true));
 }
 
 #[test]

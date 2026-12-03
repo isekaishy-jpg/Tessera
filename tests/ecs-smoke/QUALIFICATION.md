@@ -76,6 +76,33 @@ passed all eight gates. Aggregates in ms:
 In paired runs, the build before the change (`aa487af`) measured native each/list 2.37/2.04 ms
 and interpreter each/list/packed/columns 2.79/2.55/1.67/15.23 ms.
 
+### Rollback recording
+
+`History::record` refills the uniquely owned value arrays of the frames it discards instead of
+allocating new ones. Four gates cover it with two tracked three-axis columns over three tables
+and a ring of eight. A steady record follows a frame that changes one column and evicts the
+front. A resimulated record re-records one of six frames after a restore six frames back. Each
+size records after one untimed ring of steady frames, because the fresh ring's frames share one
+array per column.
+
+The `history` target was qualified with `qualify --targets history` on the unchanged
+`History` and on the change, five complete processes each, no exclusions. Each new limit is
+the second run's aggregate times 1.2, rounded up to three significant digits. Aggregates:
+
+| Workload | Unit | Before | After | Limit |
+| --- | --- | ---: | ---: | ---: |
+| Steady record, 300k | ms | 0.9219 | 0.2396 | 0.288 |
+| Resimulated record, 300k | ms | 1.0488 | 0.2896 | 0.348 |
+| Steady record, 10k | µs | 5.6734 | 3.6906 | 4.43 |
+| Resimulated record, 10k | µs | 63.535 | 4.3604 | 5.24 |
+| Fresh ring capture, 300k | ms | 0.2730 | 0.2627 | 1.5 |
+| Restore, 300k | ms | 0.5647 | 0.5568 | 3.7 |
+
+Restore, frame sharing and `History::bytes()` are unchanged. The history tests restore every
+retained frame of steady, resimulated and single-frame rings, and of a ring whose table grows
+and shrinks while spares are held, and check its values. The steady and single-frame tests also
+check `bytes()` after every record.
+
 ## Sprint 14
 
 Sprint 14 adds the measurement policy above, its file and the `tools/qualify` runner. It also

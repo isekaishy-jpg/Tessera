@@ -11,68 +11,125 @@ use tessera_ecs::{
 #[derive(Clone, Copy, Component, Debug, PartialEq)]
 struct Axes<const N: u8>([f32; 3]);
 
-/// Record the original first eight frames, then exercise the same ring while data change.
-fn rollback() -> bool {
-    const N: usize = 300_000;
+/// Frames retained by every rollback ring.
+const RING: u64 = 8;
 
-    let mut saves = Vec::new();
-    let mut restores = Vec::new();
-    let mut changing = Vec::new();
+/// Frames re-recorded by one resimulation, after restoring the frame before them.
+const RESIM: u64 = 6;
+
+/// The update every simulated frame applies: each position advances by its velocity.
+type Update = QueryState<(&'static mut Axes<0>, &'static Axes<1>)>;
+
+/// Per-world samples of one rollback size, in ms.
+#[derive(Default)]
+struct Samples {
+    /// Mean record of a fresh ring over unchanged data.
+    capture: Vec<f64>,
+    /// One restore of both columns.
+    restore: Vec<f64>,
+    /// Mean record of a full ring, evicting its front, after each simulated frame.
+    steady: Vec<f64>,
+    /// Mean re-record after restoring `RESIM` frames back, truncating the old branch.
+    resim: Vec<f64>,
+}
+
+/// Advance one simulated frame.
+fn step(w: &mut World, update: &mut Update) {
+    update
+        .each_slices(w, |(mut ps, vs)| {
+            for (p, v) in ps.iter_mut().zip(vs) {
+                p.0[0] += v.0[0];
+            }
+        })
+        .unwrap();
+}
+
+/// Check every row of the restored `frame`, whose positions advanced once per frame after the
+/// fresh ring's last frame, `RING - 1`.
+fn verify(w: &World, rows: &[Entity], frame: u64) {
+    let moved = frame as f32 - (RING - 1) as f32;
+    for (i, &e) in rows.iter().enumerate() {
+        assert_eq!(w.get::<Axes<0>>(e).unwrap().0, [i as f32 + moved, 0., 0.]);
+        assert_eq!(w.get::<Axes<1>>(e).unwrap().0, [1., 0., 0.]);
+    }
+}
+
+/// Measure a two-column ring of `RING` over `n` rows in three tables in nine fresh worlds: the
+/// fresh ring, one restore, `cycles * RING` steady records and `cycles` resimulations. The
+/// fresh ring's frames share one buffer per column, so `RING` untimed steady records first
+/// replace them with frames of their own.
+fn measure(n: usize, cycles: u64) -> Samples {
+    let mut samples = Samples::default();
     for _ in 0..9 {
         let mut w = World::new();
         let rows = w
-            .spawn_batch((0..N).map(|i| (Axes::<0>([i as f32, 0., 0.]), Axes::<1>([1., 0., 0.]))))
+            .spawn_batch((0..n).map(|i| (Axes::<0>([i as f32, 0., 0.]), Axes::<1>([1., 0., 0.]))))
             .unwrap();
         for (i, &e) in rows.iter().enumerate() {
             w.set_shared(e, Shared(i % 3)).unwrap();
         }
-        let mut history = History::new(8).unwrap();
+        let mut history = History::new(RING as usize).unwrap();
         history.track::<Axes<0>>(&mut w).unwrap();
         history.track::<Axes<1>>(&mut w).unwrap();
         let begin = Instant::now();
-        for frame in 0..8 {
+        for frame in 0..RING {
             history.record(&w, frame).unwrap();
         }
-        saves.push(ms(begin) / 8.);
-        let mut update = QueryState::<(&mut Axes<0>, &Axes<1>)>::new(&mut w).unwrap();
-        update
-            .each_slices(&mut w, |(mut ps, vs)| {
-                for (p, v) in ps.iter_mut().zip(vs) {
-                    p.0[0] += v.0[0];
-                }
-            })
-            .unwrap();
+        samples.capture.push(ms(begin) / RING as f64);
+        let mut update = Update::new(&mut w).unwrap();
+        step(&mut w, &mut update);
         let begin = Instant::now();
         let restored = history.restore(&mut w, 3).unwrap();
-        restores.push(ms(begin));
-        assert_eq!((restored.written, restored.skipped), (2 * N, 0));
+        samples.restore.push(ms(begin));
+        assert_eq!((restored.written, restored.skipped), (2 * n, 0));
+        let warm = 2 * RING;
+        for frame in RING..warm {
+            step(&mut w, &mut update);
+            history.record(&w, frame).unwrap();
+        }
+        let last = warm + cycles * RING - 1;
         let mut cost = 0.;
-        for frame in 8..16 {
-            update
-                .each_slices(&mut w, |(mut ps, vs)| {
-                    for (p, v) in ps.iter_mut().zip(vs) {
-                        p.0[0] += v.0[0];
-                    }
-                })
-                .unwrap();
+        for frame in warm..=last {
+            step(&mut w, &mut update);
             let begin = Instant::now();
             history.record(&w, frame).unwrap();
             cost += ms(begin);
         }
-        changing.push(cost / 8.);
-        history.restore(&mut w, 10).unwrap();
-        for (i, &e) in rows.iter().enumerate() {
-            assert_eq!(w.get::<Axes<0>>(e).unwrap().0, [i as f32 + 3., 0., 0.]);
-            assert_eq!(w.get::<Axes<1>>(e).unwrap().0, [1., 0., 0.]);
+        samples.steady.push(cost / (cycles * RING) as f64);
+        history.restore(&mut w, last - 3).unwrap();
+        verify(&w, &rows, last - 3);
+        let mut cost = 0.;
+        for _ in 0..cycles {
+            history.restore(&mut w, last - RESIM).unwrap();
+            for frame in last - RESIM + 1..=last {
+                step(&mut w, &mut update);
+                let begin = Instant::now();
+                history.record(&w, frame).unwrap();
+                cost += ms(begin);
+            }
         }
+        samples.resim.push(cost / (cycles * RESIM) as f64);
+        history.restore(&mut w, last).unwrap();
+        verify(&w, &rows, last);
     }
-    changing.sort_by(f64::total_cmp);
-    println!(
-        "moving rollback capture {:.3} ms/frame over eight changed frames",
-        changing[4]
-    );
-    let capture = report("rollback_snapshot_300k", saves, 1.5, "ms");
-    report("rollback_restore_300k", restores, 3.7, "ms") && capture
+    samples
+}
+
+/// Rollback on 300,000 rows (fresh ring, restore, steady and resim records) and steady and resim
+/// records on 10,000 rows.
+fn rollback() -> bool {
+    let large = measure(300_000, 1);
+    let small = measure(10_000, 8);
+    let micros = |samples: Vec<f64>| samples.into_iter().map(|s| s * 1000.).collect();
+    let gates = [
+        report("rollback_snapshot_300k", large.capture, 1.5, "ms"),
+        report("rollback_restore_300k", large.restore, 3.7, "ms"),
+        report("rollback_steady_300k", large.steady, 0.288, "ms"),
+        report("rollback_resim_300k", large.resim, 0.348, "ms"),
+        report("rollback_steady_10k", micros(small.steady), 4.43, "us"),
+        report("rollback_resim_10k", micros(small.resim), 5.24, "us"),
+    ];
+    gates.iter().all(|&passed| passed)
 }
 
 /// An editor row whose snapshots own heap values and a stable runtime handle.

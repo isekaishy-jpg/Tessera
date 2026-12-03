@@ -400,6 +400,154 @@ fn revised_inputs_after_rewind_match_independent_integration() {
     }
 }
 
+/// Positions and speeds of `rows`, in order.
+fn columns(w: &World, rows: &[Entity]) -> Vec<(i32, i32)> {
+    rows.iter()
+        .map(|&e| {
+            (
+                w.get::<Position>(e).unwrap().0,
+                w.get::<Speed>(e).unwrap().0,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn steady_recording_reuses_evicted_buffers_and_restores_every_frame() {
+    let mut w = World::new();
+    let rows = w
+        .spawn_batch((0..6).map(|i| (Position(i), Speed(10 * i))))
+        .unwrap();
+    for &e in &rows[3..] {
+        w.set_shared(e, Shared(1u8)).unwrap();
+    }
+    let mut h = History::new(3).unwrap();
+    h.track::<Position>(&mut w).unwrap();
+    h.track::<Speed>(&mut w).unwrap();
+    // Every frame owns its six positions; all frames share the speeds and the row arrays.
+    let shared = 6 * (size_of::<Speed>() + size_of::<Entity>());
+    let mut saved = Vec::new();
+    for frame in 0..10 {
+        for &e in &rows {
+            w.get_mut::<Position>(e).unwrap().0 += 1;
+        }
+        h.record(&w, frame).unwrap();
+        saved.push(columns(&w, &rows));
+        let retained = (frame as usize + 1).min(3);
+        assert_eq!(h.bytes(), retained * 6 * size_of::<Position>() + shared);
+    }
+    // A restore writes through the families and changes their revisions, so restores follow the
+    // last record.
+    for frame in 7..10 {
+        let report = h.restore(&mut w, frame).unwrap();
+        assert_eq!((report.written, report.skipped), (12, 0));
+        assert_eq!(columns(&w, &rows), saved[frame as usize], "frame {frame}");
+    }
+}
+
+#[test]
+fn resim_truncation_keeps_shared_columns_of_retained_frames() {
+    let mut w = World::new();
+    let rows = w
+        .spawn_batch((0..4).map(|i| (Position(i), Speed(i))))
+        .unwrap();
+    let mut h = History::new(8).unwrap();
+    h.track::<Position>(&mut w).unwrap();
+    h.track::<Speed>(&mut w).unwrap();
+    let mut saved = vec![Vec::new(); 7];
+    // Frames 1 to 4 share one speed column.
+    for frame in 1..=4 {
+        for &e in &rows {
+            w.get_mut::<Position>(e).unwrap().0 += 1;
+        }
+        h.record(&w, frame).unwrap();
+        saved[frame as usize] = columns(&w, &rows);
+    }
+    h.restore(&mut w, 2).unwrap();
+    for frame in 3..=6 {
+        for &e in &rows {
+            w.get_mut::<Speed>(e).unwrap().0 -= 5;
+        }
+        h.record(&w, frame).unwrap();
+        saved[frame as usize] = columns(&w, &rows);
+    }
+    for frame in 1..=6 {
+        h.restore(&mut w, frame).unwrap();
+        assert_eq!(columns(&w, &rows), saved[frame as usize], "frame {frame}");
+    }
+}
+
+#[test]
+fn capacity_one_history_recycles_after_the_push() {
+    let mut w = World::new();
+    let rows = w
+        .spawn_batch((0..3).map(|i| (Position(i), Speed(i))))
+        .unwrap();
+    let mut h = History::new(1).unwrap();
+    h.track::<Position>(&mut w).unwrap();
+    h.track::<Speed>(&mut w).unwrap();
+    h.record(&w, 0).unwrap();
+    let one_frame = h.bytes();
+    // Each new frame shares the unchanged speeds with the front it evicts.
+    for frame in 1..6 {
+        for &e in &rows {
+            w.get_mut::<Position>(e).unwrap().0 += 2;
+        }
+        h.record(&w, frame).unwrap();
+        assert_eq!(h.bytes(), one_frame);
+    }
+    let recorded = columns(&w, &rows);
+    for &e in &rows {
+        w.get_mut::<Position>(e).unwrap().0 = -1;
+    }
+    let report = h.restore(&mut w, 5).unwrap();
+    assert_eq!((report.written, report.skipped), (6, 0));
+    assert_eq!(columns(&w, &rows), recorded);
+}
+
+#[test]
+fn recording_across_row_count_changes_restores_every_retained_frame() {
+    let mut w = World::new();
+    let mut rows = w
+        .spawn_batch((0..4).map(|i| (Position(i), Speed(i))))
+        .unwrap();
+    let mut h = History::new(3).unwrap();
+    h.track::<Position>(&mut w).unwrap();
+    h.track::<Speed>(&mut w).unwrap();
+    let mut saved = Vec::new();
+    // Frame 4 grows the table while spares of four rows are held; frame 8 shrinks it back.
+    for frame in 0..10 {
+        if frame == 4 {
+            rows.push(w.spawn((Position(40), Speed(40))).unwrap());
+        }
+        if frame == 8 {
+            assert!(w.despawn(rows.remove(0)));
+        }
+        for &e in &rows {
+            w.get_mut::<Position>(e).unwrap().0 += 1;
+            w.get_mut::<Speed>(e).unwrap().0 -= 1;
+        }
+        h.record(&w, frame).unwrap();
+        saved.push((rows.clone(), columns(&w, &rows)));
+    }
+    // Frame 7 predates the despawn, so it restores row by row and skips the retired row.
+    for frame in 7..10 {
+        let (owners, values) = &saved[frame as usize];
+        let report = h.restore(&mut w, frame).unwrap();
+        let skipped = if frame == 7 { 2 } else { 0 };
+        assert_eq!(
+            (report.written, report.skipped),
+            (8, skipped),
+            "frame {frame}"
+        );
+        for (&e, &value) in owners.iter().zip(values) {
+            if w.contains(e) {
+                assert_eq!(columns(&w, &[e]), [value], "frame {frame}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_later_parent_or_uid_collision_keeps_the_entire_undo_available() {
     let mut w = World::new();

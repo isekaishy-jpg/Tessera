@@ -99,6 +99,10 @@ bench = "history"
 gates = [
     "rollback_snapshot_300k",
     "rollback_restore_300k",
+    "rollback_steady_300k",
+    "rollback_resim_300k",
+    "rollback_steady_10k",
+    "rollback_resim_10k",
     "editor_undo_100",
     "schedule_profile_overhead",
 ]

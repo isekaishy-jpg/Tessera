@@ -3,7 +3,7 @@
 use super::World;
 use crate::table::Location;
 use crate::{Component, Entity, Storage, WorldId};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
@@ -37,6 +37,12 @@ trait Saved: Send + Sync {
     /// Restore a value whose original owner may now be in a different table.
     fn one(&self, world: &mut World, key: usize, old: usize, at: Location) -> bool;
 
+    /// Overwrite these values with the live column of `table`, which has the same row count.
+    fn refill(&mut self, world: &World, key: usize, table: usize);
+
+    /// Number of captured rows.
+    fn rows(&self) -> usize;
+
     /// Inline payload size of this captured allocation.
     fn bytes(&self) -> usize;
 }
@@ -59,6 +65,14 @@ impl<T: Component + Copy> Saved for Vec<T> {
         };
         *value = self[old];
         true
+    }
+
+    fn refill(&mut self, world: &World, key: usize, table: usize) {
+        self.copy_from_slice(&world.tables.values.typed::<T>(key).unwrap()[table]);
+    }
+
+    fn rows(&self) -> usize {
+        self.len()
     }
 
     fn bytes(&self) -> usize {
@@ -106,6 +120,69 @@ struct Frame {
     groups: Vec<Group>,
 }
 
+/// Uniquely owned value buffers of dropped frames, held to receive later captures in place.
+/// No frame reads them, so which one is refilled or released never affects a result.
+#[derive(Default)]
+struct Spares {
+    /// Buffers by component key and row count. Emptied stacks keep their capacity.
+    buffers: FxHashMap<(usize, usize), Vec<Arc<dyn Saved>>>,
+    /// Buffers held across all stacks.
+    held: usize,
+}
+
+impl Spares {
+    /// Keep each buffer of a dropped frame that no retained frame shares.
+    fn recycle(&mut self, frame: Frame) {
+        for group in frame.groups {
+            for mut cell in group.cells {
+                if Arc::get_mut(&mut cell.values).is_some() {
+                    let rows = cell.values.rows();
+                    self.buffers
+                        .entry((cell.key, rows))
+                        .or_default()
+                        .push(cell.values);
+                    self.held += 1;
+                }
+            }
+        }
+    }
+
+    /// The live column of `table`: a refilled spare of the same component and row count, or a
+    /// fresh capture after one held spare is released, so a capture never adds to what is held.
+    fn capture(&mut self, world: &World, track: &Track, table: usize) -> Arc<dyn Saved> {
+        let rows = world.tables.list[table].entities.len();
+        if let Some(mut values) = self.buffers.get_mut(&(track.key, rows)).and_then(Vec::pop) {
+            self.held -= 1;
+            Arc::get_mut(&mut values)
+                .expect("a spare is uniquely owned")
+                .refill(world, track.key, table);
+            return values;
+        }
+        if self.held > 0
+            && let Some(stack) = self.buffers.values_mut().find(|s| !s.is_empty())
+        {
+            stack.pop();
+            self.held -= 1;
+        }
+        (track.capture)(world, track.key, table)
+    }
+
+    /// Release buffers beyond `limit`, and emptied stacks once they outnumber twice the limit.
+    fn trim(&mut self, limit: usize) {
+        for stack in self.buffers.values_mut() {
+            if self.held <= limit {
+                break;
+            }
+            let released = (self.held - limit).min(stack.len());
+            stack.truncate(stack.len() - released);
+            self.held -= released;
+        }
+        if self.buffers.len() > 2 * limit {
+            self.buffers.retain(|_, stack| !stack.is_empty());
+        }
+    }
+}
+
 /// Fixed-capacity history of selected plain dense components in one world.
 pub struct History {
     /// Maximum number of simulation frames retained.
@@ -116,6 +193,8 @@ pub struct History {
     tracks: Vec<Track>,
     /// Ascending simulation frames.
     frames: VecDeque<Frame>,
+    /// Buffers of dropped frames awaiting refill.
+    spare: Spares,
 }
 
 impl History {
@@ -129,6 +208,7 @@ impl History {
             world: None,
             tracks: Vec::new(),
             frames: VecDeque::new(),
+            spare: Spares::default(),
         })
     }
 
@@ -160,16 +240,27 @@ impl History {
     }
 
     /// Record a frame. Recording at an earlier number replaces that frame and its successors.
+    /// Buffers of discarded frames that no retained frame shares receive later captures.
     pub fn record(&mut self, world: &World, number: u64) -> Result<(), HistoryError> {
         if self.world != Some(world.id) {
             return Err(HistoryError("history has no selection for this world"));
         }
         let keep = self.frames.partition_point(|f| f.number < number);
-        let previous = keep
-            .checked_sub(1)
-            .and_then(|i| self.frames.get(i))
+        for frame in self.frames.split_off(keep) {
+            self.spare.recycle(frame);
+        }
+        // A full ring evicts its front before capture, unless the front is the frame the new
+        // one shares from, which only a ring of one has.
+        if self.frames.len() == self.capacity && self.capacity > 1 {
+            let front = self.frames.pop_front().expect("a full ring has a front");
+            self.spare.recycle(front);
+        }
+        let previous = self
+            .frames
+            .back()
             .filter(|f| f.epoch == world.table_revision);
         let mut groups = Vec::new();
+        let mut frame_cells = 0;
         for (i, table) in world.tables.list.iter().enumerate() {
             if table.entities.is_empty() {
                 continue;
@@ -191,7 +282,7 @@ impl History {
                 let values = old
                     .and_then(|g| g.cells.get(cells.len()))
                     .filter(|c| c.key == t.key && c.revision == revision)
-                    .map_or_else(|| (t.capture)(world, t.key, i), |c| c.values.clone());
+                    .map_or_else(|| self.spare.capture(world, t, i), |c| c.values.clone());
                 cells.push(Cells {
                     key: t.key,
                     revision,
@@ -199,6 +290,7 @@ impl History {
                 });
             }
             if !cells.is_empty() {
+                frame_cells += cells.len();
                 let owners = old.map_or_else(
                     || Arc::from(table.entities.as_slice()),
                     |g| g.owners.clone(),
@@ -211,15 +303,21 @@ impl History {
                 });
             }
         }
-        self.frames.truncate(keep);
-        if self.frames.len() == self.capacity {
-            self.frames.pop_front();
-        }
+        // A ring of one evicts the frame just shared from, so its shared columns are skipped.
+        let evicted = (self.frames.len() == self.capacity)
+            .then(|| self.frames.pop_front())
+            .flatten();
         self.frames.push_back(Frame {
             number,
             epoch: world.table_revision,
             groups,
         });
+        if let Some(front) = evicted {
+            self.spare.recycle(front);
+        }
+        // At rest the ring and the pool hold at most the cells of a full ring and one more frame.
+        self.spare
+            .trim((self.capacity + 1 - self.frames.len()) * frame_cells);
         Ok(())
     }
 
