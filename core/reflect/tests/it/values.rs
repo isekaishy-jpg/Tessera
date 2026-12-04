@@ -3,7 +3,7 @@
 
 use super::codec::{NoContext, entity};
 use std::any::type_name;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tessera_math::{DVec3, Quat, Vec3, WorldTransform};
 use tessera_reflect::{
@@ -294,12 +294,27 @@ fn members_and_map_keys_given_twice_are_invalid() {
         build::<Scene>(&twice).unwrap_err(),
         DynError::Invalid { path, .. } if path == "flag"
     ));
-    let key = || DynValue::String("k".to_owned());
-    let map = DynValue::Map(vec![(key(), DynValue::U32(1)), (key(), DynValue::U32(2))]);
-    assert!(matches!(
-        build::<BTreeMap<String, u32>>(&map).unwrap_err(),
-        DynError::Invalid { .. }
-    ));
+    let twice = |key: DynValue| {
+        DynValue::Map(vec![
+            (key.clone(), DynValue::U32(1)),
+            (key, DynValue::U32(2)),
+        ])
+    };
+    let given_twice = |path: &str| DynError::Invalid {
+        path: path.to_owned(),
+        message: "map key given twice".to_owned(),
+    };
+    let text = twice(DynValue::String("k".to_owned()));
+    assert_eq!(
+        build::<BTreeMap<String, u32>>(&text).unwrap_err(),
+        given_twice("[\"k\"]")
+    );
+    let owner = twice(DynValue::Entity(entity(3)));
+    assert_eq!(
+        build::<HashMap<Entity, u32>>(&owner).unwrap_err(),
+        given_twice("[entity(3,0)]"),
+        "one entity is one key wherever it appears"
+    );
 }
 
 #[test]
@@ -410,6 +425,41 @@ fn at_mut_selects_the_part_a_path_names() {
     for absent in ["parts[2].id", "table[\"z\"]", "order.Follow.0"] {
         assert!(value.at_mut(&path(absent)).is_none(), "{absent}");
     }
+}
+
+#[test]
+fn at_mut_finds_members_of_a_hand_built_value_by_name() {
+    let schema = Arc::new(Schema::of::<Scene>());
+    let path = |text| FieldPath::new(Arc::clone(&schema), text).unwrap();
+    let speed = ("speed".to_owned(), DynValue::F32(1.0));
+    let mut built = record(&[
+        ("small", DynValue::I32(1)),
+        ("name", DynValue::String("x".to_owned())),
+        ("order", DynValue::Enum("Move".to_owned(), vec![speed])),
+    ]);
+    assert_eq!(
+        built.at_mut(&path("name")),
+        Some(&mut DynValue::String("x".to_owned()))
+    );
+    assert_eq!(built.at_mut(&path("small")), Some(&mut DynValue::I32(1)));
+    assert_eq!(
+        built.at_mut(&path("order.Move.speed")),
+        Some(&mut DynValue::F32(1.0))
+    );
+    for absent in ["flag", "order.Move.to"] {
+        assert!(
+            built.at_mut(&path(absent)).is_none(),
+            "{absent} is left out"
+        );
+    }
+    let counts = Arc::new(Schema::of::<BTreeMap<u32, u32>>());
+    let three = FieldPath::new(counts, "[3]").unwrap();
+    let mut map = DynValue::Map(vec![(DynValue::Number(3.0), DynValue::U32(7))]);
+    assert_eq!(
+        map.at_mut(&three),
+        Some(&mut DynValue::U32(7)),
+        "a number key selects as the integer key build reads"
+    );
 }
 
 #[test]

@@ -1,20 +1,19 @@
 //! Ordered record declarations and initialization before publication to a live world.
 
-use crate::values::{axes, number, signed32, unsigned32, unsigned64};
+use crate::Scene;
+use crate::values::convert;
 use tessera_ecs::{ComponentId, Storage, World};
 use tessera_luau::mlua::{Table, Value};
 use tessera_luau::{Error, Result};
-use tessera_reflect::{RuntimeField, RuntimeSchema, RuntimeType};
+use tessera_reflect::{DynValue, Kind, RuntimeField, RuntimeSchema, RuntimeType};
 
 /// Longest record or field name, in bytes, and the most members one record declares.
 const MAX_DECLARED: usize = 256;
 
-/// World-qualified runtime descriptor and its validated script-visible declaration.
+/// A script-declared runtime record of the scene's world.
 pub(super) struct Record {
     /// Destination descriptor.
     pub(super) id: ComponentId,
-    /// Byte positions and scalar types for initialization.
-    schema: RuntimeSchema,
 }
 
 impl Record {
@@ -72,53 +71,42 @@ impl Record {
             root: RuntimeType::Struct(fields),
         };
         let id = world
-            .reflect_dynamic_in(name, schema.clone(), storage)
+            .reflect_dynamic_in(name, schema, storage)
             .map_err(Error::external)?;
-        Ok(Self { id, schema })
+        Ok(Self { id })
     }
 
-    /// Assemble and check named initial values before attaching or replacing the component.
-    pub(super) fn bytes(&self, initial: Option<Table>) -> Result<Vec<u8>> {
-        let mut bytes = vec![0; self.schema.size];
+    /// The record value of named initial values, each converted by its member's kind as a field
+    /// write converts it. Members the table leaves out take zero bytes when the value is inserted.
+    pub(super) fn initial(
+        &self,
+        world: &World,
+        scene: &Scene,
+        initial: Option<Table>,
+    ) -> Result<DynValue> {
+        let mut members = Vec::new();
         let Some(table) = initial else {
-            return Ok(bytes);
+            return Ok(DynValue::Struct(members));
         };
-        let RuntimeType::Struct(fields) = &self.schema.root else {
-            unreachable!()
+        let schema = world
+            .schema(self.id)
+            .ok_or_else(|| Error::runtime("record of another world"))?;
+        let Kind::Struct(fields) = &schema.nodes[0] else {
+            unreachable!("a declared record is a struct")
         };
         for pair in table.pairs::<Value, Value>() {
             let (name, value) = pair?;
             let Value::String(name) = name else {
                 return Err(Error::runtime("initializer field name must be a string"));
             };
-            let name = name.to_str()?;
+            let name = name.to_str()?.to_owned();
             let field = fields
                 .iter()
-                .find(|f| f.name == name.as_ref())
+                .find(|f| f.name == name)
                 .ok_or_else(|| Error::runtime("unknown initializer field"))?;
-            let out = &mut bytes[field.offset..];
-            match (&field.kind, value) {
-                (RuntimeType::Bool, Value::Boolean(v)) => out[0] = u8::from(v),
-                (RuntimeType::U32, v) => out[..4].copy_from_slice(&unsigned32(&v)?.to_le_bytes()),
-                (RuntimeType::I32, v) => out[..4].copy_from_slice(&signed32(&v)?.to_le_bytes()),
-                (RuntimeType::U64, v) => out[..8].copy_from_slice(&unsigned64(&v)?.to_le_bytes()),
-                (RuntimeType::F32, v) => {
-                    out[..4].copy_from_slice(&(number(&v)? as f32).to_le_bytes())
-                }
-                (RuntimeType::F64, v) => out[..8].copy_from_slice(&number(&v)?.to_le_bytes()),
-                (RuntimeType::Vec3, Value::Vector(v)) => {
-                    for (i, n) in [v.x(), v.y(), v.z()].into_iter().enumerate() {
-                        out[i * 4..i * 4 + 4].copy_from_slice(&n.to_le_bytes());
-                    }
-                }
-                (RuntimeType::Quat, Value::Table(v)) => {
-                    for (i, n) in axes(&v)?.into_iter().enumerate() {
-                        out[i * 4..i * 4 + 4].copy_from_slice(&n.to_le_bytes());
-                    }
-                }
-                _ => return Err(Error::runtime("incompatible initializer")),
-            }
+            let value = convert(&schema.nodes[field.node], scene, value)?;
+            members.push((name, value));
         }
-        Ok(bytes)
+        Ok(DynValue::Struct(members))
     }
 }

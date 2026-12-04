@@ -38,7 +38,7 @@ trait Pending: Any {
 
 impl<T: Component> Pending for Option<T> {
     fn append(&mut self, world: &mut World, entity: Entity, table: u32, id: usize) {
-        world.push_value(entity, table, id, self.take().unwrap());
+        world.push_typed(entity, table, id, self.take().unwrap());
     }
 
     fn dense(&self) -> bool {

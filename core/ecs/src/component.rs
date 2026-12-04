@@ -1,6 +1,6 @@
 //! Component storage policies and errors from structural changes.
 
-use crate::reflect::{self, RegisterComponent};
+use crate::reflect::{self, DynError, RegisterComponent};
 use crate::{ComponentId, Entity, ReflectError, RegistryError, Uid};
 use smallvec::SmallVec;
 use std::fmt;
@@ -85,7 +85,8 @@ pub enum StorageError {
     InvalidToggle(&'static str),
     /// A bundle contains the same component twice.
     DuplicateComponent(ComponentId),
-    /// The component ID is foreign or incompatible with the requested runtime operation.
+    /// The component ID is foreign, or its storage or registration does not support the
+    /// requested operation.
     InvalidComponent(ComponentId),
     /// Runtime data must exactly fill the registered byte layout.
     InvalidSize {
@@ -94,6 +95,10 @@ pub enum StorageError {
         /// Supplied size in bytes.
         actual: usize,
     },
+    /// The live entity does not hold the component an update needs.
+    MissingComponent(Entity, ComponentId),
+    /// A value does not build for its component, or a selected part of it is absent.
+    Value(DynError),
 }
 
 impl fmt::Display for StorageError {
@@ -116,10 +121,17 @@ impl fmt::Display for StorageError {
                 write!(f, "toggle {name} must be zero-sized without drop glue")
             }
             Self::DuplicateComponent(id) => write!(f, "duplicate component {id:?}"),
-            Self::InvalidComponent(id) => write!(f, "invalid runtime component {id:?}"),
+            Self::InvalidComponent(id) => {
+                write!(
+                    f,
+                    "component {id:?} is foreign or does not support this operation"
+                )
+            }
             Self::InvalidSize { expected, actual } => {
                 write!(f, "component expects {expected} bytes, received {actual}")
             }
+            Self::MissingComponent(e, id) => write!(f, "entity {e:?} has no component {id:?}"),
+            Self::Value(err) => err.fmt(f),
         }
     }
 }

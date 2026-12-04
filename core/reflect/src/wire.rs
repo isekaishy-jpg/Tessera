@@ -238,7 +238,7 @@ pub struct Encoder<'a> {
 }
 
 impl<'a> Encoder<'a> {
-    /// Append encoded values to `bytes`, writing each entity as the nonzero number `ids` gives it.
+    /// Append encoded values to `bytes`, writing each entity as the number `ids` gives it.
     pub fn new(bytes: &'a mut Vec<u8>, ids: &'a dyn Fn(Entity) -> Option<u64>) -> Self {
         Self {
             bytes,

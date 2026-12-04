@@ -1,6 +1,6 @@
 //! Compile field names once. Each lookup still checks current collection bounds and variants.
 
-use super::{DynError, Kind, MAX_DEPTH, Result, Schema, Value, error};
+use super::{DynError, Entity, Kind, MAX_DEPTH, Result, Schema, Value, error};
 use std::any::Any;
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -34,9 +34,26 @@ pub enum MapKey {
     Bool(bool),
     /// Name of a payload-free enum variant.
     Variant(String),
+    /// A local entity handle. No path text parses to it; a path reaches it only by
+    /// [`FieldPath::key`].
+    Entity(Entity),
 }
 
 impl MapKey {
+    /// The key a map-key leaf holds; `None` for a leaf of a kind no map key has.
+    pub(crate) fn of(leaf: Value<'_>) -> Option<Self> {
+        Some(match leaf {
+            Value::String(v) => Self::String(v.to_owned()),
+            Value::U32(v) => Self::U32(v),
+            Value::I32(v) => Self::I32(v),
+            Value::U64(v) => Self::U64(v),
+            Value::Bool(v) => Self::Bool(v),
+            Value::Enum(v) => Self::Variant(v.to_owned()),
+            Value::Entity(v) => Self::Entity(v),
+            _ => return None,
+        })
+    }
+
     /// Parse numeric and named keys once at handle creation.
     fn parse(text: String, kind: &Kind) -> Result<Self> {
         let invalid = || error("incompatible map key");
@@ -61,6 +78,7 @@ impl MapKey {
             Self::I32(v) => v,
             Self::U64(v) => v,
             Self::Bool(v) => v,
+            Self::Entity(v) => v,
             Self::Variant(_) => return None,
         };
         key.downcast_ref()
@@ -76,17 +94,19 @@ impl MapKey {
             Self::U64(v) => Value::U64(*v),
             Self::Bool(v) => Value::Bool(*v),
             Self::Variant(v) => Value::Enum(v),
+            Self::Entity(v) => Value::Entity(*v),
         }
     }
 
     /// Whether the key fits a map whose key schema is `kind`.
-    fn fits(&self, kind: &Kind) -> bool {
+    pub(crate) fn fits(&self, kind: &Kind) -> bool {
         match (self, kind) {
             (Self::String(_), Kind::String)
             | (Self::U32(_), Kind::U32)
             | (Self::I32(_), Kind::I32)
             | (Self::U64(_), Kind::U64)
-            | (Self::Bool(_), Kind::Bool) => true,
+            | (Self::Bool(_), Kind::Bool)
+            | (Self::Entity(_), Kind::Entity) => true,
             (Self::Variant(name), Kind::Enum(variants)) => variants
                 .iter()
                 .any(|v| v.name == *name && v.fields.is_empty()),
@@ -95,7 +115,8 @@ impl MapKey {
     }
 
     /// Append the key's canonical text: JSON strings for string keys, numbers and booleans bare,
-    /// variant names bare unless they would not parse back that way.
+    /// variant names bare unless they would not parse back that way, and an entity as
+    /// `entity(index,generation)`, which no path parses.
     pub(crate) fn render(&self, text: &mut String) {
         text.push('[');
         match self {
@@ -108,6 +129,7 @@ impl MapKey {
                 push_json(text, v);
             }
             Self::Variant(v) => text.push_str(v),
+            Self::Entity(v) => _ = write!(text, "entity({},{})", v.index(), v.generation()),
         }
         text.push(']');
     }

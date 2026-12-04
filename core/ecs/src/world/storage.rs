@@ -82,6 +82,9 @@ impl World {
     pub(super) fn prepare<T: Component>(&mut self) -> Result<usize, StorageError> {
         Self::validate_storage::<T>()?;
         let id = self.register::<T>().index as usize;
+        if T::MANAGED {
+            self.registry.set_managed(id);
+        }
         if let Some(registration) = T::REFLECT
             && !self.reflection.components.contains_key(&id)
         {
@@ -120,7 +123,7 @@ impl World {
         if T::MANAGED {
             return Err(StorageError::ManagedComponent(type_name::<T>()));
         }
-        let (id, previous) = self.insert_value(entity, value)?;
+        let (id, previous) = self.insert_typed(entity, value)?;
         if !self.hooks.is_empty()
             && let Some(old) = &previous
             && let Some(hook) = self.hooks.get(&id)
@@ -136,7 +139,7 @@ impl World {
 
     /// Install the new value before any replacement callback can unwind.
     #[inline]
-    pub(super) fn insert_value<T: Component>(
+    pub(super) fn insert_typed<T: Component>(
         &mut self,
         entity: Entity,
         value: T,
@@ -259,14 +262,23 @@ impl World {
 
     /// Detach a value before publishing removal to callbacks or derived indices.
     pub(super) fn take_value<T: Component>(&mut self, entity: Entity) -> Option<(usize, T)> {
-        let from = self.live(entity)?.location;
         let id = self.registry.find::<T>()?.index as usize;
-        if T::STORAGE != Storage::Dense {
-            if self.editing() && self.auxiliary.get(&id)?.row(entity).is_some() {
+        Some((id, self.take_stored::<T>(entity, id)?))
+    }
+
+    /// Detach the value of descriptor `id`, stored as `T`, from its auxiliary store or its
+    /// dense column. The undo journal captures the row before it changes.
+    fn take_stored<T: Clone + Send + Sync + 'static>(
+        &mut self,
+        entity: Entity,
+        id: usize,
+    ) -> Option<T> {
+        let from = self.live(entity)?.location;
+        if let Some(store) = self.auxiliary.get(&id) {
+            if self.editing() && store.row(entity).is_some() {
                 self.touch(entity);
             }
-            let value = self.auxiliary.get_mut(&id)?.remove::<T>(entity)?;
-            return Some((id, value));
+            return self.auxiliary.get_mut(&id)?.remove::<T>(entity);
         }
         self.tables.list[from.table as usize].position(id)?;
         self.touch(entity);
@@ -274,7 +286,17 @@ impl World {
         let (at, swapped, value) = self.tables.take::<T>(entity, from, to, self.change_tick);
         self.repair(swapped, from);
         self.repair(Some(entity), at);
-        Some((id, value))
+        Some(value)
+    }
+
+    /// Remove the runtime record of descriptor `id` and publish the removal as `remove` does.
+    /// `false` when the entity is not live or holds no such record.
+    pub(super) fn remove_record(&mut self, entity: Entity, id: usize) -> bool {
+        let Some(value) = self.take_stored::<Box<[u8]>>(entity, id) else {
+            return false;
+        };
+        self.note_removal(id, entity, &value);
+        true
     }
 
     /// Start recording future additions of this component in this world.

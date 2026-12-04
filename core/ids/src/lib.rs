@@ -8,8 +8,8 @@
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// World tag shared by runtime entity and component handles.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// World tag shared by runtime entity and component handles. Tags order by issue.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WorldId(NonZeroU32);
 
 impl WorldId {

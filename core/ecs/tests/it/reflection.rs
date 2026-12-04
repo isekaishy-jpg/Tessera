@@ -10,8 +10,20 @@ use tessera_ecs::{
 #[path = "reflection/annotations.rs"]
 mod annotations;
 
+#[path = "reflection/by_id.rs"]
+mod by_id;
+
+#[path = "reflection/collections.rs"]
+mod collections;
+
 #[path = "reflection/contracts.rs"]
 mod contracts;
+
+#[path = "reflection/events.rs"]
+mod events;
+
+#[path = "reflection/resources.rs"]
+mod resources;
 
 #[path = "reflection/runtime_storage.rs"]
 mod runtime_storage;

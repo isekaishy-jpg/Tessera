@@ -1,7 +1,7 @@
 //! Concrete values remain typed from decoding through final-world publication.
 
 use super::{Codec, DENSE_TAG, Pending, RESOURCE_TAG, ResourceMap, SPARSE_TAG, TOGGLE_TAG};
-use crate::reflect::{Decoder, Encoder, Planned, Result, VariantAliases, error};
+use crate::reflect::{Decoder, Encoder, References, Result, VariantAliases, error};
 use crate::{Component, Entity, Reflect, Schema, Storage, Uid, World};
 use std::any::{Any, TypeId};
 use std::sync::Arc;
@@ -41,7 +41,7 @@ impl<T: Component> Pending for Column<T> {
     ) -> Option<Box<dyn Any + Send + Sync>> {
         let id = w.registry.find::<T>().unwrap().index as usize;
         for (i, value) in self.0 {
-            w.push_value(entities[i], shapes[i], id, value);
+            w.push_typed(entities[i], shapes[i], id, value);
         }
         None
     }
@@ -121,14 +121,12 @@ impl<T: Reflect> Pending for Singleton<T> {
     }
 }
 
-/// Bind a singleton using the same logical value schema as a component.
-pub(super) fn resource<T: Reflect>() -> Codec {
-    let Planned {
-        schema,
-        references: refs,
-        aliases,
-        ..
-    } = Schema::planned::<T>();
+/// Bind a singleton with its reflected schema, variant aliases and reference plan.
+pub(super) fn resource<T: Reflect>(
+    schema: Arc<Schema>,
+    aliases: VariantAliases,
+    refs: Arc<References>,
+) -> Codec {
     let resource_map = refs.contains::<T>().then(|| -> ResourceMap {
         Arc::new(move |v, map| v.downcast_mut::<T>().unwrap().remap_with(&refs.bind(map)))
     });
@@ -136,7 +134,7 @@ pub(super) fn resource<T: Reflect>() -> Codec {
         resource_map,
         ty: TypeId::of::<T>(),
         tag: RESOURCE_TAG,
-        schema: Arc::new(schema),
+        schema,
         aliases,
         save: |w, _, out| match w.resource::<T>() {
             Some(value) => {

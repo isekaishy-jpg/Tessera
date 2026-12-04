@@ -30,9 +30,16 @@ pub struct ComponentInfo {
     layout: Layout,
     /// Rust type, if this descriptor was registered by type.
     rust_type: Option<TypeId>,
+    /// Only the owning world API changes values of this component (`Component::MANAGED`).
+    managed: bool,
 }
 
 impl ComponentInfo {
+    /// Whether only the owning world API changes values of this component.
+    pub(crate) fn managed(&self) -> bool {
+        self.managed
+    }
+
     /// Full diagnostic Rust type name or explicit runtime name.
     pub fn name(&self) -> &str {
         &self.name
@@ -114,10 +121,13 @@ impl Registry {
         Ok(())
     }
 
-    /// Resolve or register a prevalidated descriptor from another world.
+    /// Resolve or register a prevalidated descriptor from another world, carrying its managed
+    /// flag onto an existing entry as well as a new one.
     pub(crate) fn import(&mut self, info: &ComponentInfo) -> usize {
         if let Some(ty) = info.rust_type {
             if let Some(&id) = self.typed.get(&ty) {
+                let entry = &mut self.entries[id.index as usize];
+                entry.managed |= info.managed;
                 return id.index as usize;
             }
             let id = self.push(info.clone());
@@ -172,9 +182,15 @@ impl Registry {
             name: type_name::<T>().into(),
             layout: Layout::new::<T>(),
             rust_type: Some(key),
+            managed: false,
         });
         self.index_type(key, id);
         id
+    }
+
+    /// Record that only the owning world API changes values of the component at `index`.
+    pub(crate) fn set_managed(&mut self, index: usize) {
+        self.entries[index].managed = true;
     }
 
     /// Register opaque runtime data. A repeated name must have the same layout.
@@ -198,6 +214,7 @@ impl Registry {
             name: Arc::clone(&name),
             layout,
             rust_type: None,
+            managed: false,
         });
         self.dynamic.insert(name, id);
         Ok(id)

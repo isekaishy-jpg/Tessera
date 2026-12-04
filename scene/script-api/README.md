@@ -45,7 +45,8 @@ Integer assignments check range and reject fractions.
 
 ## Declare a component
 
-Initializer keys for `api.add` must be strings matching the declared field names.
+Initializer keys for `api.add` must be strings matching the declared field names. Initializer
+values convert as `api.set` converts field values.
 
 ```luau
 local shield = api.component("Shield", {{"hp", "u32"}, {"active", "bool"}}, "sparse")

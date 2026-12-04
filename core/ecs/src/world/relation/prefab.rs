@@ -196,7 +196,7 @@ impl World {
             uid: self.uid(parent).expect("live parent"),
             marker: PhantomData,
         };
-        self.push_value(e, table, child, edge);
+        self.push_typed(e, table, child, edge);
         self.adopt_instance(e, table, id, uid, batch);
         e
     }
@@ -207,7 +207,7 @@ impl World {
             uid,
             marker: PhantomData,
         };
-        self.push_value(e, table, id, edge);
+        self.push_typed(e, table, id, edge);
         self.observers.stage(batch, id, On::Add, e);
     }
 

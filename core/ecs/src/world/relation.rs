@@ -492,7 +492,7 @@ impl World {
                 uid: self.uid(target).unwrap(),
                 marker: PhantomData,
             };
-            self.push_value(source, table, id, value);
+            self.push_typed(source, table, id, value);
             self.index_spawned::<R>(k, source, target, notices);
         }
     }
@@ -519,7 +519,7 @@ impl World {
                 uid: self.uid(target).unwrap(),
                 marker: PhantomData,
             };
-            let (id, old) = self.insert_value(source, value).expect("validated source");
+            let (id, old) = self.insert_typed(source, value).expect("validated source");
             changes.note(
                 self,
                 id,
@@ -532,7 +532,7 @@ impl World {
                 values: Buffer::from_slice(&[target]),
                 marker: PhantomData,
             };
-            let (id, old) = self.insert_value(source, values).expect("validated source");
+            let (id, old) = self.insert_typed(source, values).expect("validated source");
             changes.note(self, id, On::Add, source, old);
         }
         if self.graph.kinds[k].ops.prefab {

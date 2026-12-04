@@ -286,8 +286,8 @@ impl Auxiliary {
         }
     }
 
-    /// Take a known Rust type without boxing its payload.
-    pub(crate) fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+    /// Take a value of its stored type, a Rust component or a runtime record, without boxing it.
+    pub(crate) fn remove<T: Clone + Send + Sync + 'static>(&mut self, entity: Entity) -> Option<T> {
         let row = self.row(entity)?;
         match self {
             Self::Sparse(s) => {

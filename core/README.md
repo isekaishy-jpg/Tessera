@@ -25,7 +25,8 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
   - [`ecs`](ecs/README.md) (`tessera-ecs`): entities, resources, component storage, change
     tracking and world transfers. It runs typed systems, deferred commands and frame events,
     and owns relationship indices, named hierarchies, prefab inheritance, component reflection
-    with its catalogue of schemas and annotations, and world files. It streams scene sections,
+    with its catalogue of schemas and annotations, value operations by component id, reflected
+    resources and event channels, and world files. It streams scene sections,
     records simulation frames, supports entity-level editor undo and reports storage usage.
     [`ecs-macros`](ecs-macros/README.md) supplies its `Component` derive.
   - [`bench`](bench/README.md) (`tessera-bench`): release benchmark reporting, the medians and

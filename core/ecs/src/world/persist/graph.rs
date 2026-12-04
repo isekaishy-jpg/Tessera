@@ -541,11 +541,11 @@ impl<'a> SceneGraph<'a> {
             let (e, table) = (entities[m.row], tables[m.row]);
             if m.flags & DISABLED_FLAG != 0 {
                 let id = w.registry.find::<Disabled>().unwrap().index as usize;
-                w.push_value(e, table, id, Disabled);
+                w.push_typed(e, table, id, Disabled);
             }
             if m.flags & PREFAB_FLAG != 0 {
                 let id = w.registry.find::<Prefab>().unwrap().index as usize;
-                w.push_value(e, table, id, Prefab);
+                w.push_typed(e, table, id, Prefab);
             }
         }
         for (codec, mut edges) in self.edges {

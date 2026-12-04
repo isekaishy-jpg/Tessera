@@ -1,8 +1,9 @@
 //! Checked collection projections, schema evolution and deterministic map ordering.
 
+use super::dynamic::encode_local;
 use super::{
-    Decoder, Encoder, EntityMapper, Kind, NativeField, PathStep, Reflect, Result, SchemaBuilder,
-    error,
+    Decoder, Encoder, EntityMapper, Kind, MapKey, NativeField, PathStep, Reflect, Result, Schema,
+    SchemaBuilder, error,
 };
 use crate::Entity;
 use smallvec::SmallVec;
@@ -72,6 +73,24 @@ impl<T: Reflect> Reflect for Vec<T> {
         Ok(Vec::new())
     }
 
+    fn count(&self) -> Option<usize> {
+        Some(self.len())
+    }
+
+    fn list_remove(&mut self, index: usize) -> bool {
+        if index < self.len() {
+            self.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn clear(&mut self) -> bool {
+        Vec::clear(self);
+        true
+    }
+
     sequence_access!();
 }
 
@@ -120,6 +139,10 @@ impl<T: Reflect, const N: usize> Reflect for [T; N] {
             v.push(T::missing()?);
         }
         v.into_inner().map_err(|_| error("invalid array extent"))
+    }
+
+    fn count(&self) -> Option<usize> {
+        Some(N)
     }
 
     sequence_access!();
@@ -172,6 +195,48 @@ macro_rules! map_body {
 
         fn missing() -> Result<Self> {
             Ok(Self::default())
+        }
+
+        fn count(&self) -> Option<usize> {
+            Some(self.len())
+        }
+
+        /// Sorted as `encode` sorts the entries, entities numbered as a read numbers them.
+        fn keys(&self) -> Option<Vec<MapKey>> {
+            let kind = &Schema::of::<K>().nodes[0];
+            let mut scratch = Vec::new();
+            let numbers =
+                encode_local(&mut scratch, |out| self.iter().try_for_each(|(k, _)| out.item(k)))
+                    .ok()?;
+            let ids = |e: Entity| numbers.get(&e).copied();
+            let encoder = Encoder::new(&mut scratch, &ids);
+            let mut keys = self
+                .iter()
+                .map(|(k, _)| {
+                    let key = MapKey::of(k.leaf()?).filter(|key| key.fits(kind))?;
+                    Some((encoder.key(k).ok()?, key))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            keys.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            Some(keys.into_iter().map(|(_, key)| key).collect())
+        }
+
+        fn map_remove(&mut self, key: &MapKey) -> bool {
+            if let Some(native) = key.native::<K>() {
+                return self.remove(native).is_some();
+            }
+            let mut found = false;
+            self.retain(|k, _| {
+                let matched = !found && k.leaf() == Some(key.value());
+                found |= matched;
+                !matched
+            });
+            found
+        }
+
+        fn clear(&mut self) -> bool {
+            Self::clear(self);
+            true
         }
 
         fn child(&self, step: &PathStep) -> Option<&dyn Reflect> {

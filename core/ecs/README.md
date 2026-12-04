@@ -250,6 +250,41 @@ by stable name in name order. `check_script_names()` reports each script name th
 share, naming the Rust type paths or runtime components involved. The instantiations of one
 generic type count as one type.
 
+Value operations by id act on reflected Rust components of dense or sparse storage and on
+runtime records, with the same change ticks, hooks, observers, removal logs and undo captures as
+their typed twins. `has_id(entity, id)` answers for every storage, toggles and shared values
+included. `get_id` borrows a Rust component as `&dyn Reflect`. `update_id(entity, id, f)` edits
+it in place; when `f` returns `false`, nothing changes. `insert_value(entity, id, &value)` builds
+a component or record from a `DynValue`. `remove_id` removes either kind. `clone_id` copies the
+exact value into a `ComponentValue`, which `insert_id` pastes into any entity of the same world,
+as often as it is cloned. `DynamicBundle::push_value` stages a value as `push` does. The errors
+come in this order: `ForeignBundle`; `InvalidComponent` for an id of another world, a toggle, a
+shared value, an unreflected type, or a record where the operation needs a Rust value;
+`ManagedComponent` for a component only its world API changes (`is_managed(id)`, as for
+`Target<R>`); `DuplicateComponent`; `MissingEntity`; `MissingComponent`; `Value` for a value that
+does not build, a dead entity in it included.
+
+`read_at(entity, &handle)` borrows the node a handle selects and `update_at` edits it in place.
+`Reflect::count`, `keys`, `list_remove`, `map_remove` and `clear` work on that node.
+`list_insert(entity, &handle, index, &value)` and `map_insert(entity, &handle, &key, &value)` add
+an element or entry in one tracked write; an index past the list is `DynError::OutOfRange` and an
+empty option on the path `DynError::Unavailable`. The added element, key and value must hold
+only live entities; the collection's other entries are not checked. Map keys enumerate in
+canonical order, entity keys by slot identity, then by world.
+
+`reflect_resource::<T>()` reflects a resource type by its stable name and returns a
+`ResourceId`; `persist_resource` reflects it too. `reflected_resource(name)`,
+`reflected_resources()`, `resource_schema(id)` and `resource_annotations(id)` mirror the
+component catalogue. `resource_handle(id, path)` binds a `ResourceHandle` for `read_resource`
+and `write_resource`, and `get_resource` and `update_resource` reach the whole value. Resource
+writes are untracked: resources have no change ticks and no undo.
+
+`reflect_event::<T>()` reflects an event type and returns an `EventId`. `read_events(id)` lists
+the current frame's events as `&dyn Reflect` in publication order. `send_event(id, &value)`
+appends one to the pending frame, as an `EventWriter` publication, so readers see it after the
+next frame boundary. A cloned world starts with empty channels. Components, resources and events
+keep separate name namespaces.
+
 `World::native_field::<T>(&handle)` returns the actual offset and width of a fixed native leaf.
 `FieldHandle::kind()` reports its logical type. `Vec3`, `DVec3`, `Quat` and `WorldTransform`
 come from [`tessera-math`](../math/README.md); `Vec3` and `Quat` are always plain data, so typed

@@ -44,6 +44,21 @@ impl Events {
         if stream.is_empty() {
             return;
         }
+        self.channel::<T>().pending.append(stream);
+    }
+
+    /// Append one event to the pending frame.
+    pub(in crate::world) fn send<T: Send + Sync + 'static>(&mut self, event: T) {
+        self.channel::<T>().pending.push(event);
+    }
+
+    /// Create the channel of `T` if it does not exist yet.
+    pub(in crate::world) fn open<T: Send + Sync + 'static>(&mut self) {
+        self.channel::<T>();
+    }
+
+    /// The channel of `T`, created on first use.
+    fn channel<T: Send + Sync + 'static>(&mut self) -> &mut Channel<T> {
         let channel = self.0.entry(TypeId::of::<T>()).or_insert_with(|| {
             Box::new(Channel::<T> {
                 current: Vec::new(),
@@ -53,12 +68,10 @@ impl Events {
         (channel.as_mut() as &mut dyn Any)
             .downcast_mut::<Channel<T>>()
             .unwrap()
-            .pending
-            .append(stream);
     }
 
     /// Borrow the stable buffer shared by readers throughout the frame.
-    pub(super) fn read<T: Send + Sync + 'static>(&self) -> &[T] {
+    pub(in crate::world) fn read<T: Send + Sync + 'static>(&self) -> &[T] {
         self.0
             .get(&TypeId::of::<T>())
             .and_then(|c| (c.as_ref() as &dyn Any).downcast_ref::<Channel<T>>())

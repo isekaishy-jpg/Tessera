@@ -13,6 +13,8 @@ use crate::reflect::{
 };
 use crate::table::{Location, factory};
 use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Storage, Value};
+use events::EventCatalog;
+use resources::ResourceCatalog;
 use rustc_hash::FxHashMap;
 use std::alloc::Layout;
 use std::any::{Any, TypeId};
@@ -20,8 +22,18 @@ use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
+use values::{ValueOps, scalar};
 
-/// A component's construction plan, built on first use and shared by the world's clones.
+mod events;
+mod resources;
+mod values;
+
+pub use events::EventId;
+pub use resources::{ResourceHandle, ResourceId};
+pub use values::ComponentValue;
+pub(super) use values::{Operand, record_bytes};
+
+/// A type's construction plan, built on first use and shared by the world's clones.
 type LazyPlan = Arc<OnceLock<std::result::Result<ValuePlan, DynError>>>;
 
 /// Type-specific operations installed once on registration.
@@ -43,8 +55,9 @@ pub(super) struct Descriptor {
 #[derive(Clone)]
 enum Access {
     /// Borrow a Rust component as its logical fields, or edit a validated path through the
-    /// component's tracked mutable borrow; values build through the construction plan.
-    Typed(TypedOps, LazyPlan),
+    /// component's tracked mutable borrow; whole values by id; values build through the
+    /// construction plan.
+    Typed(TypedOps, ValueOps, LazyPlan),
     /// Compiled layout of a byte-backed component and its storage policy.
     Bytes(Arc<ByteLayout>, Storage),
 }
@@ -62,6 +75,10 @@ pub(super) struct Catalog {
     pub(super) components: FxHashMap<usize, Descriptor>,
     /// Resolve stable names without storing qualified handles in a clone.
     names: BTreeMap<String, usize>,
+    /// Reflected resource types, a namespace apart from components.
+    resources: ResourceCatalog,
+    /// Reflected event types, a namespace apart from components and resources.
+    events: EventCatalog,
 }
 
 /// The live Rust component of `e` at `at`, borrowed from its storage.
@@ -226,6 +243,9 @@ impl World {
         schema.validate()?;
         info.validate(&schema)?;
         let id = self.register::<T>();
+        if T::MANAGED {
+            self.registry.set_managed(id.index as usize);
+        }
         if T::REMAP.is_some() {
             self.remappers
                 .entry(id.index as usize)
@@ -257,6 +277,7 @@ impl World {
                         read_value: read_value::<T>,
                         assign_value: assign_value::<T>,
                     },
+                    ValueOps::of::<T>(),
                     LazyPlan::default(),
                 ),
             },
@@ -586,7 +607,7 @@ impl World {
             .ok_or_else(|| error("component has no field schema"))?;
         let path = FieldPath::new(descriptor.schema.clone(), path)?;
         let bound = match &descriptor.access {
-            Access::Typed(ops, _) => Bound::Typed(*ops),
+            Access::Typed(ops, ..) => Bound::Typed(*ops),
             Access::Bytes(layout, _) => {
                 Bound::Bytes(Arc::clone(layout), layout.field(path.steps()))
             }
@@ -640,7 +661,8 @@ impl World {
         }
     }
 
-    /// Read the value a handle selects: a leaf, struct, enum, collection or option.
+    /// Read the value a handle selects: a leaf, struct, enum, collection or option. A scalar
+    /// leaf of a Rust component converts its borrowed leaf.
     /// [`DynError::Unavailable`] for a missing row or component, an empty option or inactive
     /// variant on the path, or a missing element or entry.
     pub fn read_value(
@@ -652,7 +674,12 @@ impl World {
             .field_descriptor(handle)
             .ok_or_else(|| foreign(handle))?;
         match (&handle.bound, &descriptor.access) {
-            (Bound::Typed(ops), Access::Typed(_, lazy)) => {
+            (Bound::Typed(ops), Access::Typed(_, _, lazy)) => {
+                if scalar(handle.path.kind())
+                    && let Some(leaf) = self.read(e, handle)
+                {
+                    return Ok(DynValue::from(leaf));
+                }
                 let plan = plan(lazy, &descriptor.schema)?;
                 let at = self.live(e).ok_or_else(|| unavailable(handle))?.location;
                 let id = handle.component.index as usize;
@@ -678,12 +705,26 @@ impl World {
         handle: &FieldHandle,
         value: &DynValue,
     ) -> std::result::Result<(), DynError> {
+        if self.field_descriptor(handle).is_none() {
+            return Err(foreign(handle));
+        }
+        self.check_entities(handle.path.text(), value)?;
+        self.write_value(e, handle, value)
+    }
+
+    /// [`World::assign_value`] without its entity check, for an edit that checked the part it
+    /// adds: entities already in the component may have died since they were written.
+    fn write_value(
+        &mut self,
+        e: Entity,
+        handle: &FieldHandle,
+        value: &DynValue,
+    ) -> std::result::Result<(), DynError> {
         let descriptor = self
             .field_descriptor(handle)
             .ok_or_else(|| foreign(handle))?;
-        self.check_entities(handle, value)?;
         match (&handle.bound, &descriptor.access) {
-            (Bound::Typed(ops), Access::Typed(_, lazy)) => {
+            (Bound::Typed(ops), Access::Typed(_, _, lazy)) => {
                 let lazy = Arc::clone(lazy);
                 let plan = plan(&lazy, &descriptor.schema)?;
                 let id = handle.component.index as usize;
@@ -714,18 +755,14 @@ impl World {
         }
     }
 
-    /// Refuse a value holding an entity that is not alive in this world.
-    fn check_entities(
-        &self,
-        handle: &FieldHandle,
-        value: &DynValue,
-    ) -> std::result::Result<(), DynError> {
+    /// Refuse a value, written at `path`, holding an entity that is not alive in this world.
+    fn check_entities(&self, path: &str, value: &DynValue) -> std::result::Result<(), DynError> {
         let mut pending = vec![value];
         while let Some(value) = pending.pop() {
             match value {
                 DynValue::Entity(e) if !self.contains(*e) => {
                     return Err(DynError::DeadEntity {
-                        path: handle.path.text().to_owned(),
+                        path: path.to_owned(),
                     });
                 }
                 DynValue::Struct(members) | DynValue::Enum(_, members) => {

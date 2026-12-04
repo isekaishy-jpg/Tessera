@@ -4,7 +4,8 @@
 //! wire form with a presence tag before every struct member and variant field) and decodes it
 //! with the plan [`DecodePlan::construction`] built once from that schema. An omitted member
 //! reaches the decoder as an empty tag and takes the member's absent value. Entities cross both
-//! ways through a per-call table, never through stable ids.
+//! ways through a per-call table, never through stable ids: a read numbers each as
+//! [`encode_local`] does, so map entries keyed by entities come out in the canonical key order.
 
 use super::path::push_name;
 use super::{
@@ -143,8 +144,10 @@ impl DynValue {
     }
 
     /// The part of this value that `path` selects, where this value is of the path's whole
-    /// schema; `None` past an empty option, an inactive variant, a missing element or a missing
-    /// entry.
+    /// schema. Members and variant fields are found by name and map entries by the key that
+    /// [`ValuePlan::build`] reads, so a value built by hand selects as a read one does. `None`
+    /// past an empty option, an inactive variant, a member left out, a missing element or a
+    /// missing entry.
     pub fn at_mut(&mut self, path: &FieldPath) -> Option<&mut DynValue> {
         let schema = path.schema();
         let mut node = 0;
@@ -153,40 +156,32 @@ impl DynValue {
             node = schema.inner(node);
             (node, value) = match (step, &schema.nodes[node], value) {
                 (PathStep::Field(i), Kind::Struct(fields), Self::Struct(members)) => {
-                    (fields[*i].node, &mut members.get_mut(*i)?.1)
+                    (fields[*i].node, member(members, &fields[*i].name)?)
                 }
                 (PathStep::Variant(v, f), Kind::Enum(variants), Self::Enum(name, fields)) => {
-                    if *name != variants[*v].name {
+                    let variant = &variants[*v];
+                    if *name != variant.name {
                         return None;
                     }
-                    (variants[*v].fields[*f].node, &mut fields.get_mut(*f)?.1)
+                    let field = &variant.fields[*f];
+                    (field.node, member(fields, &field.name)?)
                 }
                 (
                     PathStep::Index(i),
                     Kind::List(child) | Kind::Array(child, _),
                     Self::List(items),
                 ) => (*child, items.get_mut(*i)?),
-                (PathStep::Key(key), Kind::Map(_, child), Self::Map(entries)) => {
-                    let entry = entries.iter_mut().find(|(k, _)| k.is_key(key))?;
+                (PathStep::Key(key), Kind::Map(key_node, child), Self::Map(entries)) => {
+                    let kind = &schema.nodes[*key_node];
+                    let entry = entries
+                        .iter_mut()
+                        .find(|(k, _)| map_key(k, kind).as_ref() == Some(key))?;
                     (*child, &mut entry.1)
                 }
                 _ => return None,
             };
         }
         Some(value)
-    }
-
-    /// Whether this map key, as read, is the path's `key`.
-    fn is_key(&self, key: &MapKey) -> bool {
-        match (self, key) {
-            (Self::String(a), MapKey::String(b)) => a == b,
-            (Self::U32(a), MapKey::U32(b)) => a == b,
-            (Self::I32(a), MapKey::I32(b)) => a == b,
-            (Self::U64(a), MapKey::U64(b)) => a == b,
-            (Self::Bool(a), MapKey::Bool(b)) => a == b,
-            (Self::Enum(a, fields), MapKey::Variant(b)) => fields.is_empty() && a == b,
-            _ => false,
-        }
     }
 
     /// An integer value: a typed integer, or an integral number within the exact range.
@@ -228,6 +223,13 @@ impl From<Value<'_>> for DynValue {
             Value::DVec3(v) => Self::DVec3(v),
             Value::Quat(v) => Self::Quat(v),
         }
+    }
+}
+
+/// The map key as the value of its key type: a variant name is a payload-free enum value.
+impl From<&MapKey> for DynValue {
+    fn from(key: &MapKey) -> Self {
+        Self::from(key.value())
     }
 }
 
@@ -382,6 +384,7 @@ impl ValuePlan {
         let mut writer = Writer {
             schema: self.plan.source(),
             entities: Vec::new(),
+            numbers: FxHashMap::default(),
             omitted: Vec::new(),
         };
         let mut bytes = Vec::new();
@@ -417,27 +420,61 @@ impl ValuePlan {
     }
 }
 
-/// Read `value`, of the type at `node` of `schema`, as a [`DynValue`]: encode it with a per-call
-/// entity table, then walk the bytes by the schema.
+/// The slot identity of an entity: its slot index in the high half and its generation in the low
+/// half. It depends only on the owning world's history, so equal histories give equal key orders.
+fn slot_identity(entity: Entity) -> u64 {
+    (u64::from(entity.index()) << 32) | u64::from(entity.generation())
+}
+
+/// Encode a value through `encode`, appending to `bytes`, with no stable ids: each distinct
+/// entity is numbered by its rank in the order of its slot identity's encoded bytes, entities of
+/// two worlds with one slot identity by world tag. A number's encoded bytes order as the ranks
+/// do, so map entries keyed by entities sort by slot identity, and no two entities share a
+/// number. Returns each entity's number.
+pub(crate) fn encode_local(
+    bytes: &mut Vec<u8>,
+    encode: impl Fn(&mut Encoder<'_>) -> crate::Result<()>,
+) -> crate::Result<FxHashMap<Entity, u64>> {
+    let start = bytes.len();
+    // A first pass finds the entities; its unique provisional numbers keep map keys distinct.
+    let seen = RefCell::new(FxHashMap::<Entity, u64>::default());
+    let provisional = |entity| {
+        let mut seen = seen.borrow_mut();
+        let next = seen.len() as u64;
+        Some(*seen.entry(entity).or_insert(next))
+    };
+    encode(&mut Encoder::new(bytes, &provisional))?;
+    let mut ranked: Vec<Entity> = seen.into_inner().into_keys().collect();
+    if ranked.is_empty() {
+        return Ok(FxHashMap::default());
+    }
+    ranked.sort_unstable_by_key(|&e| (slot_identity(e).to_le_bytes(), e.world()));
+    // Rank r travels byte-reversed, so the little-endian bytes the encoder writes order as r.
+    let numbers: FxHashMap<Entity, u64> = ranked
+        .into_iter()
+        .zip(0u64..)
+        .map(|(entity, rank)| (entity, rank.swap_bytes()))
+        .collect();
+    bytes.truncate(start);
+    encode(&mut Encoder::new(bytes, &|entity: Entity| {
+        numbers.get(&entity).copied()
+    }))?;
+    Ok(numbers)
+}
+
+/// Read `value`, of the type at `node` of `schema`, as a [`DynValue`]: encode it with each entity
+/// numbered as [`encode_local`] numbers it, then walk the bytes by the schema.
 pub(crate) fn read(
     value: &dyn Reflect,
     schema: &Schema,
     node: usize,
 ) -> Result<DynValue, DynError> {
-    let table = RefCell::new((Vec::new(), FxHashMap::<Entity, u64>::default()));
-    let ids = |entity: Entity| {
-        let mut table = table.borrow_mut();
-        let (entities, numbers) = &mut *table;
-        Some(*numbers.entry(entity).or_insert_with(|| {
-            entities.push(entity);
-            entities.len() as u64
-        }))
-    };
     let mut bytes = Vec::new();
-    value
-        .encode(&mut Encoder::new(&mut bytes, &ids))
-        .map_err(DynError::invalid)?;
-    let (entities, _) = table.into_inner();
+    let entities: FxHashMap<u64, Entity> = encode_local(&mut bytes, |out| value.encode(out))
+        .map_err(DynError::invalid)?
+        .into_iter()
+        .map(|(entity, number)| (number, entity))
+        .collect();
     let mut reader = Reader {
         bytes: &bytes,
         schema,
@@ -456,6 +493,9 @@ struct Writer<'s> {
     schema: &'s Schema,
     /// Entities by wire number minus one.
     entities: Vec<Entity>,
+    /// Wire numbers by entity, so equal entities write equal bytes and a repeated entity map
+    /// key is refused at its entry.
+    numbers: FxHashMap<Entity, u64>,
     /// Paths of the members left out, in writing order.
     omitted: Vec<String>,
 }
@@ -599,8 +639,8 @@ impl Writer<'_> {
                     key.render(&mut entry);
                     entry
                 }
-                // A key with no path form, such as an entity, a float or a wrong-typed key, is
-                // named by its position in `entries`.
+                // A key with no path form, such as a struct or a wrong-typed key, is named by
+                // its position in `entries`.
                 None => format!("{path}[{i}]"),
             };
             let mark = self.omitted.len();
@@ -643,8 +683,12 @@ impl Writer<'_> {
                 out.extend_from_slice(v.as_bytes());
             }
             Value::Entity(v) => {
-                self.entities.push(v);
-                out.extend_from_slice(&(self.entities.len() as u64).to_le_bytes());
+                let next = self.entities.len() as u64 + 1;
+                let number = *self.numbers.entry(v).or_insert_with(|| {
+                    self.entities.push(v);
+                    next
+                });
+                out.extend_from_slice(&number.to_le_bytes());
             }
             Value::Vec3(v) => v
                 .iter()
@@ -696,15 +740,15 @@ pub(crate) fn check_members(
 
 /// The path key of a map entry, when the key's kind can appear in a path.
 fn map_key(key: &DynValue, kind: &Kind) -> Option<MapKey> {
-    Some(match key.as_leaf(kind, "").ok()? {
-        Value::String(v) => MapKey::String(v.to_owned()),
-        Value::U32(v) => MapKey::U32(v),
-        Value::I32(v) => MapKey::I32(v),
-        Value::U64(v) => MapKey::U64(v),
-        Value::Bool(v) => MapKey::Bool(v),
-        Value::Enum(v) => MapKey::Variant(v.to_owned()),
-        _ => return None,
-    })
+    MapKey::of(key.as_leaf(kind, "").ok()?)
+}
+
+/// The value of the member named `name`.
+fn member<'v>(members: &'v mut [(String, DynValue)], name: &str) -> Option<&'v mut DynValue> {
+    members
+        .iter_mut()
+        .find(|(member, _)| member == name)
+        .map(|(_, value)| value)
 }
 
 /// Walks wire bytes by a schema into a [`DynValue`].
@@ -713,8 +757,8 @@ struct Reader<'a> {
     bytes: &'a [u8],
     /// The schema of the bytes.
     schema: &'a Schema,
-    /// Entities by wire number minus one.
-    entities: &'a [Entity],
+    /// Entities by the wire number [`read`] gave them.
+    entities: &'a FxHashMap<u64, Entity>,
 }
 
 impl Reader<'_> {
@@ -746,10 +790,7 @@ impl Reader<'_> {
             }
             Kind::Entity => {
                 let raw = u64::from_le_bytes(self.take()?);
-                let entity = usize::try_from(raw)
-                    .ok()
-                    .and_then(|raw| raw.checked_sub(1))
-                    .and_then(|i| self.entities.get(i));
+                let entity = self.entities.get(&raw);
                 DynValue::Entity(*entity.ok_or_else(|| error("unresolved entity reference"))?)
             }
             Kind::Vec3 => DynValue::Vec3(self.floats()?),

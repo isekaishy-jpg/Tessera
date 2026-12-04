@@ -243,8 +243,9 @@ impl Scene {
                     let (scene, world) = &mut *ctx;
                     let slot = index(token, scene.field_base() + GRANTS, scene.records.len())?;
                     let record = &scene.records[slot];
+                    let value = record.initial(world, scene, initial)?;
                     world
-                        .insert_bytes(scene.entity(row)?, record.id, &record.bytes(initial)?)
+                        .insert_value(scene.entity(row)?, record.id, &value)
                         .map_err(Error::external)
                 })?,
             )?;

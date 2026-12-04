@@ -1,7 +1,9 @@
 //! Typed bundle planning and runtime-defined structural spawns.
 
+use super::reflection::{Operand, record_bytes};
 use super::{On, World};
 use crate::column::Owned;
+use crate::reflect::DynValue;
 use crate::table::{Shape, factory};
 use crate::{
     Component, ComponentId, Disabled, Entity, Prefab, Reservation, Shared, Storage, StorageError,
@@ -130,7 +132,7 @@ macro_rules! bundle {
                         .push(self.$pos);)+
                     return;
                 }
-                $(world.push_value(entity, plan.table, plan.ids[$pos] as usize, self.$pos);)+
+                $(world.push_typed(entity, plan.table, plan.ids[$pos] as usize, self.$pos);)+
             }
         }
     };
@@ -189,9 +191,42 @@ impl DynamicBundle {
             id,
             dense: T::STORAGE == Storage::Dense,
             value: Box::new(value),
-            write: |w, e, t, id, v| w.push_value(e, t, id, *v.downcast::<T>().unwrap()),
+            write: push_owned::<T>,
         });
         Ok(())
+    }
+
+    /// Add component `id` built from `value`, as `push` or `push_bytes` adds a value: members
+    /// `value` leaves out take their declared defaults, else their missing values; a runtime
+    /// record's take zero bytes. Every entity in `value` must be alive.
+    pub fn push_value(
+        &mut self,
+        world: &mut World,
+        id: ComponentId,
+        value: &DynValue,
+    ) -> Result<(), StorageError> {
+        if self.world != world.id {
+            return Err(StorageError::ForeignBundle);
+        }
+        match world.operand(id)? {
+            Operand::Rust(ops) => {
+                self.check(world, id)?;
+                (ops.prepare)(world)?;
+                let value = world.build_value(id, ops, value)?;
+                self.entries.push(Entry {
+                    id,
+                    dense: ops.storage == Storage::Dense,
+                    value,
+                    write: ops.push,
+                });
+                Ok(())
+            }
+            Operand::Record(layout, schema) => {
+                self.check(world, id)?;
+                let bytes = record_bytes(&layout, schema, value)?;
+                self.push_bytes(world, id, &bytes)
+            }
+        }
     }
 
     /// Add an opaque runtime component after validating world, type and payload size.
@@ -239,6 +274,20 @@ impl DynamicBundle {
         }
         Ok(())
     }
+}
+
+/// Append an owned value of `T` into a validated bundle's row: the type-erased row writer.
+pub(super) fn push_owned<T: Component>(
+    world: &mut World,
+    entity: Entity,
+    table: u32,
+    id: usize,
+    value: Owned,
+) {
+    let value = value
+        .downcast::<T>()
+        .expect("value of its descriptor's type");
+    world.push_typed(entity, table, id, *value);
 }
 
 impl fmt::Debug for DynamicBundle {
@@ -328,7 +377,7 @@ impl World {
 
     /// Append one typed value into a validated bundle's row.
     #[inline]
-    pub(super) fn push_value<T: Component>(
+    pub(super) fn push_typed<T: Component>(
         &mut self,
         entity: Entity,
         table: u32,
@@ -379,10 +428,10 @@ impl World {
             plan,
         });
         if add_prefab {
-            self.push_value(e, plan.table, prefab, Prefab);
+            self.push_typed(e, plan.table, prefab, Prefab);
         }
         if add_disabled {
-            self.push_value(e, plan.table, disabled, Disabled);
+            self.push_typed(e, plan.table, disabled, Disabled);
         }
         self.observe_spawns(&[e]);
         Ok(e)

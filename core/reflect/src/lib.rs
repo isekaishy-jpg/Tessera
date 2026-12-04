@@ -243,6 +243,38 @@ pub trait Reflect: Send + Sync + 'static {
         None
     }
 
+    /// Number of elements of a list or array, or entries of a map; `None` for any other value.
+    /// Not `len`: with this trait in scope, `array.len()` would resolve here before the slice's
+    /// own method.
+    fn count(&self) -> Option<usize> {
+        None
+    }
+
+    /// Keys of a map in canonical order: ascending by their encoded bytes, entity keys by the
+    /// encoded bytes of their slot identity (`index << 32 | generation`), then by world tag.
+    /// `None` for a non-map, or a map whose key type has no [`MapKey`] form.
+    fn keys(&self) -> Option<Vec<MapKey>> {
+        None
+    }
+
+    /// Remove element `index` of a list, shifting the later elements down. `false` for an index
+    /// past the end and for any other value, arrays included.
+    fn list_remove(&mut self, _index: usize) -> bool {
+        false
+    }
+
+    /// Remove the entry under `key` of a map. `false` when no entry has the key and for any
+    /// other value.
+    fn map_remove(&mut self, _key: &MapKey) -> bool {
+        false
+    }
+
+    /// Remove every element of a list or entry of a map. `false` for any other value, arrays
+    /// included.
+    fn clear(&mut self) -> bool {
+        false
+    }
+
     /// Visit logical entity references during world cloning and transfers.
     ///
     /// The value is always a private copy. An error aborts the whole operation before anything

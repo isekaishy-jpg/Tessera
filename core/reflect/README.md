@@ -36,10 +36,21 @@ does not depend on the ECS.
 - `FieldPath::new(schema, "stats.hp")` checks a path once; `steps()`, `kind()` and
   `inner_kind()` (the kind behind options) drive reads and writes of a live value. `text()` is
   the canonical text, the same for a parsed and a composed path. `field`, `index`, `key` and
-  `variant_field` add one checked step.
+  `variant_field` add one checked step. `MapKey::Entity` keys an entity-keyed map; it renders
+  as `[entity(index,generation)]`, which no path text parses, so only `key` composes it.
+- Lists, arrays and maps answer `Reflect::count` (not `len`, which would hide an array's own);
+  maps answer `keys`, and lists and maps `list_remove`, `map_remove` and `clear` (arrays refuse;
+  other values answer `None` or `false`). An `Option` forwards them to its payload. `keys` sorts
+  by the keys' encoded bytes, the order `encode` writes, in O(n log n): `u32` key 256 encodes as
+  `00 01 00 00` and comes before 1. Entity keys order by the encoded bytes of their slot
+  identity (`index << 32 | generation`), so two worlds with equal histories order them equally;
+  entities of two worlds in one slot order by world tag, the earlier world first. A save loaded
+  into a world that already holds entities gets other slots, and its entity keys may order
+  differently there.
 - `DynValue` carries any reflected value by member and variant names. `DynValue::of(&value)`
-  reads one, and `at_mut(&path)` selects the part a path names. `DynValue::from(leaf)` and
-  `as_leaf(&kind, path)` convert between a `Value` leaf and a `DynValue`.
+  reads one, entity-keyed map entries in canonical key order, and `at_mut(&path)` selects the
+  part a path names. `DynValue::from(leaf)` and `as_leaf(&kind, path)` convert between a `Value`
+  leaf and a `DynValue`; `DynValue::from(&key)` gives a map key's value.
   `ValuePlan::new(&schema)` builds a value of that schema from a `DynValue` with `build`,
   members it leaves out taking their absent values, and reads any node with `read`. These APIs
   return a `DynError` that names the canonical path; `Kind::name` names the expected kind.

@@ -6,7 +6,7 @@ use tessera_ecs::World;
 use tessera_ids::Entity;
 use tessera_luau::mlua::{Lua, MetaMethod, Table, UserData, UserDataMethods, Value, Vector};
 use tessera_luau::{Error, MAX_EXACT_INTEGER, Result};
-use tessera_reflect::{Kind, Value as Leaf};
+use tessera_reflect::{DynValue, Kind, Value as Leaf};
 
 /// An `opaque` integer field's value. Scripts compare and store it but never see a number. It
 /// holds the integer itself, so values read from fields of different integer types compare by
@@ -153,32 +153,39 @@ pub(super) fn assign(
     let field = &grant.handle;
     let kind = field.path().inner_kind();
     let integer = matches!(kind, Kind::U32 | Kind::I32 | Kind::U64);
-    let text;
-    let v = match (kind, value) {
-        (_, Value::Nil) if matches!(field.kind(), Kind::Option(_)) => Leaf::None,
-        (_, Value::UserData(v)) if grant.opaque && integer => v.borrow::<Opaque>()?.leaf(kind)?,
+    let converted;
+    let v = match value {
+        Value::Nil if matches!(field.kind(), Kind::Option(_)) => Leaf::None,
+        Value::UserData(v) if grant.opaque && integer => v.borrow::<Opaque>()?.leaf(kind)?,
         _ if grant.opaque && integer => {
             return Err(Error::runtime("opaque field takes an opaque value"));
         }
-        (Kind::Bool, Value::Boolean(v)) => Leaf::Bool(v),
-        (Kind::U32, v) => Leaf::U32(unsigned32(&v)?),
-        (Kind::I32, v) => Leaf::I32(signed32(&v)?),
-        (Kind::U64, v) => Leaf::U64(unsigned64(&v)?),
-        (Kind::F32, v) => Leaf::F32(number(&v)? as f32),
-        (Kind::F64, v) => Leaf::F64(number(&v)?),
-        (Kind::Vec3, Value::Vector(v)) => Leaf::Vec3([v.x(), v.y(), v.z()]),
-        (Kind::DVec3, Value::Table(v)) => Leaf::DVec3(numbers::<3>(&v)?),
-        (Kind::Quat, Value::Table(v)) => Leaf::Quat(axes(&v)?),
-        (Kind::String, Value::String(v)) => {
-            text = v.to_str()?;
-            Leaf::String(&text)
+        value => {
+            converted = convert(kind, scene, value)?;
+            converted.as_leaf(kind, "").map_err(Error::external)?
         }
-        (Kind::Enum(_), Value::String(v)) => {
-            text = v.to_str()?;
-            Leaf::Enum(&text)
-        }
-        (Kind::Entity, v) => Leaf::Entity(scene.entity(number(&v)?)?),
-        _ => return Err(Error::runtime("incompatible field value")),
     };
     world.write(e, field, v).map_err(Error::external)
+}
+
+/// Convert a Luau value into the scalar of `kind` it writes, by the rules every field and record
+/// member shares: integers integral and in range (`u64` up to [`MAX_EXACT_INTEGER`]), floats
+/// from numbers, `Vec3` from a vector, `DVec3` and quaternions from ordered numbers, text and
+/// enum names from strings, entities from row tokens of the selection.
+pub(super) fn convert(kind: &Kind, scene: &Scene, value: Value) -> Result<DynValue> {
+    Ok(match (kind, value) {
+        (Kind::Bool, Value::Boolean(v)) => DynValue::Bool(v),
+        (Kind::U32, v) => DynValue::U32(unsigned32(&v)?),
+        (Kind::I32, v) => DynValue::I32(signed32(&v)?),
+        (Kind::U64, v) => DynValue::U64(unsigned64(&v)?),
+        (Kind::F32, v) => DynValue::F32(number(&v)? as f32),
+        (Kind::F64, v) => DynValue::F64(number(&v)?),
+        (Kind::Vec3, Value::Vector(v)) => DynValue::Vec3([v.x(), v.y(), v.z()]),
+        (Kind::DVec3, Value::Table(v)) => DynValue::DVec3(numbers::<3>(&v)?),
+        (Kind::Quat, Value::Table(v)) => DynValue::Quat(axes(&v)?),
+        (Kind::String, Value::String(v)) => DynValue::String(v.to_str()?.to_owned()),
+        (Kind::Enum(_), Value::String(v)) => DynValue::Enum(v.to_str()?.to_owned(), Vec::new()),
+        (Kind::Entity, v) => DynValue::Entity(scene.entity(number(&v)?)?),
+        _ => return Err(Error::runtime("incompatible field value")),
+    })
 }

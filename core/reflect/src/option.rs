@@ -1,7 +1,7 @@
 //! Values that may be absent: a presence tag, then the payload when present.
 
 use super::{
-    Decoder, Encoder, EntityMapper, Kind, PathStep, Reflect, Result, SchemaBuilder, Value,
+    Decoder, Encoder, EntityMapper, Kind, MapKey, PathStep, Reflect, Result, SchemaBuilder, Value,
 };
 use crate::Entity;
 
@@ -67,6 +67,31 @@ impl<T: Reflect> Reflect for Option<T> {
 
     fn child_mut(&mut self, step: &PathStep) -> Option<&mut dyn Reflect> {
         self.as_mut()?.child_mut(step)
+    }
+
+    /// The payload's count; an empty option has none.
+    fn count(&self) -> Option<usize> {
+        self.as_ref()?.count()
+    }
+
+    /// The payload's keys; an empty option has none.
+    fn keys(&self) -> Option<Vec<MapKey>> {
+        self.as_ref()?.keys()
+    }
+
+    /// Removes from the payload; an empty option refuses.
+    fn list_remove(&mut self, index: usize) -> bool {
+        self.as_mut().is_some_and(|v| v.list_remove(index))
+    }
+
+    /// Removes from the payload; an empty option refuses.
+    fn map_remove(&mut self, key: &MapKey) -> bool {
+        self.as_mut().is_some_and(|v| v.map_remove(key))
+    }
+
+    /// Clears the payload; an empty option refuses.
+    fn clear(&mut self) -> bool {
+        self.as_mut().is_some_and(|v| v.clear())
     }
 
     fn remap(&mut self, map: &dyn Fn(Entity) -> Entity) -> Result<()> {

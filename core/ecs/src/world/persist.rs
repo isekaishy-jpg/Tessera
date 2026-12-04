@@ -140,13 +140,18 @@ impl World {
         Ok(())
     }
 
-    /// Persist a singleton by its reflection name. An import replaces the previous value.
+    /// Persist a singleton by its reflection name and register field access, as
+    /// `reflect_resource` does. An import replaces the previous value.
     pub fn persist_resource<T: Reflect>(&mut self) -> Result<()> {
         if self.has_codec::<T>(Role::Resource)? {
             return Ok(());
         }
-        let codec = column::resource::<T>();
-        codec.schema.validate()?;
+        let entry = self.resource_registration::<T>()?;
+        let codec = column::resource::<T>(
+            Arc::clone(&entry.schema),
+            entry.aliases.clone(),
+            Arc::clone(&entry.references),
+        );
         self.reflection
             .codecs
             .insert((Role::Resource, T::stable_name().into()), codec);

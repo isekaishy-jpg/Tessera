@@ -44,6 +44,7 @@ pub use query::{
     Query, QueryAccess, QueryData, QueryError, QueryFilter, QueryState, SliceMut, SliceOrigin,
     SliceRef, Up, With, Without,
 };
+pub use reflection::{ComponentValue, EventId, ResourceHandle, ResourceId};
 pub use schedule::{
     Commands, EventReader, EventWriter, FixedStep, FrameAlloc, IntoSystem, Local,
     RemovedComponents, Res, ResMut, RunFlags, Schedule, ScheduleError, Signals, State,
