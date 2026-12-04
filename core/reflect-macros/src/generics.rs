@@ -1,5 +1,6 @@
 //! Derive-time field obligations and identifiers for generated bindings.
 
+use super::info::{DefaultValue, Options, Position};
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident};
 use std::collections::HashSet;
@@ -179,19 +180,16 @@ pub(super) fn add_bounds(
         return Ok(());
     }
     let fields: Vec<_> = match &input.data {
-        Data::Struct(data) => data.fields.iter().map(|f| &f.ty).collect(),
-        Data::Enum(data) => data
-            .variants
-            .iter()
-            .flat_map(|v| &v.fields)
-            .map(|f| &f.ty)
-            .collect(),
+        Data::Struct(data) => data.fields.iter().collect(),
+        Data::Enum(data) => data.variants.iter().flat_map(|v| &v.fields).collect(),
         Data::Union(_) => return Ok(()),
     };
     let direct: HashSet<_> = fields
         .iter()
-        .filter_map(|ty| {
-            let Type::Path(p) = ty else { return None };
+        .filter_map(|field| {
+            let Type::Path(p) = &field.ty else {
+                return None;
+            };
             let id = p.path.get_ident()?;
             params.contains(id).then_some(id.clone())
         })
@@ -207,11 +205,22 @@ pub(super) fn add_bounds(
         bounds.predicates.extend(predicates);
         return Ok(());
     }
-    for ty in fields {
+    for field in fields {
+        let ty = &field.ty;
         let tokens = ty.to_token_stream();
         let recursive = mentions(tokens.clone(), &|id| id == "Self" || id == item);
-        if !recursive && !mentions(tokens.clone(), &|id| params.contains(id)) {
+        let generic = mentions(tokens.clone(), &|id| params.contains(id));
+        if !recursive && !generic {
             continue;
+        }
+        // `#[reflect(default)]` calls the member type's `Default`. A malformed attribute is
+        // reported where the members are parsed.
+        let trait_default = Options::parse(&field.attrs, Position::Field)
+            .is_ok_and(|o| matches!(o.default, Some(DefaultValue::Trait)));
+        if generic && trait_default {
+            bounds
+                .predicates
+                .push(parse_quote!(#ty: ::core::default::Default));
         }
         // A direct payload already has to implement Reflect. Using an indirect recursive
         // family as an additional prerequisite can make otherwise finite impl resolution cycle.

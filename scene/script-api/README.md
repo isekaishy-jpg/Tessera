@@ -34,10 +34,14 @@ Both entry points prepare the factory once per invocation. `api.get(row, field)`
 reuse its field IDs and full entity generations. Its row, component and field IDs belong to
 one scene in one VM and world. All host callbacks expire when their invocation returns.
 
-Use Luau vectors for `Vec3`, four ordered numbers for quaternions and strings for text or
-enum names. Entity references must be inside the selection. Unsigned 64-bit values above
-9,007,199,254,740,991 read as decimal strings. Decimal strings support the full `u64` range
-on writes. Integer assignments check range and reject fractions.
+Use Luau vectors for `Vec3`, three ordered numbers for `DVec3`, four for quaternions and
+strings for text or enum names. `nil` reads an empty option, and writing `nil` empties one.
+Entity references must be inside the selection. Integers cross as numbers up to
+9,007,199,254,740,991 (2^53 - 1): reading a larger `u64` raises an error naming the field
+path, and `u64` writes and record members take numbers only. A field marked `opaque` crosses
+as an opaque value that compares with `==` by integer value, whatever the field's integer type,
+and writes unchanged into any opaque field whose type holds it; numbers are refused for it.
+Integer assignments check range and reject fractions.
 
 ## Declare a component
 

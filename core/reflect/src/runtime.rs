@@ -1,6 +1,10 @@
 //! Portable little-endian byte layouts for runtime-declared components.
 
-use super::{Field, Kind, MAX_SCHEMA_NODES, PathStep, Result, Schema, Value, error};
+use super::dynamic::check_members;
+use super::{
+    DynError, DynValue, Field, FieldPath, Kind, MAX_SCHEMA_NODES, PathStep, Result, Schema, Value,
+    error,
+};
 use serde::{Deserialize, Serialize};
 use std::alloc::Layout;
 use std::collections::HashSet;
@@ -151,6 +155,22 @@ impl ByteField {
         }
         true
     }
+
+    /// Set the field's bytes to zero, the representation of `false`, `0` and `0.0`.
+    #[inline]
+    fn clear(self, data: &mut [u8]) -> bool {
+        data.get_mut(self.offset..self.offset + self.kind.layout().0)
+            .map(|out| out.fill(0))
+            .is_some()
+    }
+}
+
+/// An `Invalid` error at `path`.
+fn invalid(path: &FieldPath, message: &str) -> DynError {
+    DynError::Invalid {
+        path: path.text().to_owned(),
+        message: message.to_owned(),
+    }
 }
 
 /// Write an entire float-vector leaf.
@@ -257,6 +277,106 @@ impl ByteLayout {
             return None;
         };
         Some(ByteField { offset, kind })
+    }
+
+    /// Read the value `path` selects in a record's `data`: a leaf through its byte field, a
+    /// struct or array member by member. `path` is a path over [`ByteLayout::schema`].
+    pub fn read_value(
+        &self,
+        data: &[u8],
+        path: &FieldPath,
+    ) -> std::result::Result<DynValue, DynError> {
+        match path.kind() {
+            Kind::Struct(fields) => fields
+                .iter()
+                .map(|f| {
+                    Ok((
+                        f.name.clone(),
+                        self.read_value(data, &path.field(&f.name)?)?,
+                    ))
+                })
+                .collect::<std::result::Result<_, DynError>>()
+                .map(DynValue::Struct),
+            Kind::Array(_, len) => (0..*len)
+                .map(|i| self.read_value(data, &path.index(i)?))
+                .collect::<std::result::Result<_, DynError>>()
+                .map(DynValue::List),
+            _ => self
+                .field(path.steps())
+                .and_then(|field| field.read(data))
+                .map(DynValue::from)
+                .ok_or_else(|| invalid(path, "unreadable runtime field")),
+        }
+    }
+
+    /// Write `value` at `path` into a record's `data`. Members `value` leaves out take zero
+    /// bytes: `false`, `0` or `0.0`. `path` is a path over [`ByteLayout::schema`]. A failure may
+    /// leave `data` partly written, so write into a copy.
+    pub fn write_value(
+        &self,
+        data: &mut [u8],
+        path: &FieldPath,
+        value: &DynValue,
+    ) -> std::result::Result<(), DynError> {
+        self.write_node(data, path, Some(value))
+    }
+
+    /// Write `value` at `path`, or zero bytes throughout the selected value for `None`.
+    fn write_node(
+        &self,
+        data: &mut [u8],
+        path: &FieldPath,
+        value: Option<&DynValue>,
+    ) -> std::result::Result<(), DynError> {
+        match (path.kind(), value) {
+            (Kind::Struct(fields), Some(DynValue::Struct(members))) => {
+                check_members(fields, members, path.text())?;
+                for f in fields {
+                    let member = members.iter().find(|(name, _)| *name == f.name);
+                    self.write_node(data, &path.field(&f.name)?, member.map(|(_, v)| v))?;
+                }
+            }
+            (Kind::Struct(fields), None) => {
+                for f in fields {
+                    self.write_node(data, &path.field(&f.name)?, None)?;
+                }
+            }
+            (Kind::Array(_, len), Some(DynValue::List(items))) => {
+                if items.len() != *len {
+                    return Err(DynError::Length {
+                        path: path.text().to_owned(),
+                        expected: *len,
+                    });
+                }
+                for (i, item) in items.iter().enumerate() {
+                    self.write_node(data, &path.index(i)?, Some(item))?;
+                }
+            }
+            (Kind::Array(_, len), None) => {
+                for i in 0..*len {
+                    self.write_node(data, &path.index(i)?, None)?;
+                }
+            }
+            (kind @ (Kind::Struct(_) | Kind::Array(..)), Some(_)) => {
+                return Err(DynError::WrongType {
+                    path: path.text().to_owned(),
+                    expected: kind.name(),
+                });
+            }
+            (kind, value) => {
+                let field = self
+                    .field(path.steps())
+                    .ok_or_else(|| invalid(path, "unwritable runtime field"))?;
+                let written = match value {
+                    Some(value) => field.write(data, value.as_leaf(kind, path.text())?),
+                    None => field.clear(data),
+                };
+                if !written {
+                    return Err(invalid(path, "unwritable runtime field"));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Validate each logical leaf and optionally copy it, leaving all padding zero.

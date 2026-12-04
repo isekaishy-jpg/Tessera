@@ -23,6 +23,15 @@ const MAX_COMPONENT_NAME: usize = 1024;
 /// Longest field path a field grant may bind, in bytes.
 const MAX_FIELD_PATH: usize = 4096;
 
+/// A field grant: the bound handle and whether its value crosses as an opaque value.
+#[derive(Clone)]
+pub(super) struct FieldGrant {
+    /// The checked path in the scene's world.
+    pub(super) handle: FieldHandle,
+    /// The field's annotations mark it opaque.
+    pub(super) opaque: bool,
+}
+
 /// Reusable ordered selection in one VM and world. Rows retain their original generations.
 pub struct Scene {
     /// Originating VM.
@@ -38,7 +47,7 @@ pub struct Scene {
     /// Reverse mapping for reflected entity references.
     reverse: FxHashMap<Entity, u64>,
     /// Compiled world handles in grant order.
-    fields: Vec<FieldHandle>,
+    fields: Vec<FieldGrant>,
     /// Previously granted names and paths.
     paths: HashMap<(String, String), usize>,
     /// Script-defined records available for attachment.
@@ -137,8 +146,9 @@ impl Scene {
             let id = world
                 .reflected_component(&key.0)
                 .ok_or_else(|| Error::runtime("unknown component"))?;
-            self.fields
-                .push(world.path_handle(id, &key.1).map_err(Error::external)?);
+            let handle = world.path_handle(id, &key.1).map_err(Error::external)?;
+            let opaque = world.field_info(&handle).is_some_and(|info| info.opaque);
+            self.fields.push(FieldGrant { handle, opaque });
             self.paths.insert(key, i);
             i
         };
@@ -146,7 +156,7 @@ impl Scene {
     }
 
     /// Dereference only a field grant issued by this scene.
-    fn field(&self, token: f64) -> Result<&FieldHandle> {
+    fn field(&self, token: f64) -> Result<&FieldGrant> {
         Ok(&self.fields[index(token, self.field_base(), self.fields.len())?])
     }
 
@@ -192,10 +202,11 @@ impl Scene {
                 scope.create_function(|lua, (row, field): (f64, f64)| {
                     let ctx = context.try_borrow().map_err(Error::external)?;
                     let (scene, world) = &*ctx;
+                    let grant = scene.field(field)?;
                     let value = world
-                        .read(scene.entity(row)?, scene.field(field)?)
+                        .read(scene.entity(row)?, &grant.handle)
                         .ok_or_else(values::unavailable)?;
-                    values::encode(lua, scene, value)
+                    values::encode(lua, scene, grant, value)
                 })?,
             )?;
             api.raw_set(

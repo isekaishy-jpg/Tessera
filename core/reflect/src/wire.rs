@@ -2,7 +2,7 @@
 
 use super::{Field, Kind, MAX_DEPTH, Reflect, Result, Schema, Variant, VariantAliases, error};
 use crate::Entity;
-use std::any::{Any, TypeId};
+use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
 
 /// Most nodes one mapping plan may bind between a saved and a registered schema.
@@ -35,6 +35,13 @@ enum Mapping {
     Sequence(usize, Option<usize>),
     /// Key and value plans.
     Map(usize, usize),
+    /// A saved option read into an option: a presence tag, then the payload plan.
+    Option(usize),
+    /// A saved value read into an option: the payload plan, always present.
+    Wrap(usize),
+    /// A presence tag read into a value: the payload plan when present, else the member's absent
+    /// value. Saved options read into plain values and construction members use it.
+    Unwrap(usize),
 }
 
 /// Maps one input schema to one local schema by semantic names.
@@ -50,14 +57,35 @@ impl DecodePlan {
     pub fn new(source: Schema, target: &Schema, aliases: &VariantAliases) -> Result<Self> {
         source.validate()?;
         target.validate()?;
-        let mut nodes = Vec::new();
-        let mut known = HashMap::new();
         let target = Target {
             schema: target,
             aliases,
+            construct: false,
         };
-        build(&source, &target, 0, 0, &mut nodes, &mut known, 0)?;
+        let nodes = Plan::build(&source, &target)?;
         Ok(Self { source, nodes })
+    }
+
+    /// The plan that builds a value of `schema` from construction bytes: the schema's own wire
+    /// form with a presence tag before every struct member and variant field.
+    pub(crate) fn construction(schema: &Schema) -> Result<Self> {
+        schema.validate()?;
+        let aliases = VariantAliases::default();
+        let target = Target {
+            schema,
+            aliases: &aliases,
+            construct: true,
+        };
+        let nodes = Plan::build(schema, &target)?;
+        Ok(Self {
+            source: schema.clone(),
+            nodes,
+        })
+    }
+
+    /// The schema the plan reads.
+    pub(crate) fn source(&self) -> &Schema {
+        &self.source
     }
 }
 
@@ -67,6 +95,8 @@ struct Target<'a> {
     schema: &'a Schema,
     /// Former names indexed by target schema node.
     aliases: &'a VariantAliases,
+    /// Every member reads a presence tag first: the construction plan.
+    construct: bool,
 }
 
 impl Target<'_> {
@@ -91,58 +121,109 @@ impl Target<'_> {
     }
 }
 
+/// Mapping nodes under construction and the pairs already bound.
+struct Plan {
+    /// Mapping per plan node.
+    nodes: Vec<Mapping>,
+    /// Plan node of each bound source/target pair.
+    known: HashMap<(usize, usize), usize>,
+}
+
+impl Plan {
+    /// Bind both roots; the root mapping is node zero.
+    fn build(src: &Schema, dst: &Target<'_>) -> Result<Vec<Mapping>> {
+        let mut plan = Self {
+            nodes: Vec::new(),
+            known: HashMap::new(),
+        };
+        bind(src, dst, 0, 0, &mut plan, 0)?;
+        Ok(plan.nodes)
+    }
+
+    /// Append one node, within the plan size limit.
+    fn push(&mut self, mapping: Mapping) -> Result<usize> {
+        if self.nodes.len() >= MAX_PLAN_NODES {
+            return Err(error("schema mapping is too complex"));
+        }
+        self.nodes.push(mapping);
+        Ok(self.nodes.len() - 1)
+    }
+}
+
 /// Bind a source/target pair once, including back references through variable-size containers.
-fn build(
+fn bind(
     src: &Schema,
     dst: &Target<'_>,
     s: usize,
     d: usize,
-    nodes: &mut Vec<Mapping>,
-    known: &mut HashMap<(usize, usize), usize>,
+    plan: &mut Plan,
     depth: usize,
 ) -> Result<usize> {
-    if let Some(&plan) = known.get(&(s, d)) {
-        return Ok(plan);
+    if let Some(&node) = plan.known.get(&(s, d)) {
+        return Ok(node);
     }
-    if depth > MAX_DEPTH || nodes.len() >= MAX_PLAN_NODES {
+    if depth > MAX_DEPTH {
         return Err(error("schema mapping is too complex"));
     }
-    let id = nodes.len();
-    known.insert((s, d), id);
-    nodes.push(Mapping::Leaf);
-    let mut pair = |s, d| build(src, dst, s, d, nodes, known, depth + 1);
-    let mut fields = |a: &[Field], b: &[Field]| -> Result<Vec<Member>> {
-        a.iter()
-            .map(|field| {
-                if let Some((index, target)) =
-                    b.iter().enumerate().find(|(_, f)| f.name == field.name)
-                {
-                    Ok(Member::Read(index, pair(field.node, target.node)?))
-                } else {
-                    Ok(Member::Skip(field.node))
-                }
-            })
-            .collect()
-    };
+    let id = plan.push(Mapping::Leaf)?;
+    plan.known.insert((s, d), id);
+    let pair = |s, d, plan: &mut Plan| bind(src, dst, s, d, plan, depth + 1);
     let value = match (&src.nodes[s], &dst.schema.nodes[d]) {
-        (Kind::Struct(a), Kind::Struct(b)) => Mapping::Struct(fields(a, b)?),
+        (Kind::Option(a), Kind::Option(b)) => Mapping::Option(pair(*a, *b, plan)?),
+        (Kind::Option(a), _) => Mapping::Unwrap(pair(*a, d, plan)?),
+        (_, Kind::Option(b)) => Mapping::Wrap(pair(s, *b, plan)?),
+        (Kind::Struct(a), Kind::Struct(b)) => {
+            Mapping::Struct(members(src, dst, a, b, plan, depth)?)
+        }
         (Kind::Enum(a), Kind::Enum(b)) => Mapping::Enum(
             a.iter()
                 .map(|v| {
                     dst.variant(d, &v.name, a, b)
-                        .map(|index| Ok((index, fields(&v.fields, &b[index].fields)?)))
+                        .map(|index| {
+                            let fields =
+                                members(src, dst, &v.fields, &b[index].fields, plan, depth)?;
+                            Ok((index, fields))
+                        })
                         .transpose()
                 })
                 .collect::<Result<_>>()?,
         ),
-        (Kind::Array(a, len), Kind::Array(b, _)) => Mapping::Sequence(pair(*a, *b)?, Some(*len)),
-        (Kind::List(a), Kind::List(b)) => Mapping::Sequence(pair(*a, *b)?, None),
-        (Kind::Map(ak, av), Kind::Map(bk, bv)) => Mapping::Map(pair(*ak, *bk)?, pair(*av, *bv)?),
+        (Kind::Array(a, len), Kind::Array(b, _)) => {
+            Mapping::Sequence(pair(*a, *b, plan)?, Some(*len))
+        }
+        (Kind::List(a), Kind::List(b)) => Mapping::Sequence(pair(*a, *b, plan)?, None),
+        (Kind::Map(ak, av), Kind::Map(bk, bv)) => {
+            Mapping::Map(pair(*ak, *bk, plan)?, pair(*av, *bv, plan)?)
+        }
         (a, b) if a == b => Mapping::Leaf,
         _ => return Err(error("incompatible saved and registered field types")),
     };
-    nodes[id] = value;
+    plan.nodes[id] = value;
     Ok(id)
+}
+
+/// Bind the members of one struct or variant by name; a construction plan reads each member
+/// through a presence tag.
+fn members(
+    src: &Schema,
+    dst: &Target<'_>,
+    a: &[Field],
+    b: &[Field],
+    plan: &mut Plan,
+    depth: usize,
+) -> Result<Vec<Member>> {
+    a.iter()
+        .map(|field| {
+            let Some(index) = b.iter().position(|f| f.name == field.name) else {
+                return Ok(Member::Skip(field.node));
+            };
+            let mut node = bind(src, dst, field.node, b[index].node, plan, depth + 1)?;
+            if dst.construct {
+                node = plan.push(Mapping::Unwrap(node))?;
+            }
+            Ok(Member::Read(index, node))
+        })
+        .collect()
 }
 
 /// Encoder for a typed payload. Entity references are encoded as the stable numbers the caller's
@@ -236,6 +317,10 @@ pub struct Decoder<'a, 'p> {
     budget: usize,
     /// Current value nesting depth.
     depth: usize,
+    /// Empty presence tags read so far, in input order.
+    absent: usize,
+    /// The first empty tag whose absent value failed: its number and the member's Rust type.
+    failed: Option<(usize, &'static str)>,
 }
 
 impl<'a, 'p> Decoder<'a, 'p> {
@@ -257,7 +342,15 @@ impl<'a, 'p> Decoder<'a, 'p> {
                 .saturating_mul(ELEMENTS_PER_BYTE)
                 .saturating_add(BASE_ELEMENTS),
             depth: 0,
+            absent: 0,
+            failed: None,
         }
+    }
+
+    /// The first empty presence tag whose absent value failed: its zero-based number among the
+    /// empty tags read and the member's Rust type.
+    pub(crate) fn failed(&self) -> Option<(usize, &'static str)> {
+        self.failed
     }
 
     /// Read a destination resource while constructing a logical value.
@@ -294,8 +387,29 @@ impl<'a, 'p> Decoder<'a, 'p> {
         Ok(())
     }
 
-    /// Decode one nested value, accounting for depth.
+    /// Decode one nested value, accounting for depth. A saved empty option read into a plain
+    /// value takes [`Reflect::missing`].
     pub fn item<T: Reflect>(&mut self, node: usize) -> Result<T> {
+        self.member(node, T::missing)
+    }
+
+    /// Decode one struct member or variant field. Where the input holds an empty option for a
+    /// plain member, the member takes `absent`: its declared default, else `T::missing`.
+    pub fn member<T: Reflect>(
+        &mut self,
+        mut node: usize,
+        absent: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        while let Some(&Mapping::Unwrap(payload)) = self.plan.nodes.get(node) {
+            if !self.tag()? {
+                let number = self.absent;
+                self.absent += 1;
+                return absent().inspect_err(|_| {
+                    self.failed.get_or_insert((number, type_name::<T>()));
+                });
+            }
+            node = payload;
+        }
         if self.depth >= MAX_DEPTH {
             return Err(error("value nesting limit"));
         }
@@ -303,6 +417,38 @@ impl<'a, 'p> Decoder<'a, 'p> {
         let result = T::decode(self, node);
         self.depth -= 1;
         result
+    }
+
+    /// Read an option's presence: the payload plan, or `None` for an empty option. Nested saved
+    /// options flatten: an empty inner option reads as empty.
+    pub(crate) fn option(&mut self, node: usize) -> Result<Option<usize>> {
+        let mut payload = match self.plan.nodes.get(node) {
+            Some(&Mapping::Option(payload)) => {
+                if !self.tag()? {
+                    return Ok(None);
+                }
+                payload
+            }
+            Some(&Mapping::Wrap(payload)) => payload,
+            _ => return Err(error("expected option")),
+        };
+        while let Some(&Mapping::Unwrap(inner)) = self.plan.nodes.get(payload) {
+            if !self.tag()? {
+                return Ok(None);
+            }
+            payload = inner;
+        }
+        Ok(Some(payload))
+    }
+
+    /// Read a presence tag: 1 present, 0 empty.
+    #[inline]
+    fn tag(&mut self) -> Result<bool> {
+        match self.take(1)?[0] {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(error("invalid option tag")),
+        }
     }
 
     /// Decode one sequence element, validating the marker if its logical encoding was empty.
@@ -442,8 +588,16 @@ impl<'a, 'p> Decoder<'a, 'p> {
             Kind::Vec3 => {
                 self.take(12)?;
             }
+            Kind::DVec3 => {
+                self.take(24)?;
+            }
             Kind::Quat => {
                 self.take(16)?;
+            }
+            Kind::Option(child) => {
+                if self.tag()? {
+                    self.skip(*child, depth + 1)?;
+                }
             }
             Kind::Entity => {
                 self.entity()?;

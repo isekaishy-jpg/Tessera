@@ -21,11 +21,19 @@ mod shared;
 
 pub use scene::LoadOptions;
 
-/// File signature includes an incompatible format version.
-const MAGIC: &[u8; 8] = b"TSECS\0\x01\0";
+/// The first six signature bytes; the family byte and the format version follow.
+const PREFIX: &[u8; 6] = b"TSECS\0";
 
-/// Scene files include the external endpoint directory after their local identities.
-const SCENE_MAGIC: &[u8; 8] = b"TSECS\0\x02\0";
+/// Family byte of a world file.
+const PLAIN: u8 = 1;
+
+/// Family byte of a scene file, which includes the external endpoint directory after its local
+/// identities.
+const EXTENDED: u8 = 2;
+
+/// Format version this build writes. Version 1 adds option and `DVec3` values; a build reads
+/// every version up to its own, since version-0 files hold neither.
+const FORMAT: u8 = 1;
 
 /// Section tag of a dense component column.
 const DENSE_TAG: u8 = 0;
@@ -182,7 +190,8 @@ impl World {
                 .codecs
                 .keys()
                 .any(|(role, _)| *role == Role::Shared);
-        bytes.extend_from_slice(if extended { SCENE_MAGIC } else { MAGIC });
+        bytes.extend_from_slice(PREFIX);
+        bytes.extend_from_slice(&[if extended { EXTENDED } else { PLAIN }, FORMAT]);
         count(&mut bytes, rows.len())?;
         for &(uid, _) in rows {
             bytes.extend_from_slice(&uid.get().to_le_bytes());
@@ -244,11 +253,18 @@ impl World {
     /// Decode a world or scene atomically under the caller's identity and reference policy.
     pub fn load_with(&mut self, bytes: &[u8], options: LoadOptions) -> Result<Vec<Entity>> {
         let mut file = Cursor(bytes);
-        let signature = file.take(MAGIC.len())?;
-        let extended = signature == SCENE_MAGIC;
-        if !extended && signature != MAGIC {
-            return Err(error("unsupported ECS file signature"));
+        let [family, version] = match file.take(PREFIX.len() + 2)?.split_at(PREFIX.len()) {
+            (prefix, &[family @ (PLAIN | EXTENDED), version]) if prefix == PREFIX => {
+                [family, version]
+            }
+            _ => return Err(error("unsupported ECS file signature")),
+        };
+        if version > FORMAT {
+            return Err(error(format!(
+                "unsupported ECS file format version {version}; this build reads up to {FORMAT}"
+            )));
         }
+        let extended = family == EXTENDED;
         let n = file.count()?;
         let directory = file.take(n.checked_mul(8).ok_or_else(|| error("invalid UID count"))?)?;
         let mut uids = Vec::with_capacity(n);

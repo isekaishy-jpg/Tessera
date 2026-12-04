@@ -5,9 +5,11 @@ use super::persist::graph::RelationCodec;
 use super::persist::{Codec, Role};
 use super::snapshot::remap;
 use crate::auxiliary::Auxiliary;
+use crate::column::Mut;
 use crate::reflect::{
-    ByteLayout, DecodeContext, FieldPath, FieldRead, FieldWrite, NativeField, NodeInfo, PathStep,
-    Planned, Result, RuntimeSchema, SchemaInfo, VariantAliases, error, is_identifier,
+    Bound, ByteLayout, DecodeContext, DynError, DynValue, FieldPath, MemberInfo, NativeField,
+    NodeInfo, PathStep, Planned, Result, RuntimeSchema, SchemaInfo, TypedOps, ValuePlan,
+    VariantAliases, error, is_identifier,
 };
 use crate::table::{Location, factory};
 use crate::{Component, ComponentId, Entity, FieldHandle, Reflect, Schema, Storage, Value};
@@ -17,7 +19,10 @@ use std::any::{Any, TypeId};
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+/// A component's construction plan, built on first use and shared by the world's clones.
+type LazyPlan = Arc<OnceLock<std::result::Result<ValuePlan, DynError>>>;
 
 /// Type-specific operations installed once on registration.
 #[derive(Clone)]
@@ -38,8 +43,8 @@ pub(super) struct Descriptor {
 #[derive(Clone)]
 enum Access {
     /// Borrow a Rust component as its logical fields, or edit a validated path through the
-    /// component's tracked mutable borrow.
-    Typed(FieldRead, FieldWrite),
+    /// component's tracked mutable borrow; values build through the construction plan.
+    Typed(TypedOps, LazyPlan),
     /// Compiled layout of a byte-backed component and its storage policy.
     Bytes(Arc<ByteLayout>, Storage),
 }
@@ -59,6 +64,20 @@ pub(super) struct Catalog {
     names: BTreeMap<String, usize>,
 }
 
+/// The live Rust component of `e` at `at`, borrowed from its storage.
+#[inline]
+fn root<T: Component + Reflect>(w: &World, e: Entity, at: Location, id: usize) -> Option<&T> {
+    if T::STORAGE == Storage::Dense {
+        w.tables
+            .values
+            .typed::<T>(id)?
+            .get(at.table as usize)?
+            .get(at.row as usize)
+    } else {
+        w.auxiliary.get(&id)?.get::<T>(e)
+    }
+}
+
 /// Follow the compiled steps while the live component's borrow pins its allocations.
 fn read<'w, T: Component + Reflect>(
     w: &'w World,
@@ -67,15 +86,7 @@ fn read<'w, T: Component + Reflect>(
     id: usize,
     path: &[PathStep],
 ) -> Option<Value<'w>> {
-    let root = if T::STORAGE == Storage::Dense {
-        w.tables
-            .values
-            .typed::<T>(id)?
-            .get(at.table as usize)?
-            .get(at.row as usize)?
-    } else {
-        w.auxiliary.get(&id)?.get::<T>(e)?
-    };
+    let root = root::<T>(w, e, at, id)?;
     let Some((first, rest)) = path.split_first() else {
         return root.leaf();
     };
@@ -86,6 +97,21 @@ fn read<'w, T: Component + Reflect>(
     value.leaf()
 }
 
+/// The tracked mutable borrow of `e`'s Rust component.
+fn component_mut<T: Component + Reflect>(
+    world: &mut World,
+    e: Entity,
+    id: usize,
+) -> Option<Mut<'_, T>> {
+    if T::STORAGE == Storage::Dense && !T::MANAGED {
+        world
+            .live(e)
+            .and_then(|row| world.dense_mut::<T>(row.location, id))
+    } else {
+        world.get_mut::<T>(e)
+    }
+}
+
 /// Use unique typed projections only for the duration of the checked write.
 fn set<T: Component + Reflect>(
     world: &mut World,
@@ -94,14 +120,7 @@ fn set<T: Component + Reflect>(
     path: &[PathStep],
     value: Value<'_>,
 ) -> bool {
-    let component = if T::STORAGE == Storage::Dense && !T::MANAGED {
-        world
-            .live(e)
-            .and_then(|row| world.dense_mut::<T>(row.location, id))
-    } else {
-        world.get_mut::<T>(e)
-    };
-    let Some(mut component) = component else {
+    let Some(mut component) = component_mut::<T>(world, e, id) else {
         return false;
     };
     component.try_update(|v| {
@@ -114,6 +133,73 @@ fn set<T: Component + Reflect>(
         }
         target.assign(value)
     })
+}
+
+/// Read the value `handle` selects in `e`'s Rust component.
+fn read_value<T: Component + Reflect>(
+    w: &World,
+    e: Entity,
+    at: Location,
+    id: usize,
+    handle: &FieldHandle,
+    plan: &ValuePlan,
+) -> std::result::Result<DynValue, DynError> {
+    let root: &dyn Reflect = root::<T>(w, e, at, id).ok_or_else(|| unavailable(handle))?;
+    let value = handle
+        .path
+        .steps()
+        .iter()
+        .try_fold(root, |value, step| value.child(step))
+        .ok_or_else(|| unavailable(handle))?;
+    plan.read(value, handle.path.node())
+}
+
+/// Replace the value `handle` selects in `e`'s Rust component: read the whole component, put
+/// `value` at the path, build the new component, then swap it in with one tracked write. A
+/// failure leaves the component, its change tick and the undo history as they were.
+fn assign_value<T: Component + Reflect>(
+    w: &mut World,
+    e: Entity,
+    id: usize,
+    handle: &FieldHandle,
+    value: &DynValue,
+    plan: &ValuePlan,
+) -> std::result::Result<(), DynError> {
+    let at = w.live(e).ok_or_else(|| unavailable(handle))?.location;
+    let root = root::<T>(w, e, at, id).ok_or_else(|| unavailable(handle))?;
+    let mut whole = plan.read(root, 0)?;
+    let slot = whole
+        .at_mut(&handle.path)
+        .ok_or_else(|| unavailable(handle))?;
+    *slot = value.clone();
+    let built: T = plan.build(&whole, &*w)?;
+    let checkpoint = w.edit_checkpoint();
+    let replaced = component_mut::<T>(w, e, id).is_some_and(|mut component| {
+        component.try_update(|v| {
+            *v = built;
+            true
+        })
+    });
+    if replaced {
+        Ok(())
+    } else {
+        w.reject_grant(e, checkpoint);
+        Err(unavailable(handle))
+    }
+}
+
+/// No value at the handle's path.
+fn unavailable(handle: &FieldHandle) -> DynError {
+    DynError::Unavailable {
+        path: handle.path.text().to_owned(),
+    }
+}
+
+/// The construction plan of a typed descriptor, built on first use.
+fn plan<'p>(lazy: &'p LazyPlan, schema: &Schema) -> std::result::Result<&'p ValuePlan, DynError> {
+    lazy.get_or_init(|| ValuePlan::new(schema))
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 impl World {
@@ -164,7 +250,15 @@ impl World {
                 schema: Arc::new(schema),
                 aliases,
                 info: Arc::new(info),
-                access: Access::Typed(read::<T>, set::<T>),
+                access: Access::Typed(
+                    TypedOps {
+                        read: read::<T>,
+                        write: set::<T>,
+                        read_value: read_value::<T>,
+                        assign_value: assign_value::<T>,
+                    },
+                    LazyPlan::default(),
+                ),
             },
         );
         self.reflection
@@ -491,21 +585,24 @@ impl World {
             .get(&(id.index as usize))
             .ok_or_else(|| error("component has no field schema"))?;
         let path = FieldPath::new(descriptor.schema.clone(), path)?;
+        let bound = match &descriptor.access {
+            Access::Typed(ops, _) => Bound::Typed(*ops),
+            Access::Bytes(layout, _) => {
+                Bound::Bytes(Arc::clone(layout), layout.field(path.steps()))
+            }
+        };
         Ok(FieldHandle {
-            reader: match descriptor.access {
-                Access::Typed(read, _) => Some(read),
-                _ => None,
-            },
-            writer: match descriptor.access {
-                Access::Typed(_, write) => Some(write),
-                _ => None,
-            },
-            byte: self
-                .byte_layout(id)
-                .and_then(|(layout, _)| layout.field(path.steps())),
+            bound,
             component: id,
             path,
         })
+    }
+
+    /// The annotations of the nearest struct member or variant field on the handle's path: the
+    /// selected member itself, or the member holding the selected element or entry. `None` for
+    /// a root path or a handle of another world or registration.
+    pub fn field_info(&self, handle: &FieldHandle) -> Option<&MemberInfo> {
+        self.field_descriptor(handle)?.info.member_at(&handle.path)
     }
 
     /// Resolve a fixed native leaf for this registered Rust component and build.
@@ -533,12 +630,126 @@ impl World {
         if handle.component.world != self.id {
             return None;
         }
-        if let Some(read) = handle.reader {
-            let at = self.live(e)?.location;
-            let steps = handle.path.steps();
-            return read(self, e, at, handle.component.index as usize, steps);
+        match &handle.bound {
+            Bound::Typed(ops) => {
+                let at = self.live(e)?.location;
+                let steps = handle.path.steps();
+                (ops.read)(self, e, at, handle.component.index as usize, steps)
+            }
+            Bound::Bytes(_, field) => field.as_ref()?.read(self.get_bytes(e, handle.component)?),
         }
-        handle.byte?.read(self.get_bytes(e, handle.component)?)
+    }
+
+    /// Read the value a handle selects: a leaf, struct, enum, collection or option.
+    /// [`DynError::Unavailable`] for a missing row or component, an empty option or inactive
+    /// variant on the path, or a missing element or entry.
+    pub fn read_value(
+        &self,
+        e: Entity,
+        handle: &FieldHandle,
+    ) -> std::result::Result<DynValue, DynError> {
+        let descriptor = self
+            .field_descriptor(handle)
+            .ok_or_else(|| foreign(handle))?;
+        match (&handle.bound, &descriptor.access) {
+            (Bound::Typed(ops), Access::Typed(_, lazy)) => {
+                let plan = plan(lazy, &descriptor.schema)?;
+                let at = self.live(e).ok_or_else(|| unavailable(handle))?.location;
+                let id = handle.component.index as usize;
+                (ops.read_value)(self, e, at, id, handle, plan)
+            }
+            (Bound::Bytes(layout, _), _) => {
+                let bytes = self
+                    .get_bytes(e, handle.component)
+                    .ok_or_else(|| unavailable(handle))?;
+                layout.read_value(bytes, &handle.path)
+            }
+            _ => Err(foreign(handle)),
+        }
+    }
+
+    /// Replace the value a handle selects, nested values included, in one tracked write.
+    /// Members `value` leaves out take their declared defaults, else their missing values (zero
+    /// bytes in a runtime record). Every entity in `value` must be alive. A failure changes
+    /// neither the component nor its change tick nor the undo history.
+    pub fn assign_value(
+        &mut self,
+        e: Entity,
+        handle: &FieldHandle,
+        value: &DynValue,
+    ) -> std::result::Result<(), DynError> {
+        let descriptor = self
+            .field_descriptor(handle)
+            .ok_or_else(|| foreign(handle))?;
+        self.check_entities(handle, value)?;
+        match (&handle.bound, &descriptor.access) {
+            (Bound::Typed(ops), Access::Typed(_, lazy)) => {
+                let lazy = Arc::clone(lazy);
+                let plan = plan(&lazy, &descriptor.schema)?;
+                let id = handle.component.index as usize;
+                (ops.assign_value)(self, e, id, handle, value, plan)
+            }
+            (Bound::Bytes(layout, _), _) => {
+                let mut copy = self
+                    .get_bytes(e, handle.component)
+                    .ok_or_else(|| unavailable(handle))?
+                    .to_vec();
+                layout.write_value(&mut copy, &handle.path, value)?;
+                let checkpoint = self.edit_checkpoint();
+                let key = handle.component.index as usize;
+                let written = self.record_mut(e, key).is_some_and(|mut bytes| {
+                    bytes.try_update(|bytes| {
+                        bytes.copy_from_slice(&copy);
+                        true
+                    })
+                });
+                if written {
+                    Ok(())
+                } else {
+                    self.reject_grant(e, checkpoint);
+                    Err(unavailable(handle))
+                }
+            }
+            _ => Err(foreign(handle)),
+        }
+    }
+
+    /// Refuse a value holding an entity that is not alive in this world.
+    fn check_entities(
+        &self,
+        handle: &FieldHandle,
+        value: &DynValue,
+    ) -> std::result::Result<(), DynError> {
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            match value {
+                DynValue::Entity(e) if !self.contains(*e) => {
+                    return Err(DynError::DeadEntity {
+                        path: handle.path.text().to_owned(),
+                    });
+                }
+                DynValue::Struct(members) | DynValue::Enum(_, members) => {
+                    pending.extend(members.iter().map(|(_, v)| v));
+                }
+                DynValue::List(items) => pending.extend(items),
+                DynValue::Map(entries) => {
+                    pending.extend(entries.iter().flat_map(|(k, v)| [k, v]));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The tracked mutable borrow of `e`'s runtime record under descriptor `key`, in its sparse
+    /// store or its dense column.
+    fn record_mut(&mut self, e: Entity, key: usize) -> Option<Mut<'_, Box<[u8]>>> {
+        if self.auxiliary.contains_key(&key) {
+            self.aux_mut::<Box<[u8]>>(e, key)
+        } else {
+            let at = self.live(e)?.location;
+            self.dense_mut::<Box<[u8]>>(at, key)
+        }
     }
 
     /// Assign a compatible leaf and stamp the owning row on success.
@@ -552,8 +763,8 @@ impl World {
             return Err(error("foreign field handle"));
         }
         let checkpoint = self.edit_checkpoint();
-        let written = if let Some(write) = handle.writer {
-            write(
+        let written = if let Bound::Typed(ops) = &handle.bound {
+            (ops.write)(
                 self,
                 e,
                 handle.component.index as usize,
@@ -561,20 +772,14 @@ impl World {
                 value,
             )
         } else {
-            let field = handle
-                .byte
-                .ok_or_else(|| error("runtime field is not a scalar"))?;
-            let at = self
-                .live(e)
-                .ok_or_else(|| error("entity has no live row"))?
-                .location;
-            let key = handle.component.index as usize;
-            let bytes = if self.auxiliary.contains_key(&key) {
-                self.aux_mut::<Box<[u8]>>(e, key)
-            } else {
-                self.dense_mut::<Box<[u8]>>(at, key)
+            let Bound::Bytes(_, Some(field)) = handle.bound else {
+                return Err(error("runtime field is not a scalar"));
             };
-            bytes.is_some_and(|mut bytes| bytes.try_update(|b| field.write(b, value)))
+            if !self.contains(e) {
+                return Err(error("entity has no live row"));
+            }
+            self.record_mut(e, handle.component.index as usize)
+                .is_some_and(|mut bytes| bytes.try_update(|b| field.write(b, value)))
         };
         if written {
             Ok(())
@@ -582,6 +787,14 @@ impl World {
             self.reject_grant(e, checkpoint);
             Err(error("unavailable or incompatible field"))
         }
+    }
+}
+
+/// A handle of another world or registration.
+fn foreign(handle: &FieldHandle) -> DynError {
+    DynError::Invalid {
+        path: handle.path.text().to_owned(),
+        message: "foreign field handle".to_owned(),
     }
 }
 

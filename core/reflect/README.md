@@ -14,22 +14,48 @@ does not depend on the ECS.
   - type: `script_name = "..."` (an ASCII identifier; the default is the type's ident, or no
     name when the ident is not ASCII) and `tag(key = "value", ...)`;
   - field: `read_only`, `hidden`, `min = ..` with `max = ..` (inclusive, finite, numeric fields
-    only), `scope = "server|client|editor|mods"` (default every context), `opaque` and `tag(..)`;
+    only), `scope = "server|client|editor|mods"` (default every context), `opaque` (integer
+    fields only), `default` or `default = path` and `tag(..)`;
   - variant: `hidden`, `scope` and `tag(..)`.
 
   Each flag appears once per item; `tag(..)` may repeat with distinct keys. `Schema::planned`
   returns the schema with its reference plan, variant aliases and annotations, each node with its
-  Rust type path. `SchemaInfo::validate` checks hand-built tables. The engine stores the flags;
-  script layers enforce them.
-- `FieldPath::new(schema, "stats.hp")` checks a path once; `steps()` and `kind()` drive reads
-  and writes of a live value.
+  Rust type path. `SchemaInfo::validate` checks hand-built tables; `range` and `opaque` see
+  through options. `SchemaInfo::member_at(&path)` gives the annotations of the nearest member on
+  a path. The engine stores the flags; script layers enforce them.
+- A member absent from saved or constructed data takes its declared default (`default` uses the
+  type's `Default`, a bound the derive adds for a generic member; `default = path` calls
+  `path()`), else its type's `Reflect::missing`. `MemberInfo::default_value` holds the declared
+  default as a `DynValue`.
+- `Option<T>` saves a presence byte (0 empty, 1 present), then the payload. A saved `T` loads
+  into `Option<T>`; a saved `Option<T>` loads into `T`, an empty one taking the member's absent
+  value. Paths pass through options without a step. An empty option reads as `Value::None`;
+  writing `Value::None` empties it, and writing a leaf into an empty one fills it.
+- `DVec3` is a leaf of three `f64`. `WorldTransform` is a struct of `translation`, `rotation` and
+  `scale`; its absent members take the identity's values.
+- `FieldPath::new(schema, "stats.hp")` checks a path once; `steps()`, `kind()` and
+  `inner_kind()` (the kind behind options) drive reads and writes of a live value. `text()` is
+  the canonical text, the same for a parsed and a composed path. `field`, `index`, `key` and
+  `variant_field` add one checked step.
+- `DynValue` carries any reflected value by member and variant names. `DynValue::of(&value)`
+  reads one, and `at_mut(&path)` selects the part a path names. `DynValue::from(leaf)` and
+  `as_leaf(&kind, path)` convert between a `Value` leaf and a `DynValue`.
+  `ValuePlan::new(&schema)` builds a value of that schema from a `DynValue` with `build`,
+  members it leaves out taking their absent values, and reads any node with `read`. These APIs
+  return a `DynError` that names the canonical path; `Kind::name` names the expected kind.
+- `DynValue::Number`, a script number, converts into an integer only when it is integral and at
+  most `MAX_EXACT_INTEGER` (2^53 - 1). `Value::as_f64` and `DynValue::as_f64` refuse a larger
+  `u64`.
 - `Encoder::new(bytes, ids)` writes values; `ids` gives each `Entity` its stable number.
   `Decoder::new(bytes, plan, ids, context)` reads them under a `DecodePlan` that maps a saved
-  schema onto the current one by name. A `DecodeContext` lends resources to codecs such as
-  asset handles.
+  schema onto the current one by name. `Decoder::item` reads a nested value; `Decoder::member`
+  reads a struct member or variant field and takes the given absent value where the input
+  holds an empty option. A `DecodeContext` lends resources to codecs such as asset handles.
 - `RuntimeSchema` and `ByteLayout` declare and check fixed-layout byte records; `ByteField`
-  reads and writes one leaf. `ByteLayout::schema()` numbers nodes in preorder of the
-  declaration, the numbering runtime annotations use.
+  reads and writes one leaf, and `ByteLayout::read_value` and `write_value` read and write the
+  `DynValue` a path selects, members a written value leaves out taking zero bytes.
+  `ByteLayout::schema()` numbers nodes in preorder of the declaration, the numbering runtime
+  annotations use.
 - `EntityMapper` and `References` rebind entity fields during clones and transfers, visiting
   only the types that can reach an entity.
 

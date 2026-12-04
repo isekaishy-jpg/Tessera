@@ -156,9 +156,9 @@ fn rejects_invalid_scalars_names_references_and_cycles() {
     // each link's UID (8).
     let live = label - 5;
     let first_link = label + LABEL.len() + 4..label + LABEL.len() + 12;
-    // The file-kind byte of the magic (`TSECS\0`, kind, reserved).
-    let kind = 6;
-    for (pos, value) in [(live, 2), (label, 0xff), (0, 0), (kind, 99)] {
+    // The family byte of the signature (`TSECS\0`, family, version).
+    let family = 6;
+    for (pos, value) in [(live, 2), (label, 0xff), (0, 0), (family, 99)] {
         let mut invalid = file.clone();
         invalid[pos] = value;
         assert!(!exercise(&invalid));
@@ -177,6 +177,54 @@ fn rejects_invalid_scalars_names_references_and_cycles() {
     let mut extra = file;
     extra.push(1);
     assert!(!exercise(&extra));
+}
+
+#[test]
+fn files_carry_their_family_and_format_version() {
+    let file = fixture();
+    assert_eq!(file[..8], *b"TSECS\0\x01\x01");
+    let mut older = file.clone();
+    older[7] = 0;
+    assert!(exercise(&older));
+    let mut future = file;
+    future[7] = 2;
+    let error = World::new().load(&future).unwrap_err();
+    assert!(error.to_string().contains("format version 2"), "{error}");
+    assert!(!exercise(&future));
+}
+
+/// A settings component before it gained a defaulted member.
+#[derive(Clone, Component, Reflect)]
+#[reflect(name = "Settings")]
+struct SettingsV1 {
+    volume: u32,
+}
+
+/// `SettingsV1` with a member that declares its default.
+#[derive(Clone, Component, Reflect)]
+#[reflect(name = "Settings")]
+struct Settings {
+    volume: u32,
+    #[reflect(default = default_title)]
+    title: String,
+}
+
+/// The declared title.
+fn default_title() -> String {
+    "untitled".to_owned()
+}
+
+#[test]
+fn a_member_added_after_a_save_loads_with_its_declared_default() {
+    let mut old = World::new();
+    old.persist::<SettingsV1>().unwrap();
+    old.spawn((SettingsV1 { volume: 3 },)).unwrap();
+    let file = old.save().unwrap();
+    let mut new = World::new();
+    new.persist::<Settings>().unwrap();
+    let row = new.load(&file).unwrap()[0];
+    let settings = new.get::<Settings>(row).unwrap();
+    assert_eq!((settings.volume, settings.title.as_str()), (3, "untitled"));
 }
 
 /// Small reproducible generator with a nonzero state.

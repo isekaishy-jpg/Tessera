@@ -16,6 +16,9 @@ mod contracts;
 #[path = "reflection/runtime_storage.rs"]
 mod runtime_storage;
 
+#[path = "reflection/values.rs"]
+mod values;
+
 #[derive(Clone, Reflect, Debug, PartialEq)]
 enum Action<T> {
     Idle,

@@ -33,7 +33,7 @@ impl References {
                         v.fields.iter().for_each(|f| edge(f.node));
                     }
                 }
-                Kind::List(child) | Kind::Array(child, 1..) => edge(*child),
+                Kind::List(child) | Kind::Array(child, 1..) | Kind::Option(child) => edge(*child),
                 Kind::Map(key, value) => {
                     edge(*key);
                     edge(*value);
@@ -85,7 +85,7 @@ impl EntityMapper<'_> {
     /// its remaining entries. Discard the value on error, as world operations discard their
     /// private copies.
     pub fn apply<T: Reflect>(value: &mut T, map: &dyn Fn(Entity) -> Entity) -> Result<()> {
-        Schema::planned::<T>().references.bind(map).visit(value)
+        Schema::references::<T>().bind(map).visit(value)
     }
 
     /// Visit a nested value only when its type can contain an entity. Errors leave the value

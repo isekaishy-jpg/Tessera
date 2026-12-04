@@ -1,10 +1,13 @@
 //! Safe conversions between Rust scalars and logical wire values.
 
 use super::{
-    Decoder, Encoder, Kind, NativeField, PathStep, Reflect, Result, SchemaBuilder, Value, error,
+    Decoder, Encoder, Kind, NativeField, NodeInfo, PathStep, Reflect, Result, SchemaBuilder, Value,
+    error,
 };
 use crate::Entity;
-use tessera_math::{Quat, Vec3};
+use std::borrow::Cow;
+use std::mem::offset_of;
+use tessera_math::{DVec3, Quat, Vec3, WorldTransform};
 
 /// Project, assign and default a copyable scalar.
 macro_rules! scalar_access {
@@ -146,6 +149,15 @@ impl Reflect for Entity {
         input.entity()
     }
 
+    /// An entity has no missing value, so only an entity leaf builds one.
+    #[inline]
+    fn from_leaf(value: Value<'_>) -> Option<Self> {
+        match value {
+            Value::Entity(e) => Some(e),
+            _ => None,
+        }
+    }
+
     #[inline]
     fn leaf(&self) -> Option<Value<'_>> {
         Some(Value::Entity(*self))
@@ -170,7 +182,7 @@ impl Reflect for Entity {
 
 /// Fixed float vectors retain their distinct logical type when saved.
 macro_rules! vector {
-    ($ty:ident, $n:literal) => {
+    ($ty:ident, $element:ty, $n:literal) => {
         impl Reflect for $ty {
             #[inline]
             fn native_field(path: &[PathStep]) -> Option<NativeField> {
@@ -194,9 +206,10 @@ macro_rules! vector {
 
             #[inline]
             fn decode(input: &mut Decoder<'_, '_>, _: usize) -> Result<Self> {
-                let bytes = input.take(4 * $n)?;
+                const WIDTH: usize = size_of::<$element>();
+                let bytes = input.take(WIDTH * $n)?;
                 Ok(Self::from_array(std::array::from_fn(|i| {
-                    f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+                    <$element>::from_le_bytes(bytes[i * WIDTH..(i + 1) * WIDTH].try_into().unwrap())
                 })))
             }
 
@@ -223,5 +236,84 @@ macro_rules! vector {
     };
 }
 
-vector!(Vec3, 3);
-vector!(Quat, 4);
+vector!(Vec3, f32, 3);
+vector!(DVec3, f64, 3);
+vector!(Quat, f32, 4);
+
+/// Script name of [`WorldTransform`].
+static WORLD_TRANSFORM_INFO: NodeInfo = NodeInfo {
+    name: Cow::Borrowed("WorldTransform"),
+    ..NodeInfo::EMPTY
+};
+
+/// A struct of its three members. Members absent from saved or constructed data take the
+/// identity's values.
+impl Reflect for WorldTransform {
+    fn info() -> &'static NodeInfo {
+        &WORLD_TRANSFORM_INFO
+    }
+
+    fn describe(builder: &mut SchemaBuilder) -> Kind {
+        Kind::Struct(vec![
+            builder.field::<DVec3>("translation"),
+            builder.field::<Quat>("rotation"),
+            builder.field::<Vec3>("scale"),
+        ])
+    }
+
+    fn native_field(path: &[PathStep]) -> Option<NativeField> {
+        let (PathStep::Field(i), tail) = path.split_first()? else {
+            return None;
+        };
+        let (offset, mut leaf) = match i {
+            0 => (offset_of!(Self, translation), DVec3::native_field(tail)?),
+            1 => (offset_of!(Self, rotation), Quat::native_field(tail)?),
+            2 => (offset_of!(Self, scale), Vec3::native_field(tail)?),
+            _ => return None,
+        };
+        leaf.offset += offset;
+        Some(leaf)
+    }
+
+    fn encode(&self, out: &mut Encoder<'_>) -> Result<()> {
+        out.item(&self.translation)?;
+        out.item(&self.rotation)?;
+        out.item(&self.scale)
+    }
+
+    fn decode(input: &mut Decoder<'_, '_>, node: usize) -> Result<Self> {
+        let identity = Self::IDENTITY;
+        let mut value = identity;
+        input.fields(node, |input, index, child| {
+            match index {
+                0 => value.translation = input.member(child, || Ok(identity.translation))?,
+                1 => value.rotation = input.member(child, || Ok(identity.rotation))?,
+                _ => value.scale = input.member(child, || Ok(identity.scale))?,
+            }
+            Ok(())
+        })?;
+        Ok(value)
+    }
+
+    fn missing() -> Result<Self> {
+        Ok(Self::IDENTITY)
+    }
+
+    fn child(&self, step: &PathStep) -> Option<&dyn Reflect> {
+        match step {
+            PathStep::Field(0) => Some(&self.translation),
+            PathStep::Field(1) => Some(&self.rotation),
+            PathStep::Field(2) => Some(&self.scale),
+            _ => None,
+        }
+    }
+
+    fn child_mut(&mut self, step: &PathStep) -> Option<&mut dyn Reflect> {
+        match step {
+            PathStep::Field(0) => Some(&mut self.translation),
+            PathStep::Field(1) => Some(&mut self.rotation),
+            PathStep::Field(2) => Some(&mut self.scale),
+            _ => None,
+        }
+    }
+}

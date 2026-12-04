@@ -78,7 +78,7 @@ fn save_column<T: Reflect + Component>(
     for (i, &(_, entity)) in rows.iter().enumerate() {
         if let Some(value) = w.get::<T>(entity) {
             out.count(i)?;
-            value.encode(out)?;
+            out.item(value)?;
             count += 1;
         }
     }
@@ -101,7 +101,7 @@ fn stage_column<T: Reflect + Component>(
         if i >= n || previous.is_some_and(|p| p >= i) {
             return Err(error("invalid component owner"));
         }
-        entries.push((i, T::decode(input, 0)?));
+        entries.push((i, input.item::<T>(0)?));
         previous = Some(i);
     }
     Ok(Box::new(Column(entries)))
@@ -140,7 +140,7 @@ pub(super) fn resource<T: Reflect>() -> Codec {
         aliases,
         save: |w, _, out| match w.resource::<T>() {
             Some(value) => {
-                value.encode(out)?;
+                out.item(value)?;
                 Ok(1)
             }
             None => Ok(0),
@@ -149,7 +149,7 @@ pub(super) fn resource<T: Reflect>() -> Codec {
             if records != 1 {
                 return Err(error("invalid resource count"));
             }
-            Ok(Box::new(Singleton(T::decode(input, 0)?)))
+            Ok(Box::new(Singleton(input.item::<T>(0)?)))
         },
     }
 }

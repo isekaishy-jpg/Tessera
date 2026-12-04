@@ -4,15 +4,17 @@
 use crate::table::Location;
 use crate::{Component, ComponentId, Entity, World};
 use std::marker::PhantomData;
+use std::sync::Arc;
 /// The derive's generated code reaches its constructors through this path in crates that
 /// depend only on the ECS.
 #[doc(hidden)]
 pub use tessera_reflect::__internal;
 pub use tessera_reflect::{
-    ByteField, ByteLayout, DecodeContext, DecodePlan, Decoder, Encoder, EntityMapper, Field,
-    FieldPath, Kind, MapKey, MemberInfo, NativeField, NodeInfo, PathStep, Planned, References,
-    Reflect, ReflectError, Result, RuntimeField, RuntimeSchema, RuntimeType, Schema, SchemaBuilder,
-    SchemaInfo, Scope, Tag, Value, Variant, VariantAliases, VariantInfo, is_identifier,
+    ByteField, ByteLayout, DecodeContext, DecodePlan, Decoder, DynError, DynValue, Encoder,
+    EntityMapper, Field, FieldPath, Kind, MAX_EXACT_INTEGER, MapKey, MemberInfo, NativeField,
+    NodeInfo, PathStep, Planned, References, Reflect, ReflectError, Result, RuntimeField,
+    RuntimeSchema, RuntimeType, Schema, SchemaBuilder, SchemaInfo, Scope, Tag, Value, ValuePlan,
+    Variant, VariantAliases, VariantInfo, is_identifier,
 };
 
 /// Enrolls the declared component's own reflection schema during storage preparation.
@@ -56,15 +58,55 @@ pub(crate) type FieldRead =
 /// Tracked projection bound to the registered native root.
 pub(crate) type FieldWrite = fn(&mut World, Entity, usize, &[PathStep], Value<'_>) -> bool;
 
+/// Read of the value a handle selects in a registered Rust component.
+pub(crate) type ValueRead = fn(
+    &World,
+    Entity,
+    Location,
+    usize,
+    &FieldHandle,
+    &ValuePlan,
+) -> std::result::Result<DynValue, DynError>;
+
+/// Replacement of the value a handle selects in a registered Rust component, in one tracked
+/// write.
+pub(crate) type ValueAssign = fn(
+    &mut World,
+    Entity,
+    usize,
+    &FieldHandle,
+    &DynValue,
+    &ValuePlan,
+) -> std::result::Result<(), DynError>;
+
+/// Field operations monomorphized for one registered Rust component.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TypedOps {
+    /// Leaf read.
+    pub(crate) read: FieldRead,
+    /// Tracked leaf write.
+    pub(crate) write: FieldWrite,
+    /// Value read.
+    pub(crate) read_value: ValueRead,
+    /// Tracked value replacement.
+    pub(crate) assign_value: ValueAssign,
+}
+
+/// How a handle reaches its component's storage.
+#[derive(Clone, Debug)]
+pub(crate) enum Bound {
+    /// A registered Rust component.
+    Typed(TypedOps),
+    /// A runtime record's layout and the selected leaf, `None` for a path that ends at a struct
+    /// or array.
+    Bytes(Arc<ByteLayout>, Option<ByteField>),
+}
+
 /// Reusable path in one world's component schema.
 #[derive(Clone, Debug)]
 pub struct FieldHandle {
-    /// Typed reader bound to this immutable descriptor registration.
-    pub(crate) reader: Option<FieldRead>,
-    /// Tracked writer paired with the typed reader.
-    pub(crate) writer: Option<FieldWrite>,
-    /// Precomputed byte offset for runtime leaves.
-    pub(crate) byte: Option<ByteField>,
+    /// Storage access bound to this immutable descriptor registration.
+    pub(crate) bound: Bound,
     /// Qualified component identity.
     pub(crate) component: ComponentId,
     /// Checked steps, pinning the exact registration used to compile them.
@@ -81,6 +123,45 @@ impl FieldHandle {
     /// Component to which this handle belongs.
     pub fn component(&self) -> ComponentId {
         self.component
+    }
+
+    /// The checked path: its canonical `text()` and `inner_kind()`.
+    #[inline]
+    pub fn path(&self) -> &FieldPath {
+        &self.path
+    }
+
+    /// The handle of struct member `name` of the selected struct.
+    pub fn field(&self, name: &str) -> std::result::Result<Self, DynError> {
+        Ok(self.with(self.path.field(name)?))
+    }
+
+    /// The handle of element `index` of the selected list or array.
+    pub fn index(&self, index: usize) -> std::result::Result<Self, DynError> {
+        Ok(self.with(self.path.index(index)?))
+    }
+
+    /// The handle of the value under `key` in the selected map.
+    pub fn key(&self, key: MapKey) -> std::result::Result<Self, DynError> {
+        Ok(self.with(self.path.key(key)?))
+    }
+
+    /// The handle of payload field `field` of variant `variant` of the selected enum.
+    pub fn variant_field(&self, variant: &str, field: &str) -> std::result::Result<Self, DynError> {
+        Ok(self.with(self.path.variant_field(variant, field)?))
+    }
+
+    /// This handle's access bound to `path`, a path composed from its own.
+    fn with(&self, path: FieldPath) -> Self {
+        let bound = match &self.bound {
+            Bound::Typed(ops) => Bound::Typed(*ops),
+            Bound::Bytes(layout, _) => Bound::Bytes(Arc::clone(layout), layout.field(path.steps())),
+        };
+        Self {
+            bound,
+            component: self.component,
+            path,
+        }
     }
 }
 

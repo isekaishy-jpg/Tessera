@@ -4,7 +4,7 @@
 //! table never enters the schema, so annotations change neither `Schema` equality nor save
 //! bytes. The engine stores and serves annotations; script layers enforce the flags.
 
-use super::{Kind, Result, Schema, error};
+use super::{DynValue, FieldPath, Kind, PathStep, Result, Schema, error};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::BitOr;
@@ -90,14 +90,17 @@ pub struct MemberInfo {
     pub range: Option<(f64, f64)>,
     /// Contexts in which scripts see the member.
     pub scope: Scope,
-    /// Scripts receive the value as an opaque handle, never as a number.
+    /// Scripts receive the value as an opaque handle, never as a number; integer members only.
     pub opaque: bool,
     /// Open tags.
     pub tags: Cow<'static, [Tag]>,
+    /// The declared default (`#[reflect(default)]` or `#[reflect(default = path)]`) an absent
+    /// member takes, or `None` when the member declares none.
+    pub default_value: Option<DynValue>,
 }
 
 impl MemberInfo {
-    /// No doc, no flags, no range, every context, no tags.
+    /// No doc, no flags, no range, every context, no tags, no declared default.
     const EMPTY: Self = Self {
         doc: Cow::Borrowed(""),
         read_only: false,
@@ -106,6 +109,7 @@ impl MemberInfo {
         scope: Scope::ALL,
         opaque: false,
         tags: Cow::Borrowed(&[]),
+        default_value: None,
     };
 }
 
@@ -221,9 +225,37 @@ impl SchemaInfo {
         self.nodes.get(i).unwrap_or(&EMPTY_NODE)
     }
 
+    /// The annotations of the nearest struct member or variant field on `path`, a path on the
+    /// schema these annotations describe: the selected member itself, or the member holding the
+    /// selected element or entry. `None` for a root path.
+    pub fn member_at(&self, path: &FieldPath) -> Option<&MemberInfo> {
+        let schema = path.schema();
+        let mut node = 0;
+        let mut member = None;
+        for step in path.steps() {
+            node = schema.inner(node);
+            let info = self.node(node);
+            node = match (step, &schema.nodes[node]) {
+                (PathStep::Field(i), Kind::Struct(fields)) => {
+                    member = Some(info.member(*i));
+                    fields[*i].node
+                }
+                (PathStep::Variant(v, f), Kind::Enum(variants)) => {
+                    member = Some(info.variant(*v).field(*f));
+                    variants[*v].fields[*f].node
+                }
+                (PathStep::Index(_), Kind::List(child) | Kind::Array(child, _))
+                | (PathStep::Key(_), Kind::Map(_, child)) => *child,
+                _ => return None,
+            };
+        }
+        member
+    }
+
     /// Check that the annotations fit `schema`: no more nodes than the schema, member and variant
     /// lists empty or matching each node's kind, ranges only on numeric members with finite
-    /// ordered bounds, script names that are ASCII identifiers and tag keys unique per item.
+    /// ordered bounds, `opaque` only on integer members, script names that are ASCII identifiers
+    /// and tag keys unique per item. `range` and `opaque` see through options.
     pub fn validate(&self, schema: &Schema) -> Result<()> {
         if self.nodes.len() > schema.nodes.len() {
             return Err(error("annotations name more nodes than the schema"));
@@ -272,11 +304,18 @@ fn members(infos: &[MemberInfo], fields: &[super::Field], schema: &Schema) -> Re
     }
     for (info, field) in infos.iter().zip(fields) {
         unique_tags(&info.tags, || field.name.clone())?;
+        let kind = &schema.nodes[schema.inner(field.node)];
+        if info.opaque && !matches!(kind, Kind::U32 | Kind::I32 | Kind::U64) {
+            return Err(error(format!(
+                "opaque on non-integer member {}",
+                field.name
+            )));
+        }
         let Some((min, max)) = info.range else {
             continue;
         };
         let numeric = matches!(
-            schema.nodes[field.node],
+            kind,
             Kind::U32 | Kind::I32 | Kind::U64 | Kind::F32 | Kind::F64
         );
         if !numeric {
@@ -313,7 +352,41 @@ pub fn is_identifier(name: &str) -> bool {
 #[doc(hidden)]
 pub mod __internal {
     use super::{MemberInfo, NodeInfo, Scope, Tag, VariantInfo};
+    use crate::{Kind, Reflect, Schema, dynamic};
     use std::borrow::Cow;
+
+    /// Store `value` as the declared default of struct field `field` of the type at `node`, or
+    /// of field `field` of variant `variant`. A value the reader cannot read is left out.
+    pub fn member_default<T: Reflect>(
+        info: &mut NodeInfo,
+        schema: &Schema,
+        node: usize,
+        variant: Option<usize>,
+        field: usize,
+        value: &T,
+    ) {
+        let child = match (&schema.nodes[node], variant) {
+            (Kind::Struct(fields), None) => fields.get(field),
+            (Kind::Enum(variants), Some(v)) => variants.get(v).and_then(|v| v.fields.get(field)),
+            _ => None,
+        };
+        let Some(child) = child else {
+            return;
+        };
+        let Ok(default) = dynamic::read(value, schema, child.node) else {
+            return;
+        };
+        let members = match variant {
+            None => info.members.to_mut(),
+            Some(v) => match info.variants.to_mut().get_mut(v) {
+                Some(v) => v.fields.to_mut(),
+                None => return,
+            },
+        };
+        if let Some(member) = members.get_mut(field) {
+            member.default_value = Some(default);
+        }
+    }
 
     /// A node's annotations from static tables; the schema builder fills `rust`.
     pub const fn node(
@@ -351,6 +424,7 @@ pub mod __internal {
             scope,
             opaque,
             tags: Cow::Borrowed(tags),
+            default_value: None,
         }
     }
 

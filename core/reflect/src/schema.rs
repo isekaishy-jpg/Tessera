@@ -1,7 +1,7 @@
 //! Finite schema graphs shared by inspector paths and wire plans.
 
 use super::remap::References;
-use super::{MAX_DEPTH, MAX_SCHEMA_NODES, Reflect, Result, SchemaInfo, error};
+use super::{MAX_DEPTH, MAX_SCHEMA_NODES, NodeInfo, Reflect, Result, SchemaInfo, error};
 use serde::{Deserialize, Serialize};
 use std::any::{TypeId, type_name};
 use std::borrow::Cow;
@@ -52,6 +52,8 @@ pub enum Kind {
     Entity,
     /// Three single-precision axes.
     Vec3,
+    /// Three double-precision axes.
+    DVec3,
     /// Four single-precision quaternion components.
     Quat,
     /// Named members, including tuple positions named by their decimal index.
@@ -64,7 +66,37 @@ pub enum Kind {
     List(usize),
     /// Key and value nodes.
     Map(usize, usize),
+    /// Payload node of a value that may be absent. Paths pass through it without a step.
+    Option(usize),
 }
+
+impl Kind {
+    /// The kind's name in errors, such as `u32`, `struct` or `option`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Bool => "bool",
+            Self::U32 => "u32",
+            Self::I32 => "i32",
+            Self::U64 => "u64",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+            Self::String => "string",
+            Self::Entity => "entity",
+            Self::Vec3 => "vec3",
+            Self::DVec3 => "dvec3",
+            Self::Quat => "quat",
+            Self::Struct(_) => "struct",
+            Self::Enum(_) => "enum",
+            Self::Array(..) => "array",
+            Self::List(_) => "list",
+            Self::Map(..) => "map",
+            Self::Option(_) => "option",
+        }
+    }
+}
+
+/// A type's declared-default filler, run once its schema is complete.
+type Defaults = fn(&mut NodeInfo, &Schema, usize);
 
 /// An owned schema whose root is node zero. Recursive containers refer back to earlier nodes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +116,8 @@ pub struct SchemaBuilder {
     aliases: VariantAliases,
     /// Annotations by node, kept out of the serialized schema.
     info: SchemaInfo,
+    /// Each node's declared-default filler, deferred until the schema is complete.
+    defaults: Vec<(usize, Defaults)>,
 }
 
 /// A schema with the reference plan, variant aliases and annotations built in the same pass.
@@ -131,6 +165,7 @@ impl SchemaBuilder {
         let mut info = T::info().clone();
         info.rust = Cow::Borrowed(type_name::<T>());
         self.info.nodes.push(info);
+        self.defaults.push((id, T::declared_defaults));
         self.nodes.push(Kind::Bool);
         self.nodes[id] = T::describe(self);
         id
@@ -156,18 +191,44 @@ impl Schema {
     }
 
     /// Build the schema, its automatic reference plan and its annotations from the same type
-    /// directory.
+    /// directory. Declared member defaults are read once the schema is complete, so a recursive
+    /// type's default never builds a schema.
     pub fn planned<T: Reflect>() -> Planned {
         let mut builder = SchemaBuilder::default();
         builder.node::<T>();
-        Planned {
-            references: References::new(&builder.nodes, builder.ids),
-            schema: Self {
-                nodes: builder.nodes,
-            },
-            aliases: builder.aliases,
-            info: builder.info,
+        let schema = Self {
+            nodes: builder.nodes,
+        };
+        let mut info = builder.info;
+        for (node, fill) in builder.defaults {
+            fill(&mut info.nodes[node], &schema, node);
         }
+        Planned {
+            references: References::new(&schema.nodes, builder.ids),
+            schema,
+            aliases: builder.aliases,
+            info,
+        }
+    }
+
+    /// The reference plan of `T` alone, without reading declared defaults, for a standalone
+    /// remap.
+    pub(crate) fn references<T: Reflect>() -> References {
+        let mut builder = SchemaBuilder::default();
+        builder.node::<T>();
+        References::new(&builder.nodes, builder.ids)
+    }
+
+    /// The node behind any options at `node`: `node` itself for a non-option. Stops after one
+    /// step per node, so an unvalidated option cycle ends.
+    pub(crate) fn inner(&self, mut node: usize) -> usize {
+        for _ in 0..self.nodes.len() {
+            match self.nodes.get(node) {
+                Some(Kind::Option(child)) => node = *child,
+                _ => break,
+            }
+        }
+        node
     }
 
     /// Check names, references and finite fixed-size structure before using an external schema.
@@ -195,7 +256,7 @@ impl Schema {
                         })
                 }
                 Kind::Array(child, len) => *child < n && *len <= MAX_ARRAY_LEN,
-                Kind::List(child) => *child < n,
+                Kind::List(child) | Kind::Option(child) => *child < n,
                 Kind::Map(k, v) => *k < n && *v < n,
                 _ => true,
             };
@@ -210,7 +271,8 @@ impl Schema {
         Ok(())
     }
 
-    /// Fixed-size recursion cannot produce a finite native value. Lists and maps break the chain.
+    /// Fixed-size recursion cannot produce a finite native value. Lists and maps break the chain;
+    /// options and arrays hold their payload inline.
     fn fixed_depth(&self, id: usize, state: &mut [u8], depth: usize) -> Result<u8> {
         if depth > MAX_DEPTH || state[id] == u8::MAX {
             return Err(error("cyclic or excessively deep schema"));
@@ -241,7 +303,7 @@ impl Schema {
                     }
                 }
             }
-            Kind::Array(node, _) => visit(*node)?,
+            Kind::Array(node, _) | Kind::Option(node) => visit(*node)?,
             _ => {}
         }
         state[id] = height;

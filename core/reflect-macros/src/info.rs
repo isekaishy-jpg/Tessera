@@ -9,7 +9,7 @@ use syn::meta::ParseNestedMeta;
 use syn::{Attribute, Expr, ExprLit, Ident, Lit, LitStr, Meta, Token};
 
 /// Every key the derive knows, at any position.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 11] = [
     "name",
     "bound",
     "script_name",
@@ -20,7 +20,16 @@ const KEYS: [&str; 10] = [
     "scope",
     "opaque",
     "tag",
+    "default",
 ];
+
+/// A member's declared default.
+pub(super) enum DefaultValue {
+    /// `#[reflect(default)]`: the member type's `Default`.
+    Trait,
+    /// `#[reflect(default = path)]`: the function `path`, called with no arguments.
+    Path(syn::Path),
+}
 
 /// Where an attribute list sits. Each position accepts its own keys.
 #[derive(Clone, Copy)]
@@ -40,7 +49,15 @@ impl Position {
             Self::Type => matches!(key, "name" | "bound" | "script_name" | "tag"),
             Self::Field => matches!(
                 key,
-                "name" | "read_only" | "hidden" | "min" | "max" | "scope" | "opaque" | "tag"
+                "name"
+                    | "read_only"
+                    | "hidden"
+                    | "min"
+                    | "max"
+                    | "scope"
+                    | "opaque"
+                    | "tag"
+                    | "default"
             ),
             Self::Variant => matches!(key, "name" | "hidden" | "scope" | "tag"),
         }
@@ -70,6 +87,8 @@ pub(super) struct Options {
     tags: Vec<(String, String)>,
     /// Doc comment text.
     doc: String,
+    /// The member's declared default (field position only).
+    pub(super) default: Option<DefaultValue>,
 }
 
 impl Options {
@@ -118,6 +137,13 @@ impl Options {
                     "min" => min = Some(bound(&m)?),
                     "max" => max = Some(bound(&m)?),
                     "scope" => options.scope = scope(&m)?,
+                    "default" => {
+                        options.default = Some(if m.input.peek(Token![=]) {
+                            DefaultValue::Path(m.value()?.parse()?)
+                        } else {
+                            DefaultValue::Trait
+                        });
+                    }
                     _ => tag(&m, &mut options.tags)?,
                 }
                 seen.push(key);

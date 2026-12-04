@@ -3,7 +3,8 @@
 //! [`Reflect`] describes a type as a [`Schema`] of named fields, projects checked
 //! [`FieldPath`]s onto its values and encodes it in a portable little-endian form that later
 //! versions of the type can still read. Entity references travel as stable numbers supplied by
-//! the encoding context.
+//! the encoding context. [`DynValue`] carries a value of any reflected type by member and
+//! variant names.
 
 #![forbid(unsafe_code)]
 
@@ -11,7 +12,9 @@ use std::any::type_name;
 use std::fmt;
 
 mod collections;
+mod dynamic;
 mod info;
+mod option;
 mod path;
 mod remap;
 mod runtime;
@@ -19,6 +22,7 @@ mod scalar;
 mod schema;
 mod wire;
 
+pub use dynamic::{DynError, DynValue, ValuePlan};
 #[doc(hidden)]
 pub use info::__internal;
 pub use info::{MemberInfo, NodeInfo, SchemaInfo, Scope, Tag, VariantInfo, is_identifier};
@@ -32,6 +36,10 @@ pub use wire::{DecodeContext, DecodePlan, Decoder, Encoder};
 
 /// Deepest nesting a schema, mapping plan, encoded value or field path may reach.
 const MAX_DEPTH: usize = 64;
+
+/// Largest integer through which every integer is exact in an `f64`: 2^53 - 1. A `u64` above it
+/// does not cross to a number.
+pub const MAX_EXACT_INTEGER: u64 = (1 << 53) - 1;
 
 /// Most nodes one schema may hold, including the schema compiled from a runtime layout.
 const MAX_SCHEMA_NODES: usize = 8192;
@@ -59,6 +67,8 @@ pub(crate) fn error(message: impl Into<String>) -> ReflectError {
 /// A leaf borrowed from a live value, or a new value supplied to a checked write.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value<'a> {
+    /// An empty option. Writing it empties an option field.
+    None,
     /// A boolean.
     Bool(bool),
     /// An unsigned 32-bit integer.
@@ -79,8 +89,31 @@ pub enum Value<'a> {
     Entity(Entity),
     /// Three floating-point axes.
     Vec3([f32; 3]),
+    /// Three double-precision axes.
+    DVec3([f64; 3]),
     /// Four quaternion components in x, y, z, w order.
     Quat([f32; 4]),
+}
+
+impl Value<'_> {
+    /// The leaf as a number: integers up to [`MAX_EXACT_INTEGER`] and floats.
+    /// [`DynError::Inexact`] for a larger `u64`, [`DynError::WrongType`] for any other leaf.
+    pub fn as_f64(self) -> std::result::Result<f64, DynError> {
+        match self {
+            Self::U32(v) => Ok(f64::from(v)),
+            Self::I32(v) => Ok(f64::from(v)),
+            Self::U64(v) if v <= MAX_EXACT_INTEGER => Ok(v as f64),
+            Self::U64(_) => Err(DynError::Inexact {
+                path: String::new(),
+            }),
+            Self::F32(v) => Ok(f64::from(v)),
+            Self::F64(v) => Ok(v),
+            _ => Err(DynError::WrongType {
+                path: String::new(),
+                expected: "number",
+            }),
+        }
+    }
 }
 
 /// Byte range of a fixed leaf in the current build's native representation.
@@ -170,6 +203,24 @@ pub trait Reflect: Send + Sync + 'static {
             "missing required field of type {}",
             Self::stable_name()
         )))
+    }
+
+    /// Build a value from a leaf, as writing the leaf into an empty option does: by default
+    /// [`Reflect::missing`] then [`Reflect::assign`]. Types without a missing value override it.
+    fn from_leaf(value: Value<'_>) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let mut built = Self::missing().ok()?;
+        built.assign(value).then_some(built)
+    }
+
+    /// Fill the declared member defaults of this type's node in `info`, reading each against
+    /// the finished `schema` at `node`. The derive emits it; other impls declare nothing.
+    fn declared_defaults(_info: &mut NodeInfo, _schema: &Schema, _node: usize)
+    where
+        Self: Sized,
+    {
     }
 
     /// Inspect a leaf or an enum's active variant name.

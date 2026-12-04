@@ -28,6 +28,8 @@ struct Methods {
     remap: TokenStream,
     /// Variant-name access when reflecting an enum.
     leaf: TokenStream,
+    /// Statements storing each declared member default.
+    defaults: Vec<TokenStream>,
 }
 
 /// Expand a struct or enum while preserving its generic constraints.
@@ -78,11 +80,25 @@ pub(super) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         write,
         remap,
         leaf,
+        defaults,
     } = methods;
+    let defaults = (!defaults.is_empty()).then(|| {
+        let [info, schema, node] = locals.names(["info", "schema", "node"]);
+        quote!(
+            fn declared_defaults(
+                #info: &mut #items::NodeInfo,
+                #schema: &#items::Schema,
+                #node: ::core::primitive::usize,
+            ) {
+                #(#defaults)*
+            }
+        )
+    });
     Ok(quote!(
         impl #ig #root::Reflect for #name #tg #wc {
             #stable
             #info
+            #defaults
             #native
             fn describe(#builder: &mut #items::SchemaBuilder) -> #items::Kind {
                 #schema
@@ -188,6 +204,7 @@ fn structure(
         write: access(true),
         remap: quote!(#(#map.visit(&mut self.#members)?;)*),
         leaf: quote!(),
+        defaults: fields.declared_defaults(items, None, locals),
     }
 }
 
@@ -227,6 +244,7 @@ fn enumeration(
     let mut leaves = Vec::new();
     let mut assign = Vec::new();
     let mut defaults = None;
+    let mut declared = Vec::new();
     let mut infos = Vec::new();
     for (i, v) in data.variants.iter().enumerate() {
         let ident = &v.ident;
@@ -247,6 +265,7 @@ fn enumeration(
         names.push(name.clone());
         let members = Members::new(&v.fields, locals)?;
         let field_info = members.info(tables);
+        declared.extend(members.declared_defaults(items, Some(i), locals));
         infos.push(tables.variant(&options, field_info));
         let ty = quote!(Self::#ident);
         let pattern = members.pattern(&ty);
@@ -325,6 +344,7 @@ fn enumeration(
                 }
             }
         ),
+        defaults: declared,
     };
     Ok((methods, infos))
 }

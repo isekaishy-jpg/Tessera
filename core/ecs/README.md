@@ -208,7 +208,19 @@ updates that leaf and records its change tick. Paths support tuple positions, ar
 indices, named enum payloads and map keys such as `inventory["gem"][1]`. Use an empty path
 for a scalar or the active enum variant. A bracketed JSON string selects a literal wire name,
 including punctuation, as in `["stats.hp"]` or `state["mode.fast"]["speed[0]"]`.
-Handles survive row moves and storage compaction.
+Handles survive row moves and storage compaction. `handle.path()` gives the canonical `text()`
+and `inner_kind()`; `field`, `index`, `key` and `variant_field` compose a handle one step at a
+time.
+
+`read_value(entity, &handle)` returns the selected value, a leaf, struct, enum, collection or
+option, as a `DynValue`, or `DynError::Unavailable` for a missing row, an empty option, an
+inactive variant or a missing element. `assign_value(entity, &handle, &value)` replaces it in
+one tracked write. Members the value leaves out take their declared defaults, else their missing
+values; a runtime record's take zero bytes. Every entity in the value must be alive. A failure
+changes neither the component nor its change tick nor the undo history. `field_info(&handle)`
+returns the `MemberInfo` of the nearest member on the path. A script number
+(`DynValue::Number`) converts into an integer field only when it is integral and at most
+2^53 - 1 (`MAX_EXACT_INTEGER`).
 
 Automatic entity remapping follows the registered schema. Scalar-only components keep the
 single-row transfer cache eligible. Maps with scalar keys update entity-bearing values in place.
@@ -239,9 +251,13 @@ share, naming the Rust type paths or runtime components involved. The instantiat
 generic type count as one type.
 
 `World::native_field::<T>(&handle)` returns the actual offset and width of a fixed native leaf.
-`FieldHandle::kind()` reports its logical type. `Vec3` and `Quat` come from
-[`tessera-math`](../math/README.md) and are always plain data, so typed buffer consumers such
-as the [script API](../../scene/script-api/README.md) can carry them.
+`FieldHandle::kind()` reports its logical type. `Vec3`, `DVec3`, `Quat` and `WorldTransform`
+come from [`tessera-math`](../math/README.md); `Vec3` and `Quat` are always plain data, so typed
+buffer consumers such as the [script API](../../scene/script-api/README.md) can carry them.
+
+A file starts `TSECS\0`, a family byte (1 world, 2 scene) and its format version, now 1, which
+added option and `DVec3` values. A build loads every version up to its own and names a newer
+version in its error.
 
 `save()` returns bytes in UID order. `load(&bytes)` merges them into the destination and returns
 the new handles in file order. The loader stages typed values and checks the complete graph
@@ -254,10 +270,12 @@ changes a resident component also delivers one Add or Set for that resident, aft
 graph and names are visible. A replacement hook receives the resident's pre-import value.
 
 Fields and enum variants match by wire name throughout a nested value. Added fields use their
-`Reflect::missing` value. Numbers default to zero, strings and collections to empty, and
-quaternions to identity. A derived enum defaults to its first variant with defaulted fields.
-Entity fields require a saved reference. Fixed arrays keep their common prefix. Removed fields
-still undergo validation.
+declared default (`#[reflect(default)]` or `#[reflect(default = path)]`), else their
+`Reflect::missing` value. Numbers default to zero, strings, collections and options to empty,
+quaternions and world transforms to identity. A derived enum defaults to its first variant with
+defaulted fields. Entity fields require a saved reference. A saved value loads into an `Option`
+field, and a saved option into a plain field, where an empty option takes that same default.
+Fixed arrays keep their common prefix. Removed fields still undergo validation.
 
 Run `cargo bench -p tessera-ecs --bench reflection` for random reads on the million-row mixed
 world, 100k string-owning units and a 10k-row editor scene. The native persistence tests run

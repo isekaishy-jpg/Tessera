@@ -1,8 +1,9 @@
 //! Exercise the public sandbox API against live worlds and persisted runtime declarations.
 
 use std::time::Duration;
-use tessera_ecs::{Value, World};
-use tessera_luau::{Error, Execution, Script, ScriptLimits};
+use tessera_ecs::{Component, Reflect, Value, World};
+use tessera_luau::{Error, Execution, MAX_EXACT_INTEGER, Script, ScriptLimits};
+use tessera_math::DVec3;
 use tessera_script_api::SceneExt;
 
 /// Module used by each isolated VM in this suite.
@@ -70,7 +71,7 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
             .unwrap();
         assert_eq!(
             other.read(other.resolve(uid).unwrap(), &leaf),
-            Some(Value::U64(u64::MAX))
+            Some(Value::U64(MAX_EXACT_INTEGER))
         );
         let bonus = other
             .path_handle(leaf.component(), r#"["hp.bonus[1]"]"#)
@@ -88,6 +89,90 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
         let recycled = w.spawn_empty();
         script.call("reincarnation", &mut w, &mut scene).unwrap();
         assert!(w.get_bytes(recycled, id).is_none());
+    }
+}
+
+/// A Rust component with an optional, a double-precision, two opaque and a wide member.
+#[derive(Clone, Component, Reflect)]
+#[reflect(name = "Beacon")]
+struct Beacon {
+    charge: Option<u32>,
+    at: DVec3,
+    #[reflect(opaque)]
+    serial: u64,
+    #[reflect(opaque)]
+    small: u32,
+    wide: u64,
+}
+
+/// Reads and writes `Beacon` members: `nil`, number triples, opaque values across integer types
+/// and the bound error.
+const VALUES: &str = r#"
+return {
+    values = function(api)
+        local charge = api.field("Beacon", "charge")
+        local at = api.field("Beacon", "at")
+        local serial = api.field("Beacon", "serial")
+        local small = api.field("Beacon", "small")
+        local wide = api.field("Beacon", "wide")
+        return function(rows)
+            local a, b = rows[1], rows[2]
+            assert(api.get(a, charge) == nil)
+            api.set(a, charge, 4)
+            assert(api.get(a, charge) == 4)
+            api.set(b, charge, nil)
+            local p = api.get(a, at)
+            assert(p[1] == 1.5 and p[2] == -2 and p[3] == 1e12)
+            api.set(a, at, {p[3], p[2], p[1]})
+            assert(not pcall(api.set, a, at, {1, 2}))
+            local s = api.get(a, serial)
+            assert(type(s) == "userdata")
+            assert(s == api.get(a, serial))
+            assert(s ~= api.get(b, serial))
+            assert(tostring(s) == "18446744073709551615")
+            assert(not pcall(api.set, b, serial, 5))
+            assert(api.get(a, small) == api.get(b, serial))
+            assert(not pcall(api.set, a, small, s))
+            api.set(b, small, api.get(b, serial))
+            api.set(b, serial, s)
+            local ok, err = pcall(api.get, a, wide)
+            assert(not ok and string.find(tostring(err), "wide: integer above", 1, true))
+            assert(api.get(b, wide) == 0)
+        end
+    end,
+}
+"#;
+
+#[test]
+fn options_doubles_and_opaque_integers_cross_both_ways() {
+    for mode in [Execution::Interpreter, Execution::NativeIfAvailable] {
+        let mut w = World::new();
+        w.reflect::<Beacon>().unwrap();
+        let a = w
+            .spawn((Beacon {
+                charge: None,
+                at: DVec3::new(1.5, -2.0, 1e12),
+                serial: u64::MAX,
+                small: 1,
+                wide: u64::MAX,
+            },))
+            .unwrap();
+        let b = w
+            .spawn((Beacon {
+                charge: Some(9),
+                at: DVec3::default(),
+                serial: 1,
+                small: 0,
+                wide: 0,
+            },))
+            .unwrap();
+        let script = Script::new(VALUES, mode, ScriptLimits::default()).unwrap();
+        let mut scene = script.scene(&w, &[a, b]).unwrap();
+        script.call("values", &mut w, &mut scene).unwrap();
+        let (a, b) = (w.get::<Beacon>(a).unwrap(), w.get::<Beacon>(b).unwrap());
+        assert_eq!((a.charge, b.charge), (Some(4), None));
+        assert_eq!(a.at, DVec3::new(1e12, -2.0, 1.5));
+        assert_eq!((a.small, b.small, b.serial), (1, 1, u64::MAX));
     }
 }
 

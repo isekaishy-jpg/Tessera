@@ -215,9 +215,9 @@ fn annotations_never_change_the_schema() {
     #[reflect(script_name = "Gauge", tag(net = "owner"))]
     struct Annotated {
         /// Fill level.
-        #[reflect(read_only, min = 0, max = 10, scope = "mods")]
+        #[reflect(read_only, opaque, min = 0, max = 10, scope = "mods")]
         level: u32,
-        #[reflect(hidden, opaque, tag(ui = "text"))]
+        #[reflect(hidden, tag(ui = "text"))]
         label: String,
     }
 

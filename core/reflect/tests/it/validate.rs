@@ -51,6 +51,32 @@ fn ranges_need_a_numeric_member_and_finite_ordered_bounds() {
     info.validate(&schema).unwrap();
 }
 
+/// Optional members.
+#[derive(Reflect)]
+struct Optional {
+    id: Option<u64>,
+    speed: Option<f32>,
+    name: Option<String>,
+}
+
+#[test]
+fn opaque_needs_an_integer_member_and_sees_through_options() {
+    let (schema, mut info) = record();
+    info.nodes[0].members.to_mut()[1].opaque = true;
+    assert!(refusal(&schema, &info).contains("opaque on non-integer member label"));
+    let (_, mut info) = record();
+    info.nodes[0].members.to_mut()[0].opaque = true;
+    info.validate(&schema).unwrap();
+    let planned = Schema::planned::<Optional>();
+    let (schema, mut info) = (planned.schema, planned.info);
+    let members = info.nodes[0].members.to_mut();
+    members[0].opaque = true;
+    members[1].range = Some((0.0, 9.0));
+    info.validate(&schema).unwrap();
+    info.nodes[0].members.to_mut()[2].opaque = true;
+    assert!(refusal(&schema, &info).contains("name"));
+}
+
 #[test]
 fn lists_must_be_empty_or_match_the_schema() {
     let (schema, info) = record();
