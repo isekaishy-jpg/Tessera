@@ -3,7 +3,7 @@
 
 use std::any::type_name;
 use tessera_ecs::reflect::{
-    MemberInfo, NodeInfo, RuntimeField, RuntimeSchema, RuntimeType, SchemaInfo, Scope,
+    MemberInfo, NodeInfo, Record, RuntimeField, RuntimeSchema, RuntimeType, SchemaInfo, Scope,
 };
 use tessera_ecs::{
     Component, DynamicBundle, Entity, History, Reflect, Schema, Storage, Value, World,
@@ -44,7 +44,9 @@ fn spawn(w: &mut World, name: &str, hp: u32) -> Entity {
     let mut row = [0u8; 8];
     row[..4].copy_from_slice(&hp.to_le_bytes());
     let mut bundle = DynamicBundle::new(w);
-    bundle.push_bytes(w, id, &row).unwrap();
+    bundle
+        .push_record(w, id, Record::from(row.as_slice()))
+        .unwrap();
     w.spawn_dynamic(bundle).unwrap()
 }
 

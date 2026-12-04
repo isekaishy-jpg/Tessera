@@ -340,6 +340,25 @@ impl Tables {
         (at, swapped, value)
     }
 
+    /// Move a row to a table lacking one of its columns and return that column's value erased,
+    /// for a column whose values are not a `Vec<T>`, such as runtime records.
+    pub(crate) fn take_owned(
+        &mut self,
+        entity: Entity,
+        from: Location,
+        to: u32,
+        now: ChangeTick,
+    ) -> (Location, Option<Entity>, Owned) {
+        let (at, swapped, dropped) = self.relocate(entity, from, to, now);
+        let id = dropped.expect("the destination lacks one column");
+        let value = self
+            .values
+            .get_mut(id)
+            .column_mut(from.table as usize)
+            .take(from.row as usize);
+        (at, swapped, value)
+    }
+
     /// Detach a row for destruction and record each dense descriptor in `out`. A value is kept
     /// for its removal hook (`keep`) or its destructor. Any other value has no destructor and
     /// is dropped in place. Kept values are neither passed to hooks nor dropped here.

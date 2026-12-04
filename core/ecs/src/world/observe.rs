@@ -20,8 +20,12 @@ pub enum On {
     Remove,
 }
 
+#[cfg(test)]
+#[path = "../../tests/boundaries/record_observers.rs"]
+mod record_tests;
+
 /// A callback cannot retain a borrowed component across another structural operation.
-type Observer = Arc<dyn Fn(&mut World, Entity) + Send + Sync>;
+pub(super) type Observer = Arc<dyn Fn(&mut World, Entity) + Send + Sync>;
 
 /// Pending event captures the kind and descriptor at the point of publication.
 type Notice = (usize, On, Entity);
@@ -96,13 +100,14 @@ impl World {
         handler: impl Fn(&mut World, Entity) + Send + Sync + 'static,
     ) {
         let id = self.register::<T>().index as usize;
+        self.subscribe(id, kind, Arc::new(handler));
+    }
+
+    /// Register an observer at descriptor index `id`, after its earlier observers.
+    pub(super) fn subscribe(&mut self, id: usize, kind: On, handler: Observer) {
         self.observers.kinds |= 1 << kind as u8;
         let list = self.observers.handlers.entry((id, kind)).or_default();
-        *list = list
-            .iter()
-            .cloned()
-            .chain([Arc::new(handler) as Observer])
-            .collect();
+        *list = list.iter().cloned().chain([handler]).collect();
     }
 
     /// Queue initial values only after the whole row can be read or moved by the observer.

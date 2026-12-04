@@ -1,7 +1,7 @@
 //! On-demand logical storage and population reports for editor and runtime inspection.
 
 use super::{World, WorldCounters};
-use crate::{ComponentId, Partition, Shared};
+use crate::{ComponentId, Entity, Partition, Shared};
 use rustc_hash::FxHashSet;
 
 /// Occupancy of one registered component in one world.
@@ -13,9 +13,10 @@ pub struct ComponentStats {
     pub rows: usize,
     /// Number of populated physical tables containing at least one owner.
     pub tables: usize,
-    /// Occupied payload bytes, including sparse indices or toggle bits where applicable.
-    /// Counts a shared value once per live key. Excludes spare capacity, tracking,
-    /// allocator overhead and heap data reachable from Rust values such as String.
+    /// Occupied payload bytes, including sparse indices or toggle bits where applicable, and a
+    /// runtime record's string and entity slots. Counts a shared value once per live key.
+    /// Excludes spare capacity, tracking, allocator overhead and heap data reachable from Rust
+    /// values such as String or from a record's string slots.
     pub bytes: usize,
 }
 
@@ -79,7 +80,7 @@ impl World {
                     let c = &mut components[key];
                     c.rows += rows;
                     c.tables += usize::from(rows > 0);
-                    c.bytes += rows * self.registry.entry(key).layout().size();
+                    c.bytes += rows * self.value_bytes(key);
                     c.component
                 })
                 .collect();
@@ -108,7 +109,7 @@ impl World {
                     reached[live.location.table as usize] = true;
                 }
             }
-            let (rows, bytes) = store.population_bytes(self.registry.entry(key).layout().size());
+            let (rows, bytes) = store.population_bytes(self.value_bytes(key));
             let c = &mut components[key];
             c.rows = rows;
             c.tables = reached.iter().filter(|&&table| table).count();
@@ -121,5 +122,19 @@ impl World {
             components,
             counters: self.counters(),
         }
+    }
+
+    /// Bytes one value of descriptor `key` occupies: its layout's size, and for a runtime
+    /// record also its string and entity slots.
+    fn value_bytes(&self, key: usize) -> usize {
+        let size = self.registry.entry(key).layout().size();
+        let id = ComponentId {
+            world: self.id,
+            index: key as u32,
+        };
+        self.record_layout(id).map_or(size, |(layout, _)| {
+            size + layout.string_slots() * size_of::<Box<str>>()
+                + layout.entity_slots() * size_of::<Option<Entity>>()
+        })
     }
 }

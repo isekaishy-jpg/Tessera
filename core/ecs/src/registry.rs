@@ -32,12 +32,29 @@ pub struct ComponentInfo {
     rust_type: Option<TypeId>,
     /// Only the owning world API changes values of this component (`Component::MANAGED`).
     managed: bool,
+    /// Declaration count of a runtime record: bumped when it is redeclared or retired, so
+    /// field handles compiled before can tell they are stale.
+    epoch: u32,
+    /// A retired runtime record: no values, no descriptor, and the name kept for revival.
+    retired: bool,
 }
 
 impl ComponentInfo {
     /// Whether only the owning world API changes values of this component.
     pub(crate) fn managed(&self) -> bool {
         self.managed
+    }
+
+    /// The declaration count of a runtime record.
+    #[inline]
+    pub(crate) fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// Whether this runtime record is retired.
+    #[inline]
+    pub(crate) fn retired(&self) -> bool {
+        self.retired
     }
 
     /// Full diagnostic Rust type name or explicit runtime name.
@@ -110,19 +127,10 @@ impl Registry {
         &self.entries[index]
     }
 
-    /// Reject an incompatible runtime definition before beginning a cross-world move.
-    pub(crate) fn compatible(&self, info: &ComponentInfo) -> Result<(), RegistryError> {
-        if info.rust_type.is_none()
-            && let Some(&id) = self.dynamic.get(&info.name)
-            && self.entries[id.index as usize].layout != info.layout
-        {
-            return Err(RegistryError::LayoutConflict(info.name.to_string()));
-        }
-        Ok(())
-    }
-
     /// Resolve or register a prevalidated descriptor from another world, carrying its managed
-    /// flag onto an existing entry as well as a new one.
+    /// flag onto an existing entry as well as a new one. A runtime name keeps its existing entry,
+    /// whose layout the transfer checks or converts to; a retired one revives with the incoming
+    /// layout.
     pub(crate) fn import(&mut self, info: &ComponentInfo) -> usize {
         if let Some(ty) = info.rust_type {
             if let Some(&id) = self.typed.get(&ty) {
@@ -130,14 +138,45 @@ impl Registry {
                 entry.managed |= info.managed;
                 return id.index as usize;
             }
-            let id = self.push(info.clone());
+            let id = self.push(ComponentInfo {
+                epoch: 0,
+                retired: false,
+                ..info.clone()
+            });
             self.index_type(ty, id);
             id.index as usize
+        } else if let Some(&id) = self.dynamic.get(&info.name) {
+            let index = id.index as usize;
+            if self.entries[index].retired {
+                self.revive(index, info.layout);
+            }
+            index
         } else {
             self.register_dynamic(&info.name, info.layout)
                 .unwrap()
                 .index as usize
         }
+    }
+
+    /// Give runtime record `index` a new layout and a new declaration count.
+    pub(crate) fn set_layout(&mut self, index: usize, layout: Layout) {
+        let entry = &mut self.entries[index];
+        entry.layout = layout;
+        entry.epoch = entry.epoch.wrapping_add(1);
+    }
+
+    /// Retire runtime record `index`: field handles compiled before become stale.
+    pub(crate) fn retire(&mut self, index: usize) {
+        let entry = &mut self.entries[index];
+        entry.retired = true;
+        entry.epoch = entry.epoch.wrapping_add(1);
+    }
+
+    /// Revive retired runtime record `index` with `layout`.
+    pub(crate) fn revive(&mut self, index: usize, layout: Layout) {
+        let entry = &mut self.entries[index];
+        entry.retired = false;
+        entry.layout = layout;
     }
 
     /// Preserve descriptor positions and issue all public IDs in the destination namespace.
@@ -183,6 +222,8 @@ impl Registry {
             layout: Layout::new::<T>(),
             rust_type: Some(key),
             managed: false,
+            epoch: 0,
+            retired: false,
         });
         self.index_type(key, id);
         id
@@ -215,6 +256,8 @@ impl Registry {
             layout,
             rust_type: None,
             managed: false,
+            epoch: 0,
+            retired: false,
         });
         self.dynamic.insert(name, id);
         Ok(id)

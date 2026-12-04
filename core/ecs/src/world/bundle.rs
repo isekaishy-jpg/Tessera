@@ -1,10 +1,11 @@
 //! Typed bundle planning and runtime-defined structural spawns.
 
-use super::reflection::{Operand, record_bytes};
+use super::reflection::Operand;
 use super::{On, World};
-use crate::column::Owned;
-use crate::reflect::DynValue;
-use crate::table::{Shape, factory};
+use crate::column::{Mut, Owned};
+use crate::record::record_family;
+use crate::reflect::{DynValue, Record, RecordMut, RecordRef, error};
+use crate::table::{Shape, Tables};
 use crate::{
     Component, ComponentId, Disabled, Entity, Prefab, Reservation, Shared, Storage, StorageError,
     WorldId,
@@ -157,6 +158,8 @@ struct Entry {
     value: Owned,
     /// Type-specific row insertion.
     write: fn(&mut World, Entity, u32, usize, Owned),
+    /// The declaration count a runtime record was staged under; `None` for a Rust value.
+    epoch: Option<u32>,
 }
 
 /// An owned variable-shaped bundle for spawning runtime and typed components together.
@@ -192,13 +195,15 @@ impl DynamicBundle {
             dense: T::STORAGE == Storage::Dense,
             value: Box::new(value),
             write: push_owned::<T>,
+            epoch: None,
         });
         Ok(())
     }
 
-    /// Add component `id` built from `value`, as `push` or `push_bytes` adds a value: members
-    /// `value` leaves out take their declared defaults, else their missing values; a runtime
-    /// record's take zero bytes. Every entity in `value` must be alive.
+    /// Add component `id` built from `value`, as `push` or `push_record` adds a value: members
+    /// `value` leaves out take their declared defaults, else their missing values (zero bytes,
+    /// an empty string, no entity or the first variant in a runtime record). Every entity in
+    /// `value` must be alive.
     pub fn push_value(
         &mut self,
         world: &mut World,
@@ -218,49 +223,56 @@ impl DynamicBundle {
                     dense: ops.storage == Storage::Dense,
                     value,
                     write: ops.push,
+                    epoch: None,
                 });
                 Ok(())
             }
-            Operand::Record(layout, schema) => {
+            Operand::Record(record) => {
                 self.check(world, id)?;
-                let bytes = record_bytes(&layout, schema, value)?;
-                self.push_bytes(world, id, &bytes)
+                let record = world.record_value(&record, value)?;
+                self.push_record(world, id, record)
             }
         }
     }
 
-    /// Add an opaque runtime component after validating world, type and payload size.
-    pub fn push_bytes(
+    /// Add a runtime record after validating world, component and record. A byte-only record
+    /// (`Record::from(bytes)`) fits an opaque descriptor.
+    pub fn push_record(
         &mut self,
         world: &mut World,
         id: ComponentId,
-        bytes: &[u8],
+        record: Record,
     ) -> Result<(), StorageError> {
         self.check(world, id)?;
-        world.prepare_bytes(id, bytes)?;
+        let epoch = world.prepare_record(id, record.view())?;
         self.entries.push(Entry {
             id,
             dense: !world.auxiliary.contains_key(&(id.index as usize)),
-            value: Box::new(Box::<[u8]>::from(bytes)),
+            value: Box::new(record),
             write: |world, e, table, id, value| {
-                world.push_bytes(e, table, id, *value.downcast::<Box<[u8]>>().unwrap());
+                world.push_record(e, table, id, *value.downcast::<Record>().unwrap());
             },
+            epoch: Some(epoch),
         });
         Ok(())
     }
 
-    /// Recheck staged opaque bytes if a schema was attached before the bundle was consumed.
+    /// Recheck staged records after a catalog change: a record staged under another
+    /// declaration is refused, and one staged for an opaque descriptor must fit a layout
+    /// declared since.
     fn valid_for(&self, world: &World) -> bool {
         self.world == world.id
             && (self.revision == world.table_revision
                 || self.entries.iter().all(|v| {
-                    world.byte_layout(v.id).is_none_or(|(layout, _)| {
-                        let bytes = v
-                            .value
-                            .downcast_ref::<Box<[u8]>>()
-                            .expect("byte descriptor");
-                        layout.visit(bytes, None).is_ok()
-                    })
+                    let Some(epoch) = v.epoch else { return true };
+                    let record = v.value.downcast_ref::<Record>().expect("record entry");
+                    world
+                        .registry
+                        .get(v.id)
+                        .is_some_and(|info| info.epoch() == epoch && !info.retired())
+                        && world
+                            .record_layout(v.id)
+                            .is_none_or(|(layout, _)| layout.check(record.view()).is_ok())
                 }))
     }
 
@@ -300,48 +312,49 @@ impl fmt::Debug for DynamicBundle {
 }
 
 impl World {
-    /// Validate a runtime payload before staging a row.
-    pub(super) fn prepare_bytes(
+    /// Validate a runtime record before staging a row, and return the declaration count it was
+    /// checked under. A retired record is `InvalidComponent`; an opaque descriptor takes a
+    /// byte-only record of its size.
+    pub(super) fn prepare_record(
         &mut self,
         id: ComponentId,
-        bytes: &[u8],
-    ) -> Result<(), StorageError> {
+        record: RecordRef<'_>,
+    ) -> Result<u32, StorageError> {
         let info = self
             .registry
             .get(id)
-            .filter(|i| i.rust_type().is_none())
+            .filter(|i| i.rust_type().is_none() && !i.retired())
             .ok_or(StorageError::InvalidComponent(id))?;
-        let expected = info.layout().size();
-        if bytes.len() != expected {
+        let (expected, epoch) = (info.layout().size(), info.epoch());
+        if record.bytes().len() != expected {
             return Err(StorageError::InvalidSize {
                 expected,
-                actual: bytes.len(),
+                actual: record.bytes().len(),
             });
         }
-        if let Some((layout, _)) = self.byte_layout(id) {
-            layout
-                .visit(bytes, None)
-                .map_err(StorageError::Reflection)?;
+        match self.record_layout(id) {
+            Some((layout, _)) => layout.check(record).map_err(StorageError::Reflection)?,
+            None if !record.strings().is_empty() || !record.entities().is_empty() => {
+                let slots = error("an opaque record holds no string or entity slots");
+                return Err(StorageError::Reflection(slots));
+            }
+            None => {}
         }
         if !self.auxiliary.contains_key(&(id.index as usize)) {
-            self.tables
-                .register(id.index as usize, factory::<Box<[u8]>>);
+            self.tables.register(id.index as usize, record_family);
         }
-        Ok(())
+        Ok(epoch)
     }
 
-    /// Append an opaque value after validation.
-    pub(super) fn push_bytes(&mut self, e: Entity, table: u32, id: usize, bytes: Box<[u8]>) {
+    /// Append a validated runtime record to a new row.
+    pub(super) fn push_record(&mut self, e: Entity, table: u32, id: usize, record: Record) {
         if let Some(store) = self.auxiliary.get_mut(&id) {
-            store.insert(e, bytes, self.change_tick);
+            store.insert(e, record, self.change_tick);
             return;
         }
-        let values = self
-            .tables
-            .values
-            .typed_mut::<Box<[u8]>>(id, table as usize);
+        let values = self.tables.values.records_mut(id, table as usize);
         let row = values.len();
-        values.push(bytes);
+        values.push(record);
         let table = &mut self.tables.list[table as usize];
         if table.uniform_spawn != Some(self.change_tick) {
             table.uniform_spawn = None;
@@ -587,53 +600,93 @@ impl World {
         entity
     }
 
-    /// Attach or replace a runtime record after validating the caller's component and bytes.
-    pub fn insert_bytes(
+    /// Attach or replace a runtime record after checking it against the component's layout. A
+    /// byte-only record (`Record::from(bytes)`) fits an opaque descriptor.
+    pub fn insert_record(
         &mut self,
         e: Entity,
         id: ComponentId,
-        bytes: &[u8],
+        mut record: Record,
     ) -> Result<(), StorageError> {
         let from = self.live(e).ok_or(StorageError::MissingEntity(e))?.location;
-        self.prepare_bytes(id, bytes)?;
+        self.prepare_record(id, record.view())?;
         let key = id.index as usize;
-        let value = Box::<[u8]>::from(bytes);
         self.touch(e);
         let event = if let Some(aux) = self.auxiliary.get_mut(&key) {
-            if aux.insert(e, value, self.change_tick).is_some() {
+            if aux.insert(e, record, self.change_tick).is_some() {
                 On::Set
             } else {
                 On::Add
             }
-        } else if let Some(mut cell) = self.dense_mut::<Box<[u8]>>(from, key) {
-            *cell = value;
+        } else if self.update_record(e, key, |row| {
+            row.swap(&mut record.view_mut());
+            true
+        }) == Some(true)
+        {
             On::Set
         } else {
             let to = self.tables.edge(from.table, key, self.change_tick);
             let (at, swapped) = self.tables.migrate(e, from, to, self.change_tick);
             self.repair(swapped, from);
             self.repair(Some(e), at);
-            self.push_bytes(e, to, key, value);
+            self.push_record(e, to, key, record);
             On::Add
         };
         self.notify(key, event, e);
         Ok(())
     }
 
-    /// Inspect an opaque runtime component's bytes.
-    pub fn get_bytes(&self, entity: Entity, id: ComponentId) -> Option<&[u8]> {
-        self.registry.get(id).filter(|i| i.rust_type().is_none())?;
+    /// Borrow an entity's runtime record. `None` for a dead or foreign entity, a missing
+    /// record, a Rust component and a retired record.
+    pub fn get_record(&self, entity: Entity, id: ComponentId) -> Option<RecordRef<'_>> {
+        self.registry
+            .get(id)
+            .filter(|i| i.rust_type().is_none() && !i.retired())?;
+        self.record_at(entity, id.index as usize)
+    }
+
+    /// Borrow the record of descriptor `index` on a live entity, in its sparse store or its
+    /// dense column.
+    #[inline]
+    pub(super) fn record_at(&self, entity: Entity, index: usize) -> Option<RecordRef<'_>> {
         let at = self.live(entity)?.location;
-        if let Some(store) = self.auxiliary.get(&(id.index as usize)) {
-            return Some(store.get::<Box<[u8]>>(entity)?.as_ref());
+        if let Some(store) = self.auxiliary.get(&index) {
+            return Some(store.get::<Record>(entity)?.view());
         }
-        Some(
-            self.tables
-                .values
-                .typed::<Box<[u8]>>(id.index as usize)?
-                .get(at.table as usize)?
-                .get(at.row as usize)?
-                .as_ref(),
-        )
+        self.tables.list[at.table as usize].position(index)?;
+        let column = self
+            .tables
+            .values
+            .records(index)?
+            .table(at.table as usize)?;
+        Some(column.row(at.row as usize))
+    }
+
+    /// Update an entity's runtime record of descriptor `index` in place, as `Mut::try_update`
+    /// does: `f` returns whether it changed the record; a change stamps the row and the undo
+    /// history captures it first. `None` when the entity holds no such record.
+    pub(super) fn update_record(
+        &mut self,
+        e: Entity,
+        index: usize,
+        f: impl FnOnce(&mut RecordMut<'_>) -> bool,
+    ) -> Option<bool> {
+        if self.auxiliary.contains_key(&index) {
+            let mut record = self.aux_mut::<Record>(e, index)?;
+            return Some(record.try_update(|r| f(&mut r.view_mut())));
+        }
+        let at = self.live(e)?.location;
+        let pos = self.tables.list[at.table as usize].position(index)?;
+        self.touch(e);
+        let now = self.change_tick;
+        let Tables { list, values, .. } = &mut self.tables;
+        let table = &mut list[at.table as usize];
+        table.uniform_spawn = None;
+        let column = values.records_mut(index, at.table as usize);
+        let len = column.len();
+        let mut row = column.row_mut(at.row as usize);
+        let changes = &mut table.columns[pos].changes;
+        let mut tracked = Mut::new(&mut row, changes, at.row as usize, len, now);
+        Some(tracked.try_update(f))
     }
 }

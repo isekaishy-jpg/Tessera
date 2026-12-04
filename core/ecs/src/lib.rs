@@ -66,6 +66,7 @@ mod component;
 mod entity;
 mod family;
 mod identity;
+mod record;
 pub mod reflect;
 mod registry;
 mod shared;

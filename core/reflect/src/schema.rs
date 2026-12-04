@@ -105,6 +105,64 @@ pub struct Schema {
     pub nodes: Vec<Kind>,
 }
 
+/// The positions of a schema's struct members, enum variants and variant fields by name, built
+/// once so a walk over values finds each name in constant time. Names may come from an external
+/// declaration, so the maps keep the standard library's keyed hasher.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Names {
+    /// Per node: a struct's members or an enum's variants by name; empty for other kinds.
+    nodes: Vec<HashMap<Box<str>, usize>>,
+    /// The fields by name of each variant that has fields, by enum node and variant.
+    fields: HashMap<(usize, usize), HashMap<Box<str>, usize>>,
+}
+
+impl Names {
+    /// The names of `schema`.
+    pub(crate) fn new(schema: &Schema) -> Self {
+        fn positions<'a>(names: impl Iterator<Item = &'a str>) -> HashMap<Box<str>, usize> {
+            names
+                .enumerate()
+                .map(|(i, name)| (name.into(), i))
+                .collect()
+        }
+        let mut fields = HashMap::new();
+        let nodes = schema
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(node, kind)| match kind {
+                Kind::Struct(members) => positions(members.iter().map(|f| f.name.as_str())),
+                Kind::Enum(variants) => {
+                    for (i, v) in variants.iter().enumerate() {
+                        if !v.fields.is_empty() {
+                            let names = positions(v.fields.iter().map(|f| f.name.as_str()));
+                            fields.insert((node, i), names);
+                        }
+                    }
+                    positions(variants.iter().map(|v| v.name.as_str()))
+                }
+                _ => HashMap::new(),
+            })
+            .collect();
+        Self { nodes, fields }
+    }
+
+    /// The position of member `name` of the struct at `node`.
+    pub(crate) fn member(&self, node: usize, name: &str) -> Option<usize> {
+        self.nodes.get(node)?.get(name).copied()
+    }
+
+    /// The position of variant `name` of the enum at `node`.
+    pub(crate) fn variant(&self, node: usize, name: &str) -> Option<usize> {
+        self.member(node, name)
+    }
+
+    /// The position of field `name` of variant `variant` of the enum at `node`.
+    pub(crate) fn field(&self, node: usize, variant: usize, name: &str) -> Option<usize> {
+        self.fields.get(&(node, variant))?.get(name).copied()
+    }
+}
+
 /// Builder used by derived and hand-written reflection implementations.
 #[derive(Default)]
 pub struct SchemaBuilder {

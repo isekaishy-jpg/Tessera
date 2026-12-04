@@ -3,7 +3,8 @@
 use super::World;
 use super::persist::scene::DeferredEdge;
 use super::relation::GraphMove;
-use crate::reflect;
+use crate::column::Owned;
+use crate::reflect::{self, ConvertPlan, Record};
 use crate::shared::PreparedKeys;
 use crate::table::{Location, Shape};
 use crate::{Entity, Partition, Shared, StorageError, WorldId};
@@ -11,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use staging::Staged;
 use std::collections::BTreeSet;
 use std::collections::hash_map::Entry;
+use std::sync::Arc;
 
 #[cfg(test)]
 #[path = "../../tests/boundaries/transfer_cache.rs"]
@@ -32,6 +34,23 @@ pub(super) struct TransferPlan {
     pub(super) tables: FxHashMap<u32, TransferTable>,
     /// Source and destination registry indices for participating auxiliary stores.
     pub(super) auxiliary: Vec<(usize, usize)>,
+    /// Conversions of runtime records the destination declares with another layout, by source
+    /// registry index.
+    pub(super) convert: FxHashMap<usize, Arc<ConvertPlan>>,
+}
+
+impl TransferPlan {
+    /// Convert one moved value of source descriptor `id`, a record whose destination declares
+    /// another layout; any other value passes unchanged.
+    pub(super) fn converted(&self, id: usize, value: Owned) -> Owned {
+        match self.convert.get(&id) {
+            Some(plan) => {
+                let record = value.downcast::<Record>().expect("a runtime record");
+                Box::new(plan.apply(record.view()))
+            }
+            None => value,
+        }
+    }
 }
 
 /// A single source table may reuse its validated destination layout across scalar calls.
@@ -86,7 +105,7 @@ impl World {
                     .exclusive()
                     .take(id)
                     .expect("exhausted entity slots");
-                self.move_dense_row(dest, from, &cache.layout);
+                self.move_dense_row(dest, from, &cache.layout, None);
                 self.retire(entity);
                 self.release_entity(entity);
                 dest.activate_uid(new, cache.layout.table, uid);
@@ -102,13 +121,7 @@ impl World {
             .zip(tickets.entities().iter().copied())
             .collect();
         let map = |e| handles.get(&e).copied().unwrap_or(e);
-        let (
-            TransferPlan {
-                mut tables,
-                auxiliary,
-            },
-            mut staged,
-        ) = self.prepare_transfer(dest, entities, &map, &graph_move)?;
+        let (mut plan, mut staged) = self.prepare_transfer(dest, entities, &map, &graph_move)?;
         if !self.external.uids.is_empty() {
             for (&token, &uid) in &self.external.uids {
                 dest.external.bind(token, uid);
@@ -128,27 +141,29 @@ impl World {
         for (input, &entity) in entities.iter().enumerate() {
             let live = self.live(entity).unwrap();
             let at = live.location;
-            let plan = &tables[&at.table];
+            let layout = &plan.tables[&at.table];
             let new = tickets.entities()[input];
             staged.swap_in(self, input, entity, at);
-            self.move_dense_row(dest, at, plan);
-            for &(id, key) in &auxiliary {
+            self.move_dense_row(dest, at, layout, Some(&plan));
+            for &(id, key) in &plan.auxiliary {
                 let target = dest.auxiliary.get_mut(&key).unwrap();
+                let convert = |value| plan.converted(id, value);
                 self.auxiliary.get_mut(&id).unwrap().transfer(
                     entity,
                     target,
                     new,
                     dest.change_tick,
+                    plan.convert.contains_key(&id).then_some(&convert),
                 );
             }
             let uid = self.retire(entity);
             self.release_entity(entity);
-            dest.activate_uid(new, plan.table, uid);
+            dest.activate_uid(new, layout.table, uid);
             tickets.commit();
             moved.push(new);
         }
-        if entities.len() == 1 && auxiliary.is_empty() {
-            let (source, layout) = tables.drain().next().unwrap();
+        if entities.len() == 1 && plan.auxiliary.is_empty() {
+            let (source, layout) = plan.tables.drain().next().unwrap();
             let dest_shape = &dest.tables.list[layout.table as usize].shape;
             if dest_shape
                 .dense
@@ -257,12 +272,14 @@ impl World {
             needed.extend(shape.shared.iter().map(|&(id, _)| id));
         }
         needed.extend(&aux);
+        let mut convert = FxHashMap::default();
         for &id in &needed {
-            dest.registry
-                .compatible(self.registry.entry(id))
-                .map_err(StorageError::Registry)?;
-            self.check_transfer_schema(dest, id, entities)
+            let plan = self
+                .check_transfer_schema(dest, id, entities)
                 .map_err(StorageError::Reflection)?;
+            if let Some(plan) = plan {
+                convert.insert(id, plan);
+            }
         }
         let mut mapping = FxHashMap::default();
         for id in needed {
@@ -327,13 +344,24 @@ impl World {
             })
             .collect();
         let auxiliary = aux.into_iter().map(|id| (id, mapping[&id])).collect();
-        Ok(TransferPlan { tables, auxiliary })
+        Ok(TransferPlan {
+            tables,
+            auxiliary,
+            convert,
+        })
     }
 
     /// Move all dense values and repair the source hole before publishing destination ownership.
-    fn move_dense_row(&mut self, dest: &mut Self, at: Location, plan: &TransferTable) {
+    /// A record the destination declares with another layout converts on the way.
+    fn move_dense_row(
+        &mut self,
+        dest: &mut Self,
+        at: Location,
+        layout: &TransferTable,
+        plan: Option<&TransferPlan>,
+    ) {
         let src = &mut self.tables.list[at.table as usize];
-        let dst = &mut dest.tables.list[plan.table as usize];
+        let dst = &mut dest.tables.list[layout.table as usize];
         dst.uniform_spawn = None;
         let len = dst.entities.len();
         for ((&id, column), &pos) in src
@@ -341,18 +369,21 @@ impl World {
             .dense
             .iter()
             .zip(&mut src.columns)
-            .zip(&plan.columns)
+            .zip(&layout.columns)
         {
             let target = dest
                 .tables
                 .values
                 .get_mut(dst.shape.dense[pos])
-                .column_mut(plan.table as usize);
-            self.tables
-                .values
-                .get_mut(id)
-                .column_mut(at.table as usize)
-                .transfer(at.row as usize, target);
+                .column_mut(layout.table as usize);
+            let source = self.tables.values.get_mut(id).column_mut(at.table as usize);
+            match plan.filter(|p| p.convert.contains_key(&id)) {
+                Some(plan) => {
+                    let value = source.take(at.row as usize);
+                    target.push_owned(plan.converted(id, value));
+                }
+                None => source.transfer(at.row as usize, target),
+            }
             column.changes.take(at.row as usize);
             dst.columns[pos].changes.push(
                 len,

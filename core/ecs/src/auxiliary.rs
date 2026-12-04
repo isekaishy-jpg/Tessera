@@ -351,19 +351,25 @@ impl Auxiliary {
     }
 
     /// Transfer membership and values between independently registered auxiliary stores.
+    /// `convert` changes each moved sparse value on the way, such as a runtime record the
+    /// target declares with another layout.
     pub(crate) fn transfer(
         &mut self,
         old: Entity,
         target: &mut Self,
         new: Entity,
         now: ChangeTick,
+        convert: Option<&dyn Fn(Owned) -> Owned>,
     ) {
         let Some(row) = self.row(old) else { return };
         let index = new.index() as usize;
         match (self, target) {
             (Self::Sparse(src), Self::Sparse(dst)) => {
                 let len = dst.slots.len();
-                src.values.transfer(row, dst.values.as_mut());
+                match convert {
+                    Some(convert) => dst.values.push_owned(convert(src.values.take(row))),
+                    None => src.values.transfer(row, dst.values.as_mut()),
+                }
                 src.changes.take(row);
                 src.remove_slot(row);
                 dst.push_slot(new.index());

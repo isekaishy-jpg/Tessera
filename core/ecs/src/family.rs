@@ -1,6 +1,7 @@
 //! Component-major directory of typed table vectors.
 
 use crate::column::Values;
+use crate::record::{RecordColumn, RecordFamily};
 use crate::registry::{DIRECT_SLOTS, type_bucket};
 use smallvec::SmallVec;
 use std::any::{Any, TypeId};
@@ -207,6 +208,22 @@ impl Families {
     #[inline]
     pub(crate) fn typed<T: 'static>(&self, id: usize) -> Option<&Vec<Vec<T>>> {
         self.entries.get(id)?.as_ref()?.typed()
+    }
+
+    /// Borrow the record columns of a runtime component.
+    #[inline]
+    pub(crate) fn records(&self, id: usize) -> Option<&RecordFamily> {
+        let family: &dyn Any = self.entries.get(id)?.as_ref()?.inner.as_ref();
+        family.downcast_ref()
+    }
+
+    /// Borrow one table's record column of a runtime component exclusively.
+    pub(crate) fn records_mut(&mut self, id: usize, table: usize) -> &mut RecordColumn {
+        let family: &mut dyn Any = self.entries[id].as_mut().unwrap().write();
+        family
+            .downcast_mut::<RecordFamily>()
+            .expect("a record family")
+            .table_mut(table)
     }
 
     /// Try the indexed family before consulting the registry on a collision or a miss.

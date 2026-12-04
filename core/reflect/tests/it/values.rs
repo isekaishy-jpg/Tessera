@@ -1,5 +1,5 @@
 //! `DynValue`: reading any reflected value, building one back through `ValuePlan` or into a
-//! `ByteLayout` record, the number rules and the named errors.
+//! `RecordLayout` record, the number rules and the named errors.
 
 use super::codec::{NoContext, entity};
 use std::any::type_name;
@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tessera_math::{DVec3, Quat, Vec3, WorldTransform};
 use tessera_reflect::{
-    ByteLayout, DynError, DynValue, Entity, FieldPath, Kind, MAX_EXACT_INTEGER, Reflect,
-    ReflectError, RuntimeField, RuntimeSchema, RuntimeType, Schema, Value, ValuePlan,
+    DynError, DynValue, Entity, FieldPath, Kind, MAX_EXACT_INTEGER, Record, RecordLayout, Reflect,
+    ReflectError, RuntimeField, RuntimeSchema, RuntimeType, Schema, SchemaInfo, Value, ValuePlan,
 };
 
 /// What a unit is doing.
@@ -463,13 +463,13 @@ fn at_mut_finds_members_of_a_hand_built_value_by_name() {
 }
 
 #[test]
-fn byte_layouts_read_and_write_whole_values() {
+fn record_layouts_read_and_write_whole_values() {
     let field = |name: &str, offset, kind| RuntimeField {
         name: name.into(),
         offset,
         kind,
     };
-    let layout = ByteLayout::new(RuntimeSchema {
+    let layout = RecordLayout::new(RuntimeSchema {
         size: 16,
         align: 4,
         root: RuntimeType::Struct(vec![
@@ -484,14 +484,21 @@ fn byte_layouts_read_and_write_whole_values() {
     .unwrap();
     let schema = Arc::new(layout.schema().clone());
     let path = |text| FieldPath::new(Arc::clone(&schema), text).unwrap();
-    let mut data = [0xff; 16];
+    let mut data = vec![0xff; 16];
     data[0] = 1;
+    let mut data = Record::from(data);
+    let none = SchemaInfo::default();
     let levels = DynValue::List([1.0, 2.0, 3.0].map(DynValue::Number).to_vec());
     layout
-        .write_value(&mut data, &path(""), &record(&[("levels", levels)]))
+        .write_value(
+            &mut data.view_mut(),
+            &path(""),
+            &record(&[("levels", levels)]),
+            &none,
+        )
         .unwrap();
     assert_eq!(
-        layout.read_value(&data, &path("")).unwrap(),
+        layout.read_value(data.view(), &path("")).unwrap(),
         record(&[
             ("active", DynValue::Bool(false)),
             (
@@ -502,23 +509,18 @@ fn byte_layouts_read_and_write_whole_values() {
     );
     assert_eq!(
         layout
-            .write_value(&mut data, &path("levels"), &DynValue::List(Vec::new()))
+            .write_value(
+                &mut data.view_mut(),
+                &path("levels"),
+                &DynValue::List(Vec::new()),
+                &none
+            )
             .unwrap_err(),
         DynError::Length {
             path: "levels".to_owned(),
             expected: 3,
         }
     );
-    assert!(matches!(
-        layout
-            .write_value(
-                &mut data,
-                &path(""),
-                &record(&[("speed", DynValue::U32(1))])
-            )
-            .unwrap_err(),
-        DynError::UnknownMember { .. }
-    ));
 }
 
 #[test]

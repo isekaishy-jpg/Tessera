@@ -4,7 +4,7 @@
 use super::{RuntimeField, RuntimeSchema, RuntimeType};
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
-use tessera_ecs::reflect::{DynError, DynValue, PathStep};
+use tessera_ecs::reflect::{DynError, DynValue, PathStep, Record};
 use tessera_ecs::{
     Component, ComponentId, DynamicBundle, Entity, On, Prefab, Reflect, Relation, Shared, Storage,
     StorageError, Targets, Value, World,
@@ -206,7 +206,8 @@ fn runtime_records_insert_and_remove_by_id_with_undo() {
         let e = w.spawn_empty();
         let hp = DynValue::Struct(vec![("hp".to_owned(), DynValue::Number(7.0))]);
         w.insert_value(e, id, &hp).unwrap();
-        assert_eq!(w.get_bytes(e, id), Some(&[7, 0, 0, 0, 0, 0, 0, 0][..]));
+        let bytes = |w: &World| w.get_record(e, id).map(|r| r.bytes().to_vec());
+        assert_eq!(bytes(&w), Some(vec![7, 0, 0, 0, 0, 0, 0, 0]));
         assert!(w.has_id(e, id));
         assert!(
             w.get_id(e, id).is_none(),
@@ -218,10 +219,10 @@ fn runtime_records_insert_and_remove_by_id_with_undo() {
         );
         w.begin_undo().unwrap();
         assert!(w.remove_id(e, id));
-        assert!(!w.has_id(e, id) && w.get_bytes(e, id).is_none());
+        assert!(!w.has_id(e, id) && bytes(&w).is_none());
         assert_eq!(w.end_undo(), Ok(1));
         w.undo().unwrap();
-        assert_eq!(w.get_bytes(e, id), Some(&[7, 0, 0, 0, 0, 0, 0, 0][..]));
+        assert_eq!(bytes(&w), Some(vec![7, 0, 0, 0, 0, 0, 0, 0]));
     }
 }
 
@@ -247,11 +248,15 @@ fn cloned_values_paste_again_and_stay_in_their_world() {
     let r = rw.spawn_empty();
     let max = DynValue::Struct(vec![("max".to_owned(), DynValue::U32(9))]);
     rw.insert_value(r, score, &max).unwrap();
-    let bytes = rw.clone_id(r, score).unwrap();
-    assert!(bytes.as_reflect().is_none());
+    let record = rw.clone_id(r, score).unwrap();
+    assert!(record.as_reflect().is_none());
     let s = rw.spawn_empty();
-    rw.insert_id(s, bytes.clone()).unwrap();
-    assert_eq!(rw.get_bytes(s, score), rw.get_bytes(r, score));
+    rw.insert_id(s, record.clone()).unwrap();
+    assert_eq!(rw.get_record(s, score), rw.get_record(r, score));
+    assert_eq!(
+        record.as_record().map(Record::view),
+        rw.get_record(r, score)
+    );
     let mut play = w.clone_world().unwrap();
     let p = play.spawn_empty();
     assert_eq!(
@@ -397,5 +402,8 @@ fn bundles_spawn_rust_components_and_records_from_values() {
     let e = w.spawn_dynamic(bundle).unwrap();
     assert_eq!(w.get::<Dense>(e), Some(&Dense { n: 5 }));
     assert_eq!(w.get::<Sparse>(e), Some(&Sparse { n: 6 }));
-    assert_eq!(w.get_bytes(e, score), Some(&[0, 0, 0, 0, 8, 0, 0, 0][..]));
+    assert_eq!(
+        w.get_record(e, score).map(|r| r.bytes()),
+        Some(&[0, 0, 0, 0, 8, 0, 0, 0][..])
+    );
 }

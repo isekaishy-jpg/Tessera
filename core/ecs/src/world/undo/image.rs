@@ -110,6 +110,39 @@ impl Row {
             && prior.deferred.is_empty()
     }
 
+    /// The image's value of descriptor `id`, among its dense or auxiliary values.
+    pub(super) fn value(&self, id: usize) -> Option<&Owned> {
+        if let Ok(pos) = self.shape.dense.binary_search(&id) {
+            return Some(&self.dense[pos]);
+        }
+        let pos = self
+            .auxiliary
+            .binary_search_by_key(&id, |(key, _)| *key)
+            .ok()?;
+        Some(&self.auxiliary[pos].1)
+    }
+
+    /// The image's value of descriptor `id`, exclusively.
+    pub(super) fn value_mut(&mut self, id: usize) -> Option<&mut Owned> {
+        if let Ok(pos) = self.shape.dense.binary_search(&id) {
+            return Some(&mut self.dense[pos]);
+        }
+        let pos = self
+            .auxiliary
+            .binary_search_by_key(&id, |(key, _)| *key)
+            .ok()?;
+        Some(&mut self.auxiliary[pos].1)
+    }
+
+    /// Forget descriptor `id`, as the world forgets a retired runtime record.
+    pub(super) fn forget(&mut self, id: usize) {
+        if let Ok(pos) = self.shape.dense.binary_search(&id) {
+            self.shape.dense.remove(pos);
+            self.dense.remove(pos);
+        }
+        self.auxiliary.retain(|(key, _)| *key != id);
+    }
+
     /// Whether the restored row owns this native or auxiliary cell.
     fn owns(&self, id: usize) -> bool {
         self.shape.dense.binary_search(&id).is_ok()

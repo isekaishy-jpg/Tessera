@@ -1,11 +1,12 @@
 //! World-bound capabilities and temporary VM callbacks for a selection.
 
-use crate::records::Record;
+use crate::records::Declared;
 use crate::{VmState, access, values};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use tessera_ecs::{FieldHandle, World};
 use tessera_ids::{Entity, WorldId};
 use tessera_luau::mlua::{Function, Table, Value};
@@ -51,7 +52,7 @@ pub struct Scene {
     /// Previously granted names and paths.
     paths: HashMap<(String, String), usize>,
     /// Script-defined records available for attachment.
-    records: Vec<Record>,
+    records: Vec<Declared>,
 }
 
 /// Bounds-check a Luau number before lossless conversion to a selection-relative index.
@@ -160,6 +161,21 @@ impl Scene {
         Ok(&self.fields[index(token, self.field_base(), self.fields.len())?])
     }
 
+    /// Rebind each field grant whose runtime record the world redeclared or revived since it was
+    /// bound, keeping its token. A path the current declaration lacks keeps its stale handle,
+    /// which every read and write refuses.
+    fn refresh(&mut self, world: &World) {
+        for grant in &mut self.fields {
+            let current = world
+                .schema(grant.handle.component())
+                .is_some_and(|schema| Arc::ptr_eq(schema, grant.handle.path().schema()));
+            if !current && let Ok(handle) = world.rebind(&grant.handle) {
+                grant.opaque = world.field_info(&handle).is_some_and(|info| info.opaque);
+                grant.handle = handle;
+            }
+        }
+    }
+
     /// Install revocable world callbacks for the duration of one invocation.
     pub(super) fn invoke(
         &mut self,
@@ -169,6 +185,7 @@ impl Scene {
         each: bool,
     ) -> Result<()> {
         self.check(script, world)?;
+        self.refresh(world);
         let factory = script.entry(name)?;
         let context = RefCell::new((self, world));
         let cache = RefCell::new(HashMap::<usize, (Function, Function)>::new());
@@ -228,7 +245,7 @@ impl Scene {
                     if existing.is_none() && scene.records.len() == GRANTS as usize {
                         return Err(Error::runtime("record grant limit"));
                     }
-                    let record = Record::declare(world, &name, members, &policy)?;
+                    let record = Declared::declare(world, &name, members, &policy)?;
                     let slot = existing.unwrap_or_else(|| {
                         scene.records.push(record);
                         scene.records.len() - 1

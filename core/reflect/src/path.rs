@@ -318,6 +318,42 @@ impl FieldPath {
     }
 }
 
+/// A path built one step at a time on the stack of a walk and rendered only when an error names
+/// it, so a walk over a value builds no text per member or element.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Trail<'a> {
+    /// The canonical text the walk starts at.
+    Root(&'a str),
+    /// A member of the parent, by name.
+    Name(&'a Trail<'a>, &'a str),
+    /// An element of the parent, by index.
+    Index(&'a Trail<'a>, usize),
+}
+
+impl Trail<'_> {
+    /// The canonical text of the path.
+    pub(crate) fn text(&self) -> String {
+        let mut text = String::new();
+        self.push(&mut text);
+        text
+    }
+
+    /// Append the canonical text of the path.
+    fn push(&self, text: &mut String) {
+        match *self {
+            Self::Root(root) => text.push_str(root),
+            Self::Name(parent, name) => {
+                parent.push(text);
+                push_name(text, name);
+            }
+            Self::Index(parent, i) => {
+                parent.push(text);
+                _ = write!(text, "[{i}]");
+            }
+        }
+    }
+}
+
 /// Append `name` as a path segment: bare, after a `.` unless it is the first segment, or as a
 /// bracketed JSON string when it is empty or holds `.`, `[` or `]`.
 pub(crate) fn push_name(text: &mut String, name: &str) {

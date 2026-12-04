@@ -54,12 +54,18 @@ api.add(row, shield, {hp = 100, active = true})
 ```
 
 A declaration takes ordered name/type pairs and a storage policy of `dense` or `sparse`.
-Types are `bool`, `i32`, `u32`, `u64`, `f32`, `f64`, `vec3` and `quat`. Declarations and
-their policies must agree with existing world definitions. Adding a record initializes
-omitted fields to zero and checks all initializers before replacing the value. Subsequent
-field writes use normal change tracking, persistence and editor undo. To access a literal
-member named `hp.bonus[1]`, initialize it with `["hp.bonus[1]"] = 5` in the table and
-bind it with `api.field("Health", '["hp.bonus[1]"]')`.
+Types are `bool`, `i32`, `u32`, `u64`, `f32`, `f64`, `vec3`, `quat`, `string`, `entity`, and an
+enum given as its list of distinct variant names, as in `{"state", {"Idle", "Run"}}`.
+Declarations and their policies must agree with existing world definitions. Adding a record
+initializes omitted fields to their absent value (zero, an empty string, no entity or the first
+variant) and checks all initializers before replacing the value; an entity member is none by
+being left out. `api.get` and `api.set` read and write string, entity and enum members as they
+do Rust fields: an entity is a row of the selection, and `nil` empties an entity member.
+Subsequent field writes use normal change tracking, persistence and editor undo. To access a
+literal member named `hp.bonus[1]`, initialize it with `["hp.bonus[1]"] = 5` in the table and
+bind it with `api.field("Health", '["hp.bonus[1]"]')`. When the world redeclares a record, a
+scene rebinds its field grants at its next invocation, so field IDs stay valid; a member the
+new declaration drops stays refused.
 
 ## Update buffers
 
@@ -106,5 +112,5 @@ Run `cargo bench -p tessera-script-api --bench script` for checked movement on 1
 entities. The field and packed workloads visit every tenth owner. Whole-column updates cover
 all owners. The benchmark validates all three axes, each untouched owner, each velocity and
 each pose's rotation and scale after the complete sequence of updates. Native and interpreted
-runs both have limits; the
-[qualification report](../../tests/ecs-smoke/QUALIFICATION.md) records them.
+runs both have limits; the [qualification report](../../tests/ecs-smoke/QUALIFICATION.md) records
+them.

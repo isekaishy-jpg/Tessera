@@ -1,7 +1,7 @@
 //! Public field operations and transactional file compatibility.
 
 use std::collections::{BTreeMap, HashMap};
-use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
+use tessera_ecs::reflect::{Record, RuntimeField, RuntimeSchema, RuntimeType};
 use tessera_ecs::{
     ChildOf, Component, Disabled, DynamicBundle, Entity, InstanceOf, On, Prefab, Quat, Reflect,
     Relation, Value, Vec3, World,
@@ -21,6 +21,12 @@ mod contracts;
 
 #[path = "reflection/events.rs"]
 mod events;
+
+#[path = "reflection/records.rs"]
+mod records;
+
+#[path = "reflection/redeclare.rs"]
+mod redeclare;
 
 #[path = "reflection/resources.rs"]
 mod resources;
@@ -228,9 +234,9 @@ fn runtime_schema_is_checked_on_write_move_and_load() {
     let id = w.reflect_dynamic("ScriptStats", spec.clone()).unwrap();
     let mut b = DynamicBundle::new(&w);
     let mut data = [0xff; 16];
-    assert!(b.push_bytes(&mut w, id, &data).is_err());
+    assert!(b.push_record(&mut w, id, Record::from(&data[..])).is_err());
     data[0] = 1;
-    b.push_bytes(&mut w, id, &data).unwrap();
+    b.push_record(&mut w, id, Record::from(&data[..])).unwrap();
     let e = w.spawn_dynamic(b).unwrap();
     let field = w.path_handle(id, "levels[2]").unwrap();
     w.write(e, &field, Value::U32(105)).unwrap();
@@ -242,7 +248,10 @@ fn runtime_schema_is_checked_on_write_move_and_load() {
     let new_id = loaded.reflected_component("ScriptStats").unwrap();
     let field = loaded.path_handle(new_id, "levels[2]").unwrap();
     assert_eq!(loaded.read(new, &field), Some(Value::U32(105)));
-    assert_eq!(loaded.get_bytes(new, new_id).unwrap()[1..4], [0; 3]);
+    assert_eq!(
+        loaded.get_record(new, new_id).unwrap().bytes()[1..4],
+        [0; 3]
+    );
     assert_eq!(bytes, loaded.save().unwrap());
     let mut moved = World::new();
     let moved_row = w.move_to(&mut moved, &[e]).unwrap()[0];

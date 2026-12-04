@@ -11,12 +11,55 @@ use tessera_reflect::{DynValue, Kind, RuntimeField, RuntimeSchema, RuntimeType};
 const MAX_DECLARED: usize = 256;
 
 /// A script-declared runtime record of the scene's world.
-pub(super) struct Record {
+pub(super) struct Declared {
     /// Destination descriptor.
     pub(super) id: ComponentId,
 }
 
-impl Record {
+/// The declaration of one member type: a scalar name, `string`, `entity`, or an enum given as
+/// its list of variant names.
+fn member_type(ty: Value) -> Result<RuntimeType> {
+    let name = match ty {
+        Value::String(name) => name.to_str()?.to_owned(),
+        Value::Table(variants) => return enum_type(&variants),
+        _ => {
+            return Err(Error::runtime(
+                "expected a member type or a list of variants",
+            ));
+        }
+    };
+    Ok(match name.as_str() {
+        "bool" => RuntimeType::Bool,
+        "u32" => RuntimeType::U32,
+        "i32" => RuntimeType::I32,
+        "u64" => RuntimeType::U64,
+        "f32" => RuntimeType::F32,
+        "f64" => RuntimeType::F64,
+        "vec3" => RuntimeType::Vec3,
+        "quat" => RuntimeType::Quat,
+        "string" => RuntimeType::String,
+        "entity" => RuntimeType::Entity,
+        _ => return Err(Error::runtime("unknown runtime member type")),
+    })
+}
+
+/// An enum member of 1 to `MAX_DECLARED` distinct variant names of 1 to `MAX_DECLARED` bytes.
+fn enum_type(variants: &Table) -> Result<RuntimeType> {
+    if !(1..=MAX_DECLARED).contains(&variants.raw_len()) {
+        return Err(Error::runtime("invalid enum variant count"));
+    }
+    let mut names: Vec<String> = Vec::with_capacity(variants.raw_len());
+    for slot in 1..=variants.raw_len() {
+        let name: String = variants.raw_get(slot)?;
+        if name.is_empty() || name.len() > MAX_DECLARED || names.contains(&name) {
+            return Err(Error::runtime("invalid or repeated enum variant"));
+        }
+        names.push(name);
+    }
+    Ok(RuntimeType::Enum(names))
+}
+
+impl Declared {
     /// Register an ordered sequence of {name, type} pairs with natural alignment.
     pub(super) fn declare(
         world: &mut World,
@@ -44,18 +87,8 @@ impl Record {
             if field.is_empty() || field.len() > MAX_DECLARED {
                 return Err(Error::runtime("invalid field name"));
             }
-            let ty: String = member.raw_get(2)?;
-            let (kind, width, alignment) = match ty.as_str() {
-                "bool" => (RuntimeType::Bool, 1, 1),
-                "u32" => (RuntimeType::U32, 4, 4),
-                "i32" => (RuntimeType::I32, 4, 4),
-                "u64" => (RuntimeType::U64, 8, 8),
-                "f32" => (RuntimeType::F32, 4, 4),
-                "f64" => (RuntimeType::F64, 8, 8),
-                "vec3" => (RuntimeType::Vec3, 12, 4),
-                "quat" => (RuntimeType::Quat, 16, 4),
-                _ => return Err(Error::runtime("unknown runtime scalar type")),
-            };
+            let kind = member_type(member.raw_get(2)?)?;
+            let (width, alignment) = kind.leaf_layout().expect("a member type is a leaf");
             let offset = size.next_multiple_of(alignment);
             fields.push(RuntimeField {
                 name: field,
@@ -77,7 +110,9 @@ impl Record {
     }
 
     /// The record value of named initial values, each converted by its member's kind as a field
-    /// write converts it. Members the table leaves out take zero bytes when the value is inserted.
+    /// write converts it. Members the table leaves out take their absent value when the value is
+    /// inserted: zero, an empty string, no entity or the first variant. A Luau table holds no
+    /// `nil`, so an entity member is none by being left out.
     pub(super) fn initial(
         &self,
         world: &World,
@@ -104,8 +139,12 @@ impl Record {
                 .iter()
                 .find(|f| f.name == name)
                 .ok_or_else(|| Error::runtime("unknown initializer field"))?;
-            let value = convert(&schema.nodes[field.node], scene, value)?;
-            members.push((name, value));
+            // An entity member is an option of an entity; its value converts as an entity.
+            let kind = match &schema.nodes[field.node] {
+                Kind::Option(inner) => &schema.nodes[*inner],
+                kind => kind,
+            };
+            members.push((name, convert(kind, scene, value)?));
         }
         Ok(DynValue::Struct(members))
     }

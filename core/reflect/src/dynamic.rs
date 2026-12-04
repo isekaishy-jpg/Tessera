@@ -7,7 +7,8 @@
 //! ways through a per-call table, never through stable ids: a read numbers each as
 //! [`encode_local`] does, so map entries keyed by entities come out in the canonical key order.
 
-use super::path::push_name;
+use super::path::{Trail, push_name};
+use super::schema::Names;
 use super::{
     DecodeContext, DecodePlan, Decoder, Encoder, Entity, FieldPath, Kind, MAX_DEPTH,
     MAX_EXACT_INTEGER, MapKey, PathStep, Reflect, ReflectError, Schema, Value, error,
@@ -303,6 +304,22 @@ pub enum DynError {
         /// What failed.
         message: String,
     },
+    /// A change of a runtime record member's kind that would lose values, such as `f64` to
+    /// `f32` or a string to a number.
+    Lossy {
+        /// The member.
+        path: String,
+        /// The kind it had.
+        from: &'static str,
+        /// The kind it would get.
+        to: &'static str,
+    },
+    /// A field handle compiled against a runtime record's earlier declaration, since
+    /// redeclared or retired. Rebind it.
+    Stale {
+        /// The handle's path.
+        path: String,
+    },
 }
 
 impl DynError {
@@ -318,8 +335,29 @@ impl DynError {
             | Self::Length { path, .. }
             | Self::Unavailable { path }
             | Self::DeadEntity { path }
-            | Self::Invalid { path, .. } => path,
+            | Self::Invalid { path, .. }
+            | Self::Lossy { path, .. }
+            | Self::Stale { path } => path,
         }
+    }
+
+    /// This error at `path` instead.
+    pub(crate) fn at(mut self, path: String) -> Self {
+        match &mut self {
+            Self::WrongType { path: at, .. }
+            | Self::OutOfRange { path: at }
+            | Self::Inexact { path: at }
+            | Self::Missing { path: at, .. }
+            | Self::UnknownMember { path: at, .. }
+            | Self::UnknownVariant { path: at, .. }
+            | Self::Length { path: at, .. }
+            | Self::Unavailable { path: at }
+            | Self::DeadEntity { path: at }
+            | Self::Invalid { path: at, .. }
+            | Self::Lossy { path: at, .. }
+            | Self::Stale { path: at } => *at = path,
+        }
+        self
     }
 
     /// An `Invalid` error at the root from a codec error.
@@ -347,6 +385,8 @@ impl fmt::Display for DynError {
             Self::Unavailable { .. } => f.write_str("no value"),
             Self::DeadEntity { .. } => f.write_str("dead entity"),
             Self::Invalid { message, .. } => f.write_str(message),
+            Self::Lossy { from, to, .. } => write!(f, "{from} to {to} would lose values"),
+            Self::Stale { .. } => f.write_str("stale field handle; rebind it"),
         }
     }
 }
@@ -363,13 +403,17 @@ impl From<DynError> for ReflectError {
 pub struct ValuePlan {
     /// The construction plan; its source schema is the target schema.
     plan: DecodePlan,
+    /// The target schema's names.
+    names: Names,
 }
 
 impl ValuePlan {
     /// Build the construction plan of `schema` once.
     pub fn new(schema: &Schema) -> Result<Self, DynError> {
+        let plan = DecodePlan::construction(schema).map_err(DynError::invalid)?;
         Ok(Self {
-            plan: DecodePlan::construction(schema).map_err(DynError::invalid)?,
+            names: Names::new(plan.source()),
+            plan,
         })
     }
 
@@ -383,6 +427,7 @@ impl ValuePlan {
     ) -> Result<T, DynError> {
         let mut writer = Writer {
             schema: self.plan.source(),
+            names: &self.names,
             entities: Vec::new(),
             numbers: FxHashMap::default(),
             omitted: Vec::new(),
@@ -491,6 +536,8 @@ pub(crate) fn read(
 struct Writer<'s> {
     /// The target schema.
     schema: &'s Schema,
+    /// The target schema's names.
+    names: &'s Names,
     /// Entities by wire number minus one.
     entities: Vec<Entity>,
     /// Wire numbers by entity, so equal entities write equal bytes and a repeated entity map
@@ -528,11 +575,15 @@ impl Writer<'_> {
                 self.write(out, *child, value, path, depth + 1)?;
             }
             (Kind::Struct(fields), DynValue::Struct(members)) => {
-                self.members(out, fields, members, path, depth)?;
+                let names = self.names;
+                let at = Trail::Root(path);
+                let given = given(fields.len(), members, |m| names.member(node, m), &at)?;
+                self.members(out, fields, &given, path, depth)?;
             }
             (kind @ Kind::Struct(_), _) => return Err(wrong(path, kind)),
             (Kind::Enum(variants), DynValue::Enum(name, members)) => {
-                let Some(ordinal) = variants.iter().position(|v| v.name == *name) else {
+                let names = self.names;
+                let Some(ordinal) = names.variant(node, name) else {
                     return Err(DynError::UnknownVariant {
                         path: path.to_owned(),
                         name: name.clone(),
@@ -541,13 +592,14 @@ impl Writer<'_> {
                 out.extend_from_slice(&count(ordinal, path)?.to_le_bytes());
                 let mut variant_path = path.to_owned();
                 push_name(&mut variant_path, name);
-                self.members(
-                    out,
-                    &variants[ordinal].fields,
+                let fields = &variants[ordinal].fields;
+                let given = given(
+                    fields.len(),
                     members,
-                    &variant_path,
-                    depth,
+                    |f| names.field(node, ordinal, f),
+                    &Trail::Root(&variant_path),
                 )?;
+                self.members(out, fields, &given, &variant_path, depth)?;
             }
             (kind @ Kind::Enum(_), _) => return Err(wrong(path, kind)),
             (Kind::Array(child, len), DynValue::List(items)) => {
@@ -573,22 +625,21 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Write each schema member in order: a present tag and the value, or an empty tag for a
-    /// member `members` leaves out.
+    /// Write each schema member in order: a present tag and the value `given` holds at its
+    /// position, or an empty tag for a member left out.
     fn members(
         &mut self,
         out: &mut Vec<u8>,
         fields: &[super::Field],
-        members: &[(String, DynValue)],
+        given: &[Option<&DynValue>],
         path: &str,
         depth: usize,
     ) -> Result<(), DynError> {
-        check_members(fields, members, path)?;
-        for field in fields {
+        for (field, value) in fields.iter().zip(given) {
             let mut member = path.to_owned();
             push_name(&mut member, &field.name);
-            match members.iter().find(|(name, _)| *name == field.name) {
-                Some((_, value)) => {
+            match value {
+                Some(value) => {
                     out.push(1);
                     self.write(out, field.node, value, &member, depth + 1)?;
                 }
@@ -712,30 +763,29 @@ fn count(len: usize, path: &str) -> Result<u32, DynError> {
     })
 }
 
-/// Check that `members` names only members of `fields`, each at most once. Errors name `path`,
-/// the struct or variant, or the repeated member.
-pub(crate) fn check_members(
-    fields: &[super::Field],
-    members: &[(String, DynValue)],
-    path: &str,
-) -> Result<(), DynError> {
-    for (i, (name, _)) in members.iter().enumerate() {
-        if !fields.iter().any(|f| f.name == *name) {
-            return Err(DynError::UnknownMember {
-                path: path.to_owned(),
-                name: name.clone(),
-            });
-        }
-        if members[..i].iter().any(|(other, _)| other == name) {
-            let mut member = path.to_owned();
-            push_name(&mut member, name);
+/// The value `members` gives each of `len` schema members, by position, where `position` finds
+/// a member by name. Refuses a name `position` does not find and a member given twice; errors
+/// name `path`, the struct or variant, or the repeated member. Costs one lookup per given member.
+pub(crate) fn given<'v>(
+    len: usize,
+    members: &'v [(String, DynValue)],
+    position: impl Fn(&str) -> Option<usize>,
+    path: &Trail<'_>,
+) -> Result<Vec<Option<&'v DynValue>>, DynError> {
+    let mut given = vec![None; len];
+    for (name, value) in members {
+        let slot = position(name).ok_or_else(|| DynError::UnknownMember {
+            path: path.text(),
+            name: name.clone(),
+        })?;
+        if given[slot].replace(value).is_some() {
             return Err(DynError::Invalid {
-                path: member,
+                path: Trail::Name(path, name).text(),
                 message: "member given twice".to_owned(),
             });
         }
     }
-    Ok(())
+    Ok(given)
 }
 
 /// The path key of a map entry, when the key's kind can appear in a path.

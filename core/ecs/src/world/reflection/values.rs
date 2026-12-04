@@ -4,7 +4,8 @@
 use super::{Access, Descriptor, component_mut, plan, root, unavailable};
 use crate::column::Owned;
 use crate::reflect::{
-    ByteLayout, DynError, DynValue, FieldPath, Kind, MapKey, PathStep, ValuePlan,
+    DynError, DynValue, FieldPath, Kind, MapKey, PathStep, Record, RecordLayout, SchemaInfo,
+    ValuePlan,
 };
 use crate::world::World;
 use crate::world::bundle::push_owned;
@@ -129,14 +130,17 @@ fn update<T: Component + Reflect>(
 }
 
 /// An owned copy of one component's value, from [`World::clone_id`]: the exact native value of
-/// a Rust component, or the bytes of a runtime record. A clone pastes again.
+/// a Rust component, or a runtime record. A clone pastes again, as long as a record's
+/// declaration is the one it was copied under.
 pub struct ComponentValue {
     /// The component, in the world that cloned it.
     component: ComponentId,
-    /// The value: the Rust type, or a record's `Box<[u8]>`.
+    /// The value: the Rust type, or a [`Record`].
     value: Owned,
     /// The Rust type's operations; `None` for a runtime record.
     ops: Option<ValueOps>,
+    /// The declaration count a record was copied under; 0 for a Rust value.
+    epoch: u32,
 }
 
 impl ComponentValue {
@@ -149,35 +153,50 @@ impl ComponentValue {
     pub fn as_reflect(&self) -> Option<&dyn Reflect> {
         Some((self.ops?.view)(&self.value))
     }
+
+    /// The value as a runtime record; `None` for a Rust value.
+    pub fn as_record(&self) -> Option<&Record> {
+        self.value.downcast_ref()
+    }
 }
 
 impl Clone for ComponentValue {
     fn clone(&self) -> Self {
         let value = match self.ops {
             Some(ops) => (ops.copy)(&self.value),
-            None => Box::new(Box::<[u8]>::from(record(&self.value))),
+            None => Box::new(record(&self.value).clone()),
         };
         Self {
             component: self.component,
             value,
             ops: self.ops,
+            epoch: self.epoch,
         }
     }
 }
 
-/// The bytes of a runtime record's owned value.
-fn record(value: &Owned) -> &[u8] {
-    value
-        .downcast_ref::<Box<[u8]>>()
-        .expect("runtime record bytes")
+/// The record of a runtime record's owned value.
+fn record(value: &Owned) -> &Record {
+    value.downcast_ref::<Record>().expect("a runtime record")
+}
+
+/// A runtime record's declaration: its layout, the schema its paths are checked against and the
+/// annotations holding its members' declared defaults.
+pub(in crate::world) struct Declaration {
+    /// Compiled layout.
+    pub(in crate::world) layout: Arc<RecordLayout>,
+    /// The descriptor's schema.
+    pub(in crate::world) schema: Arc<Schema>,
+    /// Annotations, declared defaults included.
+    pub(in crate::world) info: Arc<SchemaInfo>,
 }
 
 /// What a component id names for a value operation.
 pub(in crate::world) enum Operand {
     /// A reflected Rust component of dense or sparse storage.
     Rust(ValueOps),
-    /// A runtime record: its layout and the schema its paths are checked against.
-    Record(Arc<ByteLayout>, Arc<Schema>),
+    /// A runtime record.
+    Record(Declaration),
 }
 
 /// Whether a leaf of `kind` reads as the `DynValue` of its borrowed leaf.
@@ -256,10 +275,10 @@ impl World {
         }
     }
 
-    /// Insert or replace `e`'s component `id` built from `value`, as `insert` or `insert_bytes`
+    /// Insert or replace `e`'s component `id` built from `value`, as `insert` or `insert_record`
     /// does: replacement hook, Add or Set observer, undo capture. Members `value` leaves out
-    /// take their declared defaults, else their missing values; a runtime record's take zero
-    /// bytes. Every entity in `value` must be alive.
+    /// take their declared defaults, else their missing values (in a runtime record zero bytes,
+    /// an empty string, no entity or the first variant). Every entity in `value` must be alive.
     pub fn insert_value(
         &mut self,
         e: Entity,
@@ -272,10 +291,10 @@ impl World {
                 let built = self.build_value(id, ops, value)?;
                 (ops.insert)(self, e, built)
             }
-            Operand::Record(layout, schema) => {
+            Operand::Record(declaration) => {
                 self.live(e).ok_or(StorageError::MissingEntity(e))?;
-                let bytes = record_bytes(&layout, schema, value)?;
-                self.insert_bytes(e, id, &bytes)
+                let record = self.record_value(&declaration, value)?;
+                self.insert_record(e, id, record)
             }
         }
     }
@@ -290,27 +309,32 @@ impl World {
                 ((ops.clone)(self, e, id.index as usize)?, Some(*ops))
             }
             Access::Typed(..) => return None,
-            Access::Bytes(..) => (
-                Box::new(Box::<[u8]>::from(self.get_bytes(e, id)?)) as Owned,
-                None,
-            ),
+            Access::Record(..) => (Box::new(self.get_record(e, id)?.to_record()) as Owned, None),
         };
         Some(ComponentValue {
             component: id,
             value,
             ops,
+            epoch: self.registry.entry(id.index as usize).epoch(),
         })
     }
 
-    /// Insert or replace `e`'s component with `value`, its exact native value or record bytes,
-    /// as `insert` or `insert_bytes` does. A value of another world is refused.
+    /// Insert or replace `e`'s component with `value`, its exact native value or record, as
+    /// `insert` or `insert_record` does. A value of another world, and a record copied under a
+    /// declaration since redeclared or retired, is `InvalidComponent`.
     pub fn insert_id(&mut self, e: Entity, value: ComponentValue) -> Result<(), StorageError> {
         let id = value.component;
         let operand = self.operand(id)?;
         self.live(e).ok_or(StorageError::MissingEntity(e))?;
         match operand {
             Operand::Rust(ops) => (ops.insert)(self, e, value.value),
-            Operand::Record(..) => self.insert_bytes(e, id, record(&value.value)),
+            Operand::Record(_) if self.registry.entry(id.index as usize).epoch() != value.epoch => {
+                Err(StorageError::InvalidComponent(id))
+            }
+            Operand::Record(_) => {
+                let record = *value.value.downcast::<Record>().expect("a runtime record");
+                self.insert_record(e, id, record)
+            }
         }
     }
 
@@ -438,10 +462,11 @@ impl World {
                 Err(StorageError::ManagedComponent(ops.name))
             }
             Access::Typed(_, ops, _) => Ok(Operand::Rust(*ops)),
-            Access::Bytes(layout, _) => Ok(Operand::Record(
-                Arc::clone(layout),
-                Arc::clone(&descriptor.schema),
-            )),
+            Access::Record(layout, _) => Ok(Operand::Record(Declaration {
+                layout: Arc::clone(layout),
+                schema: Arc::clone(&descriptor.schema),
+                info: Arc::clone(&descriptor.info),
+            })),
         }
     }
 
@@ -533,18 +558,25 @@ impl World {
     }
 }
 
-/// The record bytes `value` writes over zero bytes at the root of `layout`.
-pub(in crate::world) fn record_bytes(
-    layout: &ByteLayout,
-    schema: Arc<Schema>,
-    value: &DynValue,
-) -> Result<Vec<u8>, StorageError> {
-    let root = FieldPath::new(schema, "").map_err(StorageError::Reflection)?;
-    let mut bytes = vec![0; layout.spec().size];
-    layout
-        .write_value(&mut bytes, &root, value)
-        .map_err(StorageError::Value)?;
-    Ok(bytes)
+impl World {
+    /// The record `value` builds under `declaration`: members it leaves out take their declared
+    /// defaults, else their absent values. Every entity in `value` must be alive.
+    pub(in crate::world) fn record_value(
+        &self,
+        declaration: &Declaration,
+        value: &DynValue,
+    ) -> Result<Record, StorageError> {
+        self.check_entities("", value)
+            .map_err(StorageError::Value)?;
+        let root = FieldPath::new(Arc::clone(&declaration.schema), "")
+            .map_err(StorageError::Reflection)?;
+        let layout = &declaration.layout;
+        let mut record = layout.zeroed();
+        layout
+            .write_value(&mut record.view_mut(), &root, value, &declaration.info)
+            .map_err(StorageError::Value)?;
+        Ok(record)
+    }
 }
 
 /// The value operations of a reflected Rust component that is not a toggle.

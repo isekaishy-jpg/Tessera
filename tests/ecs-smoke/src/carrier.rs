@@ -203,7 +203,7 @@ impl State {
         if let Some(id) = world.reflected_component("Calibration") {
             let field = world.path_handle(id, "offset")?;
             for (&e, slot) in owners.iter().zip(&mut offsets) {
-                if world.get_bytes(e, id).is_some() {
+                if world.get_record(e, id).is_some() {
                     let Some(Value::I32(value)) = world.read(e, &field) else {
                         return Err("unreadable calibration".into());
                     };

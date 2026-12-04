@@ -20,14 +20,16 @@ Foundations with no OS or GPU dependency, such as `ecs`, `reflect`, `math`, `con
     streams, key derivation, unbiased ranges, weighted picks, keyed bags, versioned seeds and
     the Slang mirror of its core functions.
   - [`reflect`](reflect/README.md) (`tessera-reflect`): schemas, annotations (docs, script names,
-    member flags and tags), checked field paths and portable codecs for reflected values.
+    member flags and tags), checked field paths and portable codecs for reflected values, and
+    runtime record layouts with string, entity and enum leaves and their conversion by name.
     [`reflect-macros`](reflect-macros/README.md) supplies its `Reflect` derive.
   - [`ecs`](ecs/README.md) (`tessera-ecs`): entities, resources, component storage, change
     tracking and world transfers. It runs typed systems, deferred commands and frame events,
     and owns relationship indices, named hierarchies, prefab inheritance, component reflection
-    with its catalogue of schemas and annotations, value operations by component id, reflected
-    resources and event channels, and world files. It streams scene sections,
-    records simulation frames, supports entity-level editor undo and reports storage usage.
+    with its catalogue of schemas and annotations, value operations by component id, runtime
+    records with their redeclaration and retirement, reflected resources and event channels,
+    and world files. It streams scene sections, records simulation frames, supports entity-level
+    editor undo and reports storage usage.
     [`ecs-macros`](ecs-macros/README.md) supplies its `Component` derive.
   - [`bench`](bench/README.md) (`tessera-bench`): release benchmark reporting, the medians and
     `qualify|` records every bench target prints. Bench targets use it as a dev-dependency.

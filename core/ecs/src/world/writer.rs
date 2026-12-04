@@ -1,6 +1,7 @@
 //! Reusable runtime bundle assembly for loading many entities with variable component sets.
 
 use super::World;
+use crate::reflect::Record;
 use crate::table::Shape;
 use crate::{Component, ComponentId, Entity, Shared, Storage, StorageError, WorldId};
 use rustc_hash::FxHashMap;
@@ -50,18 +51,18 @@ impl<T: Component> Pending for Option<T> {
     }
 }
 
-/// Staging slot for a validated opaque component.
+/// Staging slot for a validated runtime record.
 #[derive(Default)]
-struct Bytes {
-    /// Staged bytes for the next row.
-    value: Option<Box<[u8]>>,
+struct Records {
+    /// Staged record for the next row.
+    value: Option<Record>,
     /// Whether the record participates in the dense signature.
     dense: bool,
 }
 
-impl Pending for Bytes {
+impl Pending for Records {
     fn append(&mut self, world: &mut World, entity: Entity, table: u32, id: usize) {
-        world.push_bytes(entity, table, id, self.value.take().unwrap());
+        world.push_record(entity, table, id, self.value.take().unwrap());
     }
 
     fn dense(&self) -> bool {
@@ -165,9 +166,10 @@ impl DynamicSpawner<'_> {
         Ok(())
     }
 
-    /// Stage one opaque runtime component by its world-local descriptor.
-    pub fn write_bytes(&mut self, id: ComponentId, bytes: &[u8]) -> Result<(), StorageError> {
-        self.world.prepare_bytes(id, bytes)?;
+    /// Stage one runtime record by its world-local descriptor, checked as
+    /// `World::insert_record` checks it.
+    pub fn write_record(&mut self, id: ComponentId, record: Record) -> Result<(), StorageError> {
+        self.world.prepare_record(id, record.view())?;
         if self.origin != self.world.id {
             self.refresh_group();
         }
@@ -175,16 +177,16 @@ impl DynamicSpawner<'_> {
         if self.slots.len() <= index {
             self.slots.resize_with(index + 1, || None);
         }
-        let slot = self.slots[index].get_or_insert_with(|| Box::<Bytes>::default());
+        let slot = self.slots[index].get_or_insert_with(|| Box::<Records>::default());
         let cell = (slot.as_mut() as &mut dyn Any)
-            .downcast_mut::<Bytes>()
+            .downcast_mut::<Records>()
             .unwrap();
         if cell.value.is_some() {
             return Err(StorageError::DuplicateComponent(id));
         }
         let dense = !self.world.auxiliary.contains_key(&index);
         cell.dense = dense;
-        cell.value = Some(bytes.into());
+        cell.value = Some(record);
         self.mark(index, dense);
         Ok(())
     }

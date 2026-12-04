@@ -3,6 +3,7 @@
 use super::{HistoryError, World};
 use crate::Entity;
 use crate::entity::Pool;
+use crate::reflect::Record;
 use image::Row;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -96,13 +97,29 @@ impl Journal {
 
     /// Keep retired shared value IDs available to every retained image during compaction.
     pub(super) fn keep_keys(&self, live: &mut HashMap<usize, HashSet<usize>>) {
-        for step in self.active.iter().chain(&self.undo).chain(&self.redo) {
-            for image in step.rows.iter().filter_map(|(_, v)| v.as_ref()) {
-                for &(id, key) in &image.shape.shared {
-                    live.entry(id).or_default().insert(key);
-                }
+        for image in self.images() {
+            for &(id, key) in &image.shape.shared {
+                live.entry(id).or_default().insert(key);
             }
         }
+    }
+
+    /// Every retained row image: the open edit's, then undo's, then redo's, each in step order.
+    fn images(&self) -> impl Iterator<Item = &Row> {
+        self.active
+            .iter()
+            .chain(&self.undo)
+            .chain(&self.redo)
+            .flat_map(|step| step.rows.iter().filter_map(|(_, row)| row.as_ref()))
+    }
+
+    /// Every retained row image exclusively, in the order of [`Journal::images`].
+    fn images_mut(&mut self) -> impl Iterator<Item = &mut Row> {
+        self.active
+            .iter_mut()
+            .chain(&mut self.undo)
+            .chain(&mut self.redo)
+            .flat_map(|step| step.rows.iter_mut().filter_map(|(_, row)| row.as_mut()))
     }
 }
 
@@ -283,6 +300,39 @@ impl World {
         let journal = self.journal.as_mut().unwrap();
         for (owner, before) in prepared.rows {
             journal.remember(owner, before);
+        }
+    }
+
+    /// The records of descriptor `index` that undo and redo images hold, in a fixed order.
+    pub(super) fn image_records(&self, index: usize) -> Vec<&Record> {
+        let Some(journal) = &self.journal else {
+            return Vec::new();
+        };
+        journal
+            .images()
+            .filter_map(|image| image.value(index)?.downcast_ref::<Record>())
+            .collect()
+    }
+
+    /// Replace the records of descriptor `index` that images hold, in the order of
+    /// [`World::image_records`].
+    pub(super) fn replace_image_records(&mut self, index: usize, records: Vec<Record>) {
+        let Some(journal) = &mut self.journal else {
+            return;
+        };
+        let mut records = records.into_iter();
+        for image in journal.images_mut() {
+            if let Some(value) = image.value_mut(index) {
+                *value = Box::new(records.next().expect("one record per image"));
+            }
+        }
+    }
+
+    /// Remove descriptor `index` from every undo and redo image, as a retirement removes it from
+    /// the world.
+    pub(super) fn forget_in_images(&mut self, index: usize) {
+        if let Some(journal) = &mut self.journal {
+            journal.images_mut().for_each(|image| image.forget(index));
         }
     }
 

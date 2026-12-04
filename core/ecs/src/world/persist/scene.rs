@@ -15,6 +15,10 @@ pub struct LoadOptions {
     pub fresh_uids: bool,
     /// Keep missing external UIDs in a worker world for resolution at merge.
     pub keep_external: bool,
+    /// Load runtime records whose saved declaration has members, array elements or enum
+    /// variants the live declaration lacks, dropping those values. Without it such a load is
+    /// refused, naming the first eight dropped paths and counting the rest.
+    pub drop_fields: bool,
 }
 
 /// An edge whose destination was unavailable to a worker.

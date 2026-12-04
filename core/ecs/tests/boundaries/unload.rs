@@ -116,6 +116,7 @@ fn external_row(w: &mut World) -> Entity {
     let options = LoadOptions {
         keep_external: true,
         fresh_uids: true,
+        ..Default::default()
     };
     w.load_with(&file, options).unwrap()[0]
 }

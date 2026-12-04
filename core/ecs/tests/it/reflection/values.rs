@@ -3,7 +3,7 @@
 
 use super::{RuntimeField, RuntimeSchema, RuntimeType};
 use std::collections::BTreeMap;
-use tessera_ecs::reflect::{DynError, DynValue, MapKey};
+use tessera_ecs::reflect::{DynError, DynValue, MapKey, Record};
 use tessera_ecs::{Component, ComponentId, Entity, Reflect, Value, World};
 
 /// A stance with a payload field that declares its default.
@@ -281,7 +281,8 @@ fn runtime_records_read_and_assign_whole_values() {
     let mut bytes = [0u8; 16];
     bytes[0] = 1;
     bytes[4] = 9;
-    w.insert_bytes(e, id, &bytes).unwrap();
+    w.insert_record(e, id, Record::from(bytes.as_slice()))
+        .unwrap();
     let root = w.path_handle(id, "").unwrap();
     let levels =
         |values: &[f64]| DynValue::List(values.iter().copied().map(DynValue::Number).collect());
@@ -303,7 +304,7 @@ fn runtime_records_read_and_assign_whole_values() {
     assert_eq!(w.read(e, &last), Some(Value::U32(3)));
     w.assign_value(e, &last, &DynValue::Number(8.0)).unwrap();
     assert_eq!(w.read(e, &last), Some(Value::U32(8)));
-    let before = w.get_bytes(e, id).unwrap().to_vec();
+    let before = w.get_record(e, id).unwrap().to_record();
     w.begin_undo().unwrap();
     let list = root.field("levels").unwrap();
     assert_eq!(
@@ -319,7 +320,7 @@ fn runtime_records_read_and_assign_whole_values() {
         DynError::OutOfRange { .. }
     ));
     assert_eq!(w.end_undo().unwrap(), 0);
-    assert_eq!(w.get_bytes(e, id).unwrap(), before);
+    assert_eq!(w.get_record(e, id), Some(before.view()));
     let missing = w.spawn_empty();
     assert!(matches!(
         w.read_value(missing, &root).unwrap_err(),

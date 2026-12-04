@@ -62,11 +62,37 @@ does not depend on the ECS.
   schema onto the current one by name. `Decoder::item` reads a nested value; `Decoder::member`
   reads a struct member or variant field and takes the given absent value where the input
   holds an empty option. A `DecodeContext` lends resources to codecs such as asset handles.
-- `RuntimeSchema` and `ByteLayout` declare and check fixed-layout byte records; `ByteField`
-  reads and writes one leaf, and `ByteLayout::read_value` and `write_value` read and write the
-  `DynValue` a path selects, members a written value leaves out taking zero bytes.
-  `ByteLayout::schema()` numbers nodes in preorder of the declaration, the numbering runtime
-  annotations use.
+- `RuntimeSchema` declares a runtime record: scalars at explicit byte offsets, `Enum` leaves
+  (a `u32` variant index) and `String` and `Entity` leaves, which take no fixed bytes and own
+  one string or entity slot each, flattened through arrays. `RuntimeType::leaf_layout` gives a
+  leaf's natural size and alignment. `RecordLayout::new` compiles a declaration and refuses a
+  struct member or array element that holds no byte and no slot (an empty struct, an array of
+  no elements, or one built only of these; the root alone may hold nothing), more than
+  `MAX_RUNTIME_SLOTS` slots, and more than 2^24 flattened nodes (each struct, array and leaf
+  once per element of every array around it), so every walk over a record stays proportional to
+  its bytes and slots; `string_slots` and `entity_slots` count the slots. A `Record` holds
+  the fixed bytes and the slots; `RecordRef` and `RecordMut` borrow one, and `RecordMut::swap`
+  exchanges two. `check` checks a record against the layout, `zeroed` and `template` give the record
+  of absent values, without and with declared defaults. `leaf` compiles a `RecordLeaf`; `read_leaf`
+  and `write_leaf` read and write any leaf, an enum by variant name and an entity slot as
+  `Value::Entity` or `Value::None`. `read_value` and `write_value` read and write the `DynValue` a
+  path selects; members a written value leaves out take their declared default, else zero, an empty
+  string, no entity or the first variant. `RecordLayout::schema()` numbers nodes in preorder of the
+  declaration, an entity leaf as an option node and its entity node; runtime annotations use this
+  numbering.
+- `ConvertPlan::new(from, to, defaults)` converts records between two layouts of one
+  declaration by member name: the same kind copies, `f32`, `i32` and `u32` widen to `f64` and
+  `u32` to `u64`, enum variants map by name, members and array elements only one side has are
+  added (taking their declared default) or dropped, and any other change of kind is
+  `DynError::Lossy`. `report()` lists the kept, widened, added and dropped paths over the
+  declaration, once each: `[]` stands for every element two arrays share and `[a..b]` for
+  the elements only one array has, so `items[].hp` and `items[3..4]`. A plan keeps these paths
+  as steps over the declaration and renders them only in `report()` and `dropped()`, which
+  renders each dropped path as it is taken. A plan holds one move per kept leaf of the
+  declaration and repeats an array's moves at each shared element. `ConvertPlan::migrating`
+  lists lossy leaves as dropped instead, for a caller that converts them itself.
+- Members, variants and variant fields match by name through an index built with each
+  `RecordLayout` and `ValuePlan`, so writing a value costs one lookup per given member.
 - `EntityMapper` and `References` rebind entity fields during clones and transfers, visiting
   only the types that can reach an entity.
 

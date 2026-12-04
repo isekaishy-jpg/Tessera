@@ -10,11 +10,12 @@ use std::sync::Arc;
 #[doc(hidden)]
 pub use tessera_reflect::__internal;
 pub use tessera_reflect::{
-    ByteField, ByteLayout, DecodeContext, DecodePlan, Decoder, DynError, DynValue, Encoder,
-    EntityMapper, Field, FieldPath, Kind, MAX_EXACT_INTEGER, MapKey, MemberInfo, NativeField,
-    NodeInfo, PathStep, Planned, References, Reflect, ReflectError, Result, RuntimeField,
-    RuntimeSchema, RuntimeType, Schema, SchemaBuilder, SchemaInfo, Scope, Tag, Value, ValuePlan,
-    Variant, VariantAliases, VariantInfo, is_identifier,
+    ConvertPlan, ConvertReport, DecodeContext, DecodePlan, Decoder, DynError, DynValue, Encoder,
+    EntityMapper, Field, FieldPath, Kind, MAX_EXACT_INTEGER, MAX_RUNTIME_SLOTS, MapKey, MemberInfo,
+    NativeField, NodeInfo, PathStep, Planned, Record, RecordLayout, RecordLeaf, RecordMut,
+    RecordRef, References, Reflect, ReflectError, Result, RuntimeField, RuntimeSchema, RuntimeType,
+    Schema, SchemaBuilder, SchemaInfo, Scope, Tag, Value, ValuePlan, Variant, VariantAliases,
+    VariantInfo, is_identifier,
 };
 
 /// Enrolls the declared component's own reflection schema during storage preparation.
@@ -97,9 +98,9 @@ pub(crate) struct TypedOps {
 pub(crate) enum Bound {
     /// A registered Rust component.
     Typed(TypedOps),
-    /// A runtime record's layout and the selected leaf, `None` for a path that ends at a struct
-    /// or array.
-    Bytes(Arc<ByteLayout>, Option<ByteField>),
+    /// A runtime record's layout, the selected leaf (`None` for a path that ends at a struct or
+    /// array) and the declaration count the handle was compiled against.
+    Record(Arc<RecordLayout>, Option<RecordLeaf>, u32),
 }
 
 /// Reusable path in one world's component schema.
@@ -155,7 +156,9 @@ impl FieldHandle {
     fn with(&self, path: FieldPath) -> Self {
         let bound = match &self.bound {
             Bound::Typed(ops) => Bound::Typed(*ops),
-            Bound::Bytes(layout, _) => Bound::Bytes(Arc::clone(layout), layout.field(path.steps())),
+            Bound::Record(layout, _, epoch) => {
+                Bound::Record(Arc::clone(layout), layout.leaf(path.steps()), *epoch)
+            }
         };
         Self {
             bound,

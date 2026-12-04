@@ -7,7 +7,7 @@ handle after a move or clone.
 Use `World::spawn` for a typed tuple and `spawn_batch` for a homogeneous iterator.
 `spawn_batch` consumes the whole input before it spawns, so an iterator that panics leaves the
 world unchanged. A `DynamicBundle` owns one runtime-defined row. A `DynamicSpawner` reuses its
-staging slots across many rows and accepts both typed keys and validated opaque bytes. Shared
+staging slots across many rows and accepts both typed keys and validated runtime records. Shared
 values group rows with the same dense shape into separate tables. A `TableData<T>` belongs to
 the table and stays there when an entity moves. Table compaction releases empty shapes and their
 shared keys.
@@ -216,11 +216,11 @@ time.
 option, as a `DynValue`, or `DynError::Unavailable` for a missing row, an empty option, an
 inactive variant or a missing element. `assign_value(entity, &handle, &value)` replaces it in
 one tracked write. Members the value leaves out take their declared defaults, else their missing
-values; a runtime record's take zero bytes. Every entity in the value must be alive. A failure
-changes neither the component nor its change tick nor the undo history. `field_info(&handle)`
-returns the `MemberInfo` of the nearest member on the path. A script number
-(`DynValue::Number`) converts into an integer field only when it is integral and at most
-2^53 - 1 (`MAX_EXACT_INTEGER`).
+values (in a runtime record zero bytes, an empty string, no entity or the first variant). Every
+entity in the value must be alive. A failure changes neither the component nor its change tick
+nor the undo history. `field_info(&handle)` returns the `MemberInfo` of the nearest member on the
+path. A script number (`DynValue::Number`) converts into an integer field only when it is integral
+and at most 2^53 - 1 (`MAX_EXACT_INTEGER`).
 
 Automatic entity remapping follows the registered schema. Scalar-only components keep the
 single-row transfer cache eligible. Maps with scalar keys update entity-bearing values in place.
@@ -229,20 +229,54 @@ An explicit `Component::REMAP` still runs for its component, including scalar-on
 `persist::<T>()` registers a typed component for saving and loading. Register singletons with
 `persist_resource::<T>()` and custom relationships with `persist_relation::<R>()` in both
 worlds. ChildOf, InstanceOf, names, disabled rows and prefab definitions round-trip
-automatically. Declare fixed-layout byte components with `reflect_dynamic(name, RuntimeSchema)`
-using the layout types in `tessera_ecs::reflect`. Choose sparse membership with
-`reflect_dynamic_in(name, schema, Storage::Sparse)`. Use `insert_bytes(entity, id, bytes)`
-to attach or replace a validated record. World files carry the schema and its storage policy.
-Fields have explicit offsets, little-endian scalars and checked boolean values. Saves zero padding.
+automatically.
+
+Declare a runtime record with `reflect_dynamic(name, RuntimeSchema)` using the layout types in
+`tessera_ecs::reflect`: scalars at explicit offsets, enums, and string and entity leaves held
+in slots beside the fixed bytes (see [`tessera-reflect`](../reflect/README.md)). Choose sparse
+membership with `reflect_dynamic_in(name, schema, Storage::Sparse)`. Dense records live in
+contiguous columns, so a record without string or entity leaves allocates nothing per row.
+`insert_record(entity, id, record)` attaches or replaces a `Record` checked against the layout,
+and `get_record` borrows one; `DynamicBundle::push_record` and `DynamicSpawner::write_record`
+stage one. A component registered with `register_dynamic` (no layout) takes a byte-only
+`Record::from(bytes)`. Entity slots remap through clones, moves, merges and scene instancing as
+entity fields do, and a dead entity in a slot fails a save. World files carry each
+declaration, its storage policy and its rows: fixed bytes with padding zeroed, strings as UTF-8
+and entities by stable identity.
 
 Each reflected component keeps its annotations (docs, script names and flags; see
 [`tessera-reflect`](../reflect/README.md)). `world.reflect::<T>()` refuses annotations that do
 not fit the schema, such as a range on a text field. Declare a runtime record's annotations with
 `reflect_dynamic_with(name, schema, storage, SchemaInfo)`, indexed by the nodes of
-`ByteLayout::schema()`. An unnamed root takes the component name when that name is an ASCII
-identifier. Repeating a declaration with the same layout and storage replaces its annotations and
-nothing else; `reflect_dynamic` and `reflect_dynamic_in` keep them. World files carry no
-annotations, so a loaded runtime record has none until it is declared again.
+`RecordLayout::schema()`. A member's declared default (`MemberInfo::default_value`) is what it
+takes when a value leaves it out; an entity member's may only be none. An unnamed root takes the
+component name when that name is an ASCII identifier. Repeating a declaration with the same
+layout and storage replaces its annotations and nothing else; `reflect_dynamic` and
+`reflect_dynamic_in` keep them. World files carry no annotations, so a loaded runtime record has
+none until it is declared again.
+
+`redeclare_dynamic(name, schema, info, migrate)` gives a runtime record a new layout under the
+same id and converts every copy of its rows (dense columns, the sparse store, undo and redo
+images) by member name, as `ConvertPlan` does, returning its `ConvertReport`. A change of kind
+that loses values is refused unless a `migrate` callback finishes each converted row. A
+`migrate` error or panic, or a migrated row the new layout's `check` refuses, leaves the world
+as it was. Converted rows are stamped at the current change tick; no observer runs. The record
+keeps its storage policy. It is refused while an edit is open and for an unknown or opaque
+name. Field handles compiled before go stale: `read` answers `None` and `write`,
+`read_value` and `assign_value` answer `DynError::Stale`. `rebind(&handle)` binds the path
+again, failing for a dropped member; Rust handles never go stale. A `DynamicBundle` or
+`ComponentValue` holding a record of the earlier declaration is refused.
+
+`retire_dynamic(name)` removes every value of a runtime record, forgets it in undo and redo
+images and drops its declaration, so it is neither listed, resolved nor saved, then publishes
+one `On::Remove` per removed value. A later `reflect_dynamic*` of the name, a load, merge or
+move revives the same id with any layout under the storage policy it had.
+
+Loads, `merge` and `move_to` convert a runtime record whose saved or source layout differs
+from the live declaration: lossless differences silently, while a lossy change of kind
+refuses. A load that would drop members, array elements or enum variants is refused, naming
+the first eight dropped paths and counting the rest, unless `LoadOptions::drop_fields` is set;
+a merge or move that would drop refuses.
 
 `schema(id)`, `annotations(id)`, `runtime_schema(id)` and `is_runtime(id)` read one component and
 answer `None` or `false` for an id of another world. `reflected()` lists every reflected component
@@ -256,13 +290,14 @@ their typed twins. `has_id(entity, id)` answers for every storage, toggles and s
 included. `get_id` borrows a Rust component as `&dyn Reflect`. `update_id(entity, id, f)` edits
 it in place; when `f` returns `false`, nothing changes. `insert_value(entity, id, &value)` builds
 a component or record from a `DynValue`. `remove_id` removes either kind. `clone_id` copies the
-exact value into a `ComponentValue`, which `insert_id` pastes into any entity of the same world,
-as often as it is cloned. `DynamicBundle::push_value` stages a value as `push` does. The errors
-come in this order: `ForeignBundle`; `InvalidComponent` for an id of another world, a toggle, a
-shared value, an unreflected type, or a record where the operation needs a Rust value;
-`ManagedComponent` for a component only its world API changes (`is_managed(id)`, as for
-`Target<R>`); `DuplicateComponent`; `MissingEntity`; `MissingComponent`; `Value` for a value that
-does not build, a dead entity in it included.
+exact value into a `ComponentValue` (read it with `as_reflect` or `as_record`), which
+`insert_id` pastes into any entity of the same world, as often as it is cloned.
+`DynamicBundle::push_value` stages a value as `push` does. The errors come in this order:
+`ForeignBundle`; `InvalidComponent` for an id of another world, a toggle, a shared value, an
+unreflected type, or a record where the operation needs a Rust value; `ManagedComponent` for a
+component only its world API changes (`is_managed(id)`, as for `Target<R>`); `DuplicateComponent`;
+`MissingEntity`; `MissingComponent`; `Value` for a value that does not build, a dead entity in it
+included.
 
 `read_at(entity, &handle)` borrows the node a handle selects and `update_at` edits it in place.
 `Reflect::count`, `keys`, `list_remove`, `map_remove` and `clear` work on that node.
@@ -290,9 +325,9 @@ keep separate name namespaces.
 come from [`tessera-math`](../math/README.md); `Vec3` and `Quat` are always plain data, so typed
 buffer consumers such as the [script API](../../scene/script-api/README.md) can carry them.
 
-A file starts `TSECS\0`, a family byte (1 world, 2 scene) and its format version, now 1, which
-added option and `DVec3` values. A build loads every version up to its own and names a newer
-version in its error.
+A file starts `TSECS\0`, a family byte (1 world, 2 scene) and its format version, now 2.
+Version 1 added option and `DVec3` values, version 2 runtime records with string, entity and
+enum leaves. A build loads every version up to its own and names a newer version in its error.
 
 `save()` returns bytes in UID order. `load(&bytes)` merges them into the destination and returns
 the new handles in file order. The loader stages typed values and checks the complete graph
@@ -362,13 +397,14 @@ simulate(&mut world);
 let restored = frames.restore(&mut world, 30)?;
 ```
 
-Restore writes each selected value to the original entity at the current change tick.
-`restored.skipped` counts cells lost to deletion or component removal. On a replay,
-recording a previous frame number replaces that frame and discards its later branch.
-`frames.bytes()` reports the unique retained value and entity arrays. A record refills the
-value arrays of the frames it discards, the evicted front and a replaced branch, when no
-retained frame shares them, instead of allocating new ones. `bytes()` does not count these
-spares. The ring and its spares hold at most the arrays of one frame more than a full ring.
+`frames.track_id(&mut world, id)` enrolls a dense runtime record the same way. Restore writes each
+selected value to the original entity at the current change tick. `restored.skipped` counts cells
+lost to deletion or component removal, and record cells recorded before the record was redeclared
+or retired. On a replay, recording a previous frame number replaces that frame and discards its
+later branch. `frames.bytes()` reports the unique retained value and entity arrays. A record refills
+the value arrays of the frames it discards, the evicted front and a replaced branch, when no
+retained frame shares them, instead of allocating new ones. `bytes()` does not count these spares.
+The ring and its spares hold at most the arrays of one frame more than a full ring.
 
 For an editor command, call `world.begin_undo()?`, edit through the ordinary component,
 reflection, query or structural APIs, then call `world.end_undo()?`. The return value is
@@ -386,8 +422,9 @@ Use `world.clone_world()?` to enter Play with an independent world and edit hist
 
 `world.stats()` reports live entities, physical tables, populated partitions and each
 component's occupied rows, tables and logical bytes. Shared values count once per live key.
-Sparse indices and toggle bitsets count toward occupied bytes. The estimate excludes spare
-capacity, heap allocations owned by user components and allocator overhead.
+Sparse indices, toggle bitsets and a runtime record's string and entity slots count toward
+occupied bytes. The estimate excludes spare capacity, heap allocations owned by user components
+or by a record's strings, and allocator overhead.
 `Schedule::set_profiling(true)` enables per-system timings and command playback timing.
 
 Run `cargo bench -p tessera-ecs --bench history` for simulation rollback (a fresh ring and a

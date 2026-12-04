@@ -12,23 +12,29 @@ use std::any::type_name;
 use std::fmt;
 
 mod collections;
+mod convert;
 mod dynamic;
 mod info;
 mod option;
 mod path;
+mod record;
 mod remap;
 mod runtime;
 mod scalar;
 mod schema;
 mod wire;
 
+pub use convert::{ConvertPlan, ConvertReport};
 pub use dynamic::{DynError, DynValue, ValuePlan};
 #[doc(hidden)]
 pub use info::__internal;
 pub use info::{MemberInfo, NodeInfo, SchemaInfo, Scope, Tag, VariantInfo, is_identifier};
 pub use path::{FieldPath, MapKey, PathStep};
+pub use record::{Record, RecordMut, RecordRef};
 pub use remap::{EntityMapper, References};
-pub use runtime::{ByteField, ByteLayout, RuntimeField, RuntimeSchema, RuntimeType};
+pub use runtime::{
+    MAX_RUNTIME_SLOTS, RecordLayout, RecordLeaf, RuntimeField, RuntimeSchema, RuntimeType,
+};
 pub use schema::{Field, Kind, Planned, Schema, SchemaBuilder, Variant, VariantAliases};
 pub use tessera_ids::Entity;
 pub use tessera_reflect_macros::Reflect;

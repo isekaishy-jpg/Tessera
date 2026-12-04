@@ -4,6 +4,7 @@ use super::snapshot::remap;
 use super::{Detached, Live, On, World};
 use crate::auxiliary::Auxiliary;
 use crate::column::{Changes, Mut};
+use crate::reflect::Record;
 use crate::table::{Location, factory};
 use crate::{ChangeTick, Component, Entity, InstanceOf, Prefab, Storage, StorageError};
 use std::any::{Any, TypeId, type_name};
@@ -268,7 +269,7 @@ impl World {
 
     /// Detach the value of descriptor `id`, stored as `T`, from its auxiliary store or its
     /// dense column. The undo journal captures the row before it changes.
-    fn take_stored<T: Clone + Send + Sync + 'static>(
+    pub(super) fn take_stored<T: Clone + Send + Sync + 'static>(
         &mut self,
         entity: Entity,
         id: usize,
@@ -283,7 +284,14 @@ impl World {
         self.tables.list[from.table as usize].position(id)?;
         self.touch(entity);
         let to = self.tables.edge(from.table, id, self.change_tick);
-        let (at, swapped, value) = self.tables.take::<T>(entity, from, to, self.change_tick);
+        let now = self.change_tick;
+        // Record columns are not `Vec<T>`; the branch is fixed per monomorphization.
+        let (at, swapped, value) = if TypeId::of::<T>() == TypeId::of::<Record>() {
+            let (at, swapped, value) = self.tables.take_owned(entity, from, to, now);
+            (at, swapped, *value.downcast::<T>().expect("a record"))
+        } else {
+            self.tables.take::<T>(entity, from, to, now)
+        };
         self.repair(swapped, from);
         self.repair(Some(entity), at);
         Some(value)
@@ -292,7 +300,7 @@ impl World {
     /// Remove the runtime record of descriptor `id` and publish the removal as `remove` does.
     /// `false` when the entity is not live or holds no such record.
     pub(super) fn remove_record(&mut self, entity: Entity, id: usize) -> bool {
-        let Some(value) = self.take_stored::<Box<[u8]>>(entity, id) else {
+        let Some(value) = self.take_stored::<Record>(entity, id) else {
             return false;
         };
         self.note_removal(id, entity, &value);

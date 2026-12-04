@@ -31,9 +31,10 @@ const PLAIN: u8 = 1;
 /// identities.
 const EXTENDED: u8 = 2;
 
-/// Format version this build writes. Version 1 adds option and `DVec3` values; a build reads
-/// every version up to its own, since version-0 files hold neither.
-const FORMAT: u8 = 1;
+/// Format version this build writes. Version 1 adds option and `DVec3` values, version 2 runtime
+/// records with string, entity and enum leaves; a build reads every version up to its own, since
+/// an older file holds none of them.
+const FORMAT: u8 = 2;
 
 /// Section tag of a dense component column.
 const DENSE_TAG: u8 = 0;
@@ -241,7 +242,7 @@ impl World {
             sections += 1;
         }
         bytes[section_count..section_count + 4].copy_from_slice(&sections.to_le_bytes());
-        self.save_runtime(rows, &mut bytes)?;
+        self.save_runtime(rows, &mut bytes, &ids)?;
         let mut external = external.into_inner();
         self.save_graph(rows, &mut bytes, selection, &mut external)?;
         if extended {
@@ -327,7 +328,7 @@ impl World {
                 return Err(error("trailing component data"));
             }
         }
-        self.stage_runtime(&mut file, n, &mut columns)?;
+        self.stage_runtime(&mut file, n, &mut columns, &resolve, options.drop_fields)?;
         let graph = SceneGraph::read(self, &mut file, n, &outside.handles)?;
         if !file.0.is_empty() {
             return Err(error("trailing world data"));

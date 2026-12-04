@@ -12,6 +12,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tessera_ecs::reflect::{Record, RuntimeSchema, RuntimeType};
 use tessera_ecs::*;
 
 /// Counts allocations and reallocations made on the current thread while counting is on.
@@ -136,6 +137,42 @@ fn despawn(wide: bool) -> usize {
     })
 }
 
+/// Allocations of despawning `N` rows of one dense runtime record without string or entity
+/// leaves, or of three when `wide`. Such records live in contiguous columns, not one box per
+/// row.
+fn record_despawn(wide: bool) -> usize {
+    let mut w = World::new();
+    let names: &[&str] = if wide {
+        &["Weight", "Mass", "Speed"]
+    } else {
+        &["Weight"]
+    };
+    let scalar = || RuntimeSchema {
+        size: 4,
+        align: 4,
+        root: RuntimeType::U32,
+    };
+    let ids: Vec<_> = names
+        .iter()
+        .map(|name| w.reflect_dynamic(name, scalar()).unwrap())
+        .collect();
+    let all: Vec<_> = (0..N as u32)
+        .map(|i| {
+            let e = w.spawn_empty();
+            for &id in &ids {
+                w.insert_record(e, id, Record::from(i.to_le_bytes().as_slice()))
+                    .unwrap();
+            }
+            e
+        })
+        .collect();
+    allocations(|| {
+        for &e in &all {
+            assert!(w.despawn(e));
+        }
+    })
+}
+
 /// Allocations of despawning one target that `sources` sources follow.
 fn target_cleanup(sources: usize) -> usize {
     let mut w = World::new();
@@ -218,6 +255,12 @@ fn extraction_allocates_per_operation_not_per_value() {
     assert_per_operation(&[
         ("typed removal", typed_removal(N), typed_removal(2 * N), N),
         ("despawn", despawn(false), despawn(true), 2 * N),
+        (
+            "record despawn",
+            record_despawn(false),
+            record_despawn(true),
+            2 * N,
+        ),
         (
             "target cleanup",
             target_cleanup(N),

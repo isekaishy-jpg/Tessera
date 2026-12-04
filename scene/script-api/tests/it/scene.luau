@@ -60,6 +60,25 @@ return {
             assert(io == nil and os.execute == nil and loadfile == nil)
         end
     end,
+    members=function(api)
+        local tag = api.component("Tag", {{"label","string"},{"owner","entity"},{"mode",{"Idle","Run"}}}, "sparse")
+        local label, owner, mode = api.field("Tag","label"), api.field("Tag","owner"), api.field("Tag","mode")
+        return function(rows)
+            local a, b = rows[1], rows[2]
+            api.add(a, tag, {label="scout", owner=b})
+            api.add(b, tag)
+            assert(api.get(a, label) == "scout" and api.get(a, owner) == b)
+            assert(api.get(a, mode) == "Idle" and api.get(b, owner) == nil and api.get(b, label) == "")
+            api.set(a, label, "ranger")
+            api.set(a, mode, "Run")
+            api.set(a, owner, nil)
+            api.set(b, owner, a)
+            assert(not pcall(api.set, a, mode, "Fly"))
+            assert(not pcall(api.add, a, tag, {mode="Fly"}))
+            assert(not pcall(api.component, "Bad", {{"m",{"A","A"}}}, "dense"))
+            assert(not pcall(api.component, "Bad", {{"m","text"}}, "dense"))
+        end
+    end,
     memory=function()
         return function() buffer.create(8000000) end
     end,

@@ -2,11 +2,13 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tessera_ecs::reflect::{RuntimeField, RuntimeSchema, RuntimeType};
+use tessera_ecs::reflect::{
+    DynValue, Record, RuntimeField, RuntimeSchema, RuntimeType, SchemaInfo,
+};
 use tessera_ecs::{
     ChildOf, Component, DynamicBundle, Entity, EntityRemapper, History, InstanceOf, LoadOptions,
-    On, Partition, Prefab, Query, QueryState, Reflect, Relation, Schedule, Shared, Value, With,
-    World,
+    On, Partition, Prefab, Query, QueryState, Reflect, Relation, Schedule, Shared, Storage, Value,
+    With, World,
 };
 
 #[derive(Clone, Copy, Component, PartialEq, Debug)]
@@ -624,7 +626,8 @@ fn runtime_fields_preserve_byte_payloads_and_report_declared_storage() {
         )
         .unwrap();
     let mut b = DynamicBundle::new(&w);
-    b.push_bytes(&mut w, id, &7u32.to_le_bytes()).unwrap();
+    b.push_record(&mut w, id, Record::from(7u32.to_le_bytes().as_slice()))
+        .unwrap();
     let row = w.spawn_dynamic(b).unwrap();
     let hp = w.path_handle(id, "hp").unwrap();
     w.begin_undo().unwrap();
@@ -637,6 +640,78 @@ fn runtime_fields_preserve_byte_payloads_and_report_declared_storage() {
     let stats = w.stats();
     let c = stats.components.iter().find(|c| c.component == id).unwrap();
     assert_eq!((c.rows, c.tables, c.bytes), (1, 1, 4));
+}
+
+/// A `Charge` record of a `level` and a `label`, `level` of `kind`.
+fn charge(kind: RuntimeType) -> RuntimeSchema {
+    let width = if kind == RuntimeType::U64 { 8 } else { 4 };
+    RuntimeSchema {
+        size: width,
+        align: width,
+        root: RuntimeType::Struct(vec![
+            RuntimeField {
+                name: "level".into(),
+                offset: 0,
+                kind,
+            },
+            RuntimeField {
+                name: "label".into(),
+                offset: width,
+                kind: RuntimeType::String,
+            },
+        ]),
+    }
+}
+
+#[test]
+fn runtime_records_restore_and_frames_of_an_earlier_declaration_are_skipped() {
+    let mut w = World::new();
+    let id = w
+        .reflect_dynamic("Charge", charge(RuntimeType::U32))
+        .unwrap();
+    let e = w.spawn_empty();
+    let value = DynValue::Struct(vec![
+        ("level".into(), DynValue::U32(1)),
+        ("label".into(), DynValue::String("a".into())),
+    ]);
+    w.insert_value(e, id, &value).unwrap();
+    let mut h = History::new(4).unwrap();
+    assert!(h.track_id(&mut w, id).unwrap());
+    assert!(!h.track_id(&mut w, id).unwrap());
+    let rust = w.register::<Position>();
+    assert!(h.track_id(&mut w, rust).is_err());
+    let schema = charge(RuntimeType::U32);
+    let sparse = w
+        .reflect_dynamic_in("Sparse", schema, Storage::Sparse)
+        .unwrap();
+    assert!(h.track_id(&mut w, sparse).is_err());
+    h.record(&w, 1).unwrap();
+    let (level, label) = (
+        w.path_handle(id, "level").unwrap(),
+        w.path_handle(id, "label").unwrap(),
+    );
+    w.write(e, &level, Value::U32(5)).unwrap();
+    w.write(e, &label, Value::String("b")).unwrap();
+    h.record(&w, 2).unwrap();
+    let report = h.restore(&mut w, 1).unwrap();
+    assert_eq!((report.written, report.skipped), (1, 0));
+    assert_eq!(w.read(e, &level), Some(Value::U32(1)));
+    assert_eq!(w.read(e, &label), Some(Value::String("a")));
+    w.redeclare_dynamic(
+        "Charge",
+        charge(RuntimeType::U64),
+        SchemaInfo::default(),
+        None,
+    )
+    .unwrap();
+    let report = h.restore(&mut w, 2).unwrap();
+    assert_eq!((report.written, report.skipped), (0, 1));
+    let level = w.rebind(&level).unwrap();
+    assert_eq!(w.read(e, &level), Some(Value::U64(1)));
+    h.record(&w, 3).unwrap();
+    w.write(e, &level, Value::U64(7)).unwrap();
+    assert_eq!(h.restore(&mut w, 3).unwrap().written, 1);
+    assert_eq!(w.read(e, &level), Some(Value::U64(1)));
 }
 
 #[test]

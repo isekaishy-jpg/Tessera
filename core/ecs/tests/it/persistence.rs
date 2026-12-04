@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use tessera_ecs::reflect::{RuntimeSchema, RuntimeType};
+use tessera_ecs::reflect::{self, RuntimeField, RuntimeSchema, RuntimeType};
 use tessera_ecs::{ChildOf, Component, Entity, Reflect, Shared, World};
 
 #[path = "../common/wire.rs"]
@@ -52,7 +52,9 @@ fn loading_interns_shared_values_before_publishing_runtime_rows() {
     let uid = source.uid(row).unwrap();
     source.set_shared(row, Shared(Material(5))).unwrap();
     let weight = 12u32.to_le_bytes();
-    source.insert_bytes(row, runtime, &weight).unwrap();
+    source
+        .insert_record(row, runtime, reflect::Record::from(weight.as_slice()))
+        .unwrap();
     let file = source.save().unwrap();
 
     let mut world = World::new();
@@ -64,7 +66,8 @@ fn loading_interns_shared_values_before_publishing_runtime_rows() {
         "new dictionary entry should move into the pool"
     );
     let runtime = world.reflected_component("Weight").unwrap();
-    assert_eq!(world.get_bytes(imported, runtime), Some(weight.as_slice()));
+    let bytes = |world: &World, e| world.get_record(e, runtime).map(|r| r.bytes().to_vec());
+    assert_eq!(bytes(&world, imported), Some(weight.to_vec()));
     assert!(world.despawn(imported));
 
     let resident = world.spawn_empty();
@@ -75,9 +78,52 @@ fn loading_interns_shared_values_before_publishing_runtime_rows() {
     assert_eq!(world.len(), 1);
     assert_eq!(world.shared::<Material>(resident).unwrap().0.0, 5);
     let imported = world.load(&file).unwrap()[0];
-    assert_eq!(world.get_bytes(imported, runtime), Some(weight.as_slice()));
+    assert_eq!(bytes(&world, imported), Some(weight.to_vec()));
     assert!(world.save().is_ok());
     assert!(world.despawn(imported));
+}
+
+#[test]
+fn corrupt_record_strings_and_unresolved_record_entities_are_refused() {
+    const TEXT: &[u8] = b"hello";
+
+    let mut source = World::new();
+    let note = RuntimeSchema {
+        size: 0,
+        align: 1,
+        root: RuntimeType::Struct(vec![
+            RuntimeField {
+                name: "text".into(),
+                offset: 0,
+                kind: RuntimeType::String,
+            },
+            RuntimeField {
+                name: "who".into(),
+                offset: 0,
+                kind: RuntimeType::Entity,
+            },
+        ]),
+    };
+    let id = source.reflect_dynamic("Note", note).unwrap();
+    let (row, other) = (source.spawn_empty(), source.spawn_empty());
+    let record = reflect::Record::new([], [Box::from("hello")], [Some(other)]);
+    source.insert_record(row, id, record).unwrap();
+    let file = source.save().unwrap();
+    let mut loaded = World::new();
+    loaded.load(&file).unwrap();
+    let at = file.windows(TEXT.len()).position(|s| s == TEXT).unwrap();
+    let mut long = file.clone();
+    long[at - 4..at].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut utf8 = file.clone();
+    utf8[at] = 0xff;
+    let mut unresolved = file;
+    let who = at + TEXT.len()..at + TEXT.len() + 8;
+    unresolved[who].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+    for bad in [long, utf8, unresolved] {
+        let mut w = World::new();
+        assert!(w.load(&bad).is_err());
+        assert!(w.is_empty() && w.reflected_component("Note").is_none());
+    }
 }
 
 /// Build a real file through normal public ECS APIs.
@@ -182,14 +228,16 @@ fn rejects_invalid_scalars_names_references_and_cycles() {
 #[test]
 fn files_carry_their_family_and_format_version() {
     let file = fixture();
-    assert_eq!(file[..8], *b"TSECS\0\x01\x01");
-    let mut older = file.clone();
-    older[7] = 0;
-    assert!(exercise(&older));
+    assert_eq!(file[..8], *b"TSECS\0\x01\x02");
+    for version in [0, 1] {
+        let mut older = file.clone();
+        older[7] = version;
+        assert!(exercise(&older));
+    }
     let mut future = file;
-    future[7] = 2;
+    future[7] = 3;
     let error = World::new().load(&future).unwrap_err();
-    assert!(error.to_string().contains("format version 2"), "{error}");
+    assert!(error.to_string().contains("format version 3"), "{error}");
     assert!(!exercise(&future));
 }
 

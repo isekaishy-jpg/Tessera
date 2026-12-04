@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use tessera_ecs::reflect::RegisterComponent;
+use tessera_ecs::reflect::{Record, RegisterComponent};
 use tessera_ecs::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -299,12 +299,16 @@ fn runtime_bundles_validate_before_spawning() {
     assert!(foreign.registry().find::<Position>().is_none());
     b.push(&mut w, Position(15)).unwrap();
     assert!(b.push(&mut w, Position(0)).is_err());
-    assert!(b.push_bytes(&mut w, id, &[1; 2]).is_err());
-    b.push_bytes(&mut w, id, &[1, 2, 3]).unwrap();
+    assert!(b.push_record(&mut w, id, Record::from(vec![1; 2])).is_err());
+    b.push_record(&mut w, id, Record::from(vec![1, 2, 3]))
+        .unwrap();
     let b = foreign.spawn_dynamic(b).err().unwrap();
     assert!(foreign.is_empty());
     let e = w.spawn_dynamic(b).ok().unwrap();
-    assert_eq!(w.get_bytes(e, id), Some([1, 2, 3].as_slice()));
+    assert_eq!(
+        w.get_record(e, id),
+        Some(Record::from(vec![1, 2, 3]).view())
+    );
     assert_eq!(w.get::<Position>(e), Some(&Position(15)));
     assert!(w.spawn((Position(1), Position(2))).is_err());
     assert_eq!(w.len(), 1);
@@ -440,15 +444,17 @@ fn reusable_writer_validates_wide_runtime_shapes_and_keeps_keys_after_trim() {
         writer.write(key, Position(2)).unwrap();
         assert!(writer.write(key, Position(3)).is_err());
         for (i, &id) in ids.iter().enumerate() {
-            writer.write_bytes(id, &[i as u8]).unwrap();
+            writer
+                .write_record(id, Record::from(vec![i as u8]))
+                .unwrap();
         }
-        assert!(writer.write_bytes(ids[1], &[99]).is_err());
-        assert!(writer.write_bytes(ids[2], &[]).is_err());
+        assert!(writer.write_record(ids[1], Record::from(vec![99])).is_err());
+        assert!(writer.write_record(ids[2], Record::from(vec![])).is_err());
         (key, writer.spawn())
     };
     assert_eq!(w.get::<Position>(e), Some(&Position(2)));
     for (i, &id) in ids.iter().enumerate() {
-        assert_eq!(w.get_bytes(e, id).unwrap(), &[i as u8]);
+        assert_eq!(w.get_record(e, id).unwrap().bytes(), &[i as u8]);
     }
     w.despawn(e);
     w.trim_tables(0);

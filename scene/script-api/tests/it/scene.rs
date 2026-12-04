@@ -1,6 +1,7 @@
 //! Exercise the public sandbox API against live worlds and persisted runtime declarations.
 
 use std::time::Duration;
+use tessera_ecs::reflect::{DynValue, RuntimeField, RuntimeSchema, RuntimeType, SchemaInfo};
 use tessera_ecs::{Component, Reflect, Value, World};
 use tessera_luau::{Error, Execution, MAX_EXACT_INTEGER, Script, ScriptLimits};
 use tessera_math::DVec3;
@@ -58,7 +59,7 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
         let hp = w.path_handle(id, "hp").unwrap();
         assert_eq!(w.read(a, &hp), Some(Value::U32(42)));
         w.undo().unwrap();
-        assert!(w.get_bytes(a, id).is_none());
+        assert!(w.get_record(a, id).is_none());
         w.redo().unwrap();
         script.call("rejected", &mut w, &mut scene).unwrap();
         let sid = w.reflected_component("Shield").unwrap();
@@ -88,8 +89,72 @@ fn declarations_and_revocable_grants_follow_generations_and_storage() {
         assert!(w.despawn(a));
         let recycled = w.spawn_empty();
         script.call("reincarnation", &mut w, &mut scene).unwrap();
-        assert!(w.get_bytes(recycled, id).is_none());
+        assert!(w.get_record(recycled, id).is_none());
     }
+}
+
+#[test]
+fn string_entity_and_enum_members_cross_both_ways() {
+    for mode in [Execution::Interpreter, Execution::NativeIfAvailable] {
+        let mut w = World::new();
+        let rows = [w.spawn_empty(), w.spawn_empty()];
+        let script = Script::new(SOURCE, mode, ScriptLimits::default()).unwrap();
+        let mut scene = script.scene(&w, &rows).unwrap();
+        script.call("members", &mut w, &mut scene).unwrap();
+        let id = w.reflected_component("Tag").unwrap();
+        let read = |e, path| w.read(e, &w.path_handle(id, path).unwrap());
+        assert_eq!(read(rows[0], "label"), Some(Value::String("ranger")));
+        assert_eq!(read(rows[0], "mode"), Some(Value::Enum("Run")));
+        assert_eq!(read(rows[0], "owner"), Some(Value::None));
+        assert_eq!(read(rows[1], "owner"), Some(Value::Entity(rows[0])));
+    }
+}
+
+/// Binds `Stats.hp` in one invocation and uses the same field ID after a redeclaration.
+const REDECLARED: &str = r#"
+local hp
+return {
+    bind = function(api)
+        hp = api.field("Stats", "hp")
+        return function(rows) api.set(rows[1], hp, 5) end
+    end,
+    reuse = function(api)
+        return function(rows)
+            assert(api.get(rows[1], hp) == 5)
+            api.set(rows[1], hp, 9)
+            assert(api.field("Stats", "hp") == hp)
+        end
+    end,
+}
+"#;
+
+#[test]
+fn field_ids_follow_a_redeclared_record() {
+    let stats = |kind, size| RuntimeSchema {
+        size,
+        align: size,
+        root: RuntimeType::Struct(vec![RuntimeField {
+            name: "hp".into(),
+            offset: 0,
+            kind,
+        }]),
+    };
+    let mut w = World::new();
+    let id = w
+        .reflect_dynamic("Stats", stats(RuntimeType::U32, 4))
+        .unwrap();
+    let row = w.spawn_empty();
+    w.insert_value(row, id, &DynValue::Struct(Vec::new()))
+        .unwrap();
+    let script = Script::new(REDECLARED, Execution::Interpreter, ScriptLimits::default()).unwrap();
+    let mut scene = script.scene(&w, &[row]).unwrap();
+    script.call("bind", &mut w, &mut scene).unwrap();
+    let wide = stats(RuntimeType::U64, 8);
+    w.redeclare_dynamic("Stats", wide, SchemaInfo::default(), None)
+        .unwrap();
+    script.call("reuse", &mut w, &mut scene).unwrap();
+    let hp = w.path_handle(id, "hp").unwrap();
+    assert_eq!(w.read(row, &hp), Some(Value::U64(9)));
 }
 
 /// A Rust component with an optional, a double-precision, two opaque and a wide member.

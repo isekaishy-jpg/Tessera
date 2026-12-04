@@ -1,8 +1,10 @@
 //! Exclusive publication after all fallible row, name and schema checks succeed.
 
 use super::{BTreeSet, Entity, Merge, Phase, Result, World, error};
+use crate::column::Owned;
 use crate::world::relation::Notices;
 use std::collections::hash_map::Entry;
+use std::convert::Infallible;
 
 impl Merge {
     /// Atomically publish a fully prepared transfer. An error cancels the owned reservations.
@@ -52,6 +54,18 @@ impl Merge {
             .transfer_layouts(dest, tables, aux, &self.owners, self.partition, keys)
             .map_err(|e| error(e.to_string()))?;
         dest.commit_touches(touches);
+        // Records the destination declares with another layout convert before they move.
+        let source = &mut self.source.tables;
+        for (&id, convert) in &plan.convert {
+            for table in 0..source.list.len() {
+                if source.list[table].position(id).is_some() {
+                    let column = source.values.records_mut(id, table);
+                    let Ok(converted) =
+                        column.converted(|row| Ok::<_, Infallible>(convert.apply(row)));
+                    *column = converted;
+                }
+            }
+        }
         let mut tickets = self.tickets;
         let mut output = Vec::with_capacity(tickets.entities().len());
         // Aggregates the destination already holds. Their destructors are application code, so
@@ -103,15 +117,18 @@ impl Merge {
         }
         // Every member of a source store is a merged owner, so each store moves its own members.
         let mut members = Vec::new();
-        for (from, to) in plan.auxiliary {
+        for &(from, to) in &plan.auxiliary {
             let src = self.source.auxiliary.get_mut(&from).unwrap();
             let dst = dest.auxiliary.get_mut(&to).unwrap();
             members.clear();
             members.extend(src.member_slots());
+            let convert = |value| plan.converted(from, value);
+            let convert: Option<&dyn Fn(Owned) -> Owned> =
+                plan.convert.contains_key(&from).then_some(&convert);
             for &slot in &members {
                 let generation = self.source.slots.get(slot).expect("live member").generation;
                 let old = Entity::new(self.source.id, slot, generation);
-                src.transfer(old, dst, map(old), dest.change_tick);
+                src.transfer(old, dst, map(old), dest.change_tick, convert);
             }
         }
         self.source
